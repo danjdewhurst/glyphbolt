@@ -44,6 +44,37 @@ priv fn image_error(error: image.Error) -> ImageError {
     }
 }
 
+// The first frame decoder stops before the trailer. Walk the framing only,
+// skipping colour tables and compressed bytes, so a 0x3b inside a payload
+// cannot hide a truncation and trailing padding does not hide the trailer.
+priv fn check_gif_blocks(data: [u8], max_blocks: u64) fails { ImageError } {
+    if data.len() < 13 { fail .Invalid }
+    let at = 13u64
+    if data[10] & 0x80 != 0 { at += 6u64 << (data[10] & 7) }
+    for _ in 0..max_blocks {
+        if at >= data.len() { fail .Invalid }
+        match data[at] {
+            0x3b => return,
+            0x21 => { at += 2 }, // extension and label
+            0x2c => {
+                if at + 10 > data.len() { fail .Invalid }
+                let packed = data[at + 9]
+                at += 10
+                if packed & 0x80 != 0 { at += 6u64 << (packed & 7) }
+                at += 1 // LZW minimum code size
+            },
+            _ => fail .Invalid,
+        }
+        while true {
+            if at >= data.len() { fail .Invalid }
+            let size = data[at].to_u64()
+            at += size + 1
+            if size == 0 { break }
+        }
+    }
+    fail .Invalid
+}
+
 priv fn decode_pixels(data: [u8], tga: bool) -> PixelImage fails { ImageError } {
     if data.is_empty() { fail .Invalid }
     if data.len() > MAX_IMAGE_BYTES { fail .Limit }
@@ -56,8 +87,7 @@ priv fn decode_pixels(data: [u8], tga: bool) -> PixelImage fails { ImageError } 
         image.inspect(data, caps) catch { e => fail image_error(e) }
     }
     check_image_size(header.w.to_u64(), header.h.to_u64())?
-    // A complete first GIF frame can precede a truncated animation.
-    if header.format is .Gif && data[data.len() - 1] != 0x3b { fail .Invalid }
+    if header.format is .Gif { check_gif_blocks(data, caps.max_chunks)? }
     // A TGA 1.0 raster must consume the final byte. Otherwise a damaged
     // TGA 2.0 footer could be mistaken for an older, footerless file.
     if tga && !data.ends_with(b"TRUEVISION-XFILE.\x00") &&

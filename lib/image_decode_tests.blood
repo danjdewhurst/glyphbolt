@@ -50,6 +50,18 @@ test "image decoding uses the first frame of an animated GIF and requires the tr
     assert got.width == 1 && got.height == 1
     assert got.rgba.view_of().eq(b"\xff\x00\x00\xff")
     assert (try decode_image(data[..data.len() - 1])) is .Err(.Invalid)
+    data.push_bytes(b"\x00padding")
+    assert decode_image(data)?.rgba.view_of().eq(got.rgba.view_of())
+}
+
+test "image decoding distinguishes a GIF trailer from an extension byte" {
+    let data: Vec<u8> = []
+    data.push_bytes(b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\x00\x00\x00\x00\xff")
+    data.push_bytes(b"\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00")
+    data.push_bytes(b"\x21\xfe\x01\x3b")
+    assert (try decode_image(data)) is .Err(.Invalid)
+    data.push_bytes(b"\x00\x3b\x00")
+    assert decode_image(data)?.width == 1
 }
 
 test "image decoding reads ASCII and 16-bit binary PPM" {

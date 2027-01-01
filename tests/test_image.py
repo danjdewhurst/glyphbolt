@@ -15,6 +15,7 @@ import zlib
 from test_render import NAMES, run
 
 RIDGE = Path("examples/ridge.png")
+IMAGES = Path("tests/images")
 GREY = b"P6\n3 1\n255\n" + b"\0" * 3 + b"\x80" * 3 + b"\xff" * 3
 CHECKS = b"P6\n2 2\n255\n" + b"\xff" * 3 + b"\0" * 6 + b"\xff" * 3
 WHITE = b"P3\n1 1\n1\n1 1 1\n"
@@ -59,6 +60,32 @@ class ImageCLI(unittest.TestCase):
         for shell in ("bash", "zsh"):
             flags = set(re.findall(rb"--[a-z-]+", help_text))
             self.assertLessEqual(flags, set(re.findall(rb"--[a-z-]+", run("./gbolt", "completions", shell).stdout)))
+
+    def test_independent_encoders_and_first_frame_or_page(self):
+        # Original MIT fixtures from ImageMagick. The lossy WebP and LZW
+        # TIFF each show white first, then black.
+        letter = b"######\n#.....\n####..\n#.....\n"
+        for name, expected in (
+            ("f-progressive.jpg", letter), ("f.bmp", letter), ("f.qoi", letter),
+            ("two.webp", b"######\n" * 6), ("double.tif", b"######\n" * 3),
+        ):
+            with self.subTest(name=name):
+                data = (IMAGES / name).read_bytes()
+                self.assertEqual(self.render("--width", "6", "--cell-aspect", "1:1",
+                                             "--ramp", ".#", data=data), expected)
+                self.error("invalid_image", data=data[:20])
+
+    def test_footerless_tga_requires_a_filename_hint(self):
+        # Top-left, uncompressed BGR, one white and one black pixel.
+        tga = bytes.fromhex("000002 0000000000 00000000 0200 0100 1820 ffffff 000000")
+        self.error("unsupported_image", data=tga)
+        with tempfile.TemporaryDirectory() as tmp:
+            for suffix in (".tga", ".TGA"):
+                path = Path(tmp) / ("pair" + suffix)
+                path.write_bytes(tga)
+                self.assertEqual(self.render(path, "--width", "2", "--ramp", ".#"), b"#.\n")
+                path.write_bytes(tga[:-1])
+                self.error("invalid_image", path)
 
     def test_scriptable_fixtures_and_output_sizes(self):
         image = RIDGE.read_bytes()

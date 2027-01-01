@@ -185,14 +185,14 @@ priv fn completions(shell: str) -> str fails { Usage } {
     let colours = "default black red green yellow blue magenta cyan white bright-black bright-red bright-green bright-yellow bright-blue bright-magenta bright-cyan bright-white"
     if shell == "bash" {
         return "_glyphbolt() {
-    local words='$commands' i file cur=\"$${COMP_WORDS[COMP_CWORD]}\"
+    local words='$commands' i file paths=0 cur=\"$${COMP_WORDS[COMP_CWORD]}\"
     COMPREPLY=()
     for ((i=1; i<COMP_CWORD; i++)); do
         case \"$${COMP_WORDS[i]}\" in
             text) words='$flags'; break ;;
             banner) words='$banner'; break ;;
-            draw) words='$drawing'; break ;;
-            image) words='$images'; break ;;
+            draw) words='$drawing'; paths=1; break ;;
+            image) words='$images'; paths=1; break ;;
             fonts) words='$actions' ;;
             preview) words='--width --sample --help --json-errors'; break ;;
             install) words='--to --help --json-errors'; break ;;
@@ -202,10 +202,9 @@ priv fn completions(shell: str) -> str fails { Usage } {
         esac
     done
     case \"$${COMP_WORDS[COMP_CWORD-1]}\" in
-        --input|--control|--output|--font|--to|install|list|inspect|validate|preview)
-            while IFS= read -r file; do COMPREPLY+=(\"$$file\"); done < <(compgen -f -- \"$$cur\")
-            return ;;
-        --width|--height|--tab-width|--viewport|--font-entry|--sample|--|bash|zsh) return ;;
+        --input|--control|--output|--font|--to|install|list|inspect|validate|preview) paths=2 ;;
+        --) (( paths )) || return; paths=2 ;;
+        --width|--height|--tab-width|--viewport|--font-entry|--sample|bash|zsh) return ;;
         --filter) words='$filters' ;;
         --symbols) words='ascii dense blocks half braille' ;;
         --palette) words='rgb greyscale' ;;
@@ -218,7 +217,12 @@ priv fn completions(shell: str) -> str fails { Usage } {
         --colour) words='auto none 256 rgb' ;;
         --fg|--bg) words='$colours' ;;
         --text-anchor|--canvas-anchor) words='$positions' ;;
+        *) if (( paths )) && [[ $$cur != -* && -n $$cur ]]; then paths=2; fi ;;
     esac
+    if (( paths == 2 )); then
+        while IFS= read -r file; do COMPREPLY+=(\"$$file\"); done < <(compgen -f -- \"$$cur\")
+        return
+    fi
     COMPREPLY=( $$(compgen -W \"$$words\" -- \"$$cur\") )
 }
 complete -o filenames -F _glyphbolt glyphbolt gbolt
@@ -228,14 +232,14 @@ complete -o filenames -F _glyphbolt glyphbolt gbolt
         return "#compdef glyphbolt gbolt
 _glyphbolt() {
     local -a choices
-    local i
+    local i paths=0
     choices=($commands)
     for ((i=2; i<CURRENT; i++)); do
         case $$words[i] in
             text) choices=($flags); break ;;
             banner) choices=($banner); break ;;
-            draw) choices=($drawing); break ;;
-            image) choices=($images); break ;;
+            draw) choices=($drawing); paths=1; break ;;
+            image) choices=($images); paths=1; break ;;
             fonts) choices=($actions) ;;
             preview) choices=(--width --sample --help --json-errors); break ;;
             install) choices=(--to --help --json-errors); break ;;
@@ -246,7 +250,8 @@ _glyphbolt() {
     done
     case $$words[CURRENT-1] in
         --input|--control|--output|--font|--to|install|list|inspect|validate|preview) _files; return ;;
-        --width|--height|--tab-width|--viewport|--font-entry|--sample|--|bash|zsh) return ;;
+        --) if (( paths )); then _files; fi; return ;;
+        --width|--height|--tab-width|--viewport|--font-entry|--sample|bash|zsh) return ;;
         --filter) choices=($filters) ;;
         --symbols) choices=(ascii dense blocks half braille) ;;
         --palette) choices=(rgb greyscale) ;;
@@ -259,6 +264,7 @@ _glyphbolt() {
         --colour) choices=(auto none 256 rgb) ;;
         --fg|--bg) choices=($colours) ;;
         --text-anchor|--canvas-anchor) choices=($positions) ;;
+        *) if (( paths )) && [[ $$PREFIX != -* && -n $$PREFIX ]]; then _files; return; fi ;;
     esac
     compadd -- $$choices
 }

@@ -357,6 +357,11 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions draw) == *" --repl "* ]] || exit 15
             [[ $(suggestions image --symbols) == *" braille "* ]] || exit 16
             [[ $(suggestions image --palette) == *" greyscale "* ]] || exit 17
+            for command in image draw; do
+                COMP_WORDS=(gbolt "$command" examples/ri); COMP_CWORD=2
+                _glyphbolt
+                [[ " ${COMPREPLY[*]} " == *" examples/ridge.png "* ]] || exit 18
+            done
         '''
         for path in {shutil.which("bash"), "/bin/bash"}:
             if path and Path(path).is_file():
@@ -383,5 +388,10 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions draw) == *" --repl "* ]] || exit 13
                 [[ $(suggestions image --symbols) == *" half "* ]] || exit 14
                 [[ $(suggestions image --palette) == *" rgb "* ]] || exit 15
+                _files() { print -r -- "files $PREFIX" }
+                for command in image draw; do
+                    words=(gbolt "$command" examples/ri); CURRENT=3; PREFIX=examples/ri
+                    [[ $(_glyphbolt) == "files examples/ri" ]] || exit 16
+                done
             '''
             subprocess.run(["zsh", "-f", "-c", zsh], check=True, timeout=5)
