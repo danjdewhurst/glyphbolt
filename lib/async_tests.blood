@@ -1,0 +1,39 @@
+namespace glyphbolt
+
+@tag("pool")
+test "scoped asynchronous renders propagate errors and preserve results" {
+    provide { std.tasks.PoolTasks } {
+        let text = ""
+        render_async("Z", .{}) { move task =>
+            text = task.join()?
+        }
+        assert text == "Z\n"
+        render_async("Z", width: 0) { move task =>
+            assert task.join() is .Err(.InvalidSize)
+        }
+    }
+}
+
+@tag("pool")
+test "a cached font can be rendered concurrently with another request" {
+    let cache = FontCache.new()
+    cache.preload([cache_fixture("one")])?
+    let .Some(font) = cache.get("one") else { assert false; return }
+    let opts = Options { width: 4 }
+    let expected = render_figfont("AA", font, opts)?
+    provide { std.tasks.PoolTasks } {
+        let result = ""
+        render_figfont_async("AA", font, opts, .{}) { move task =>
+            result = render("Hello", width: 3) ?? "failed"
+            assert task.join()? == expected
+        }
+        assert result == "Hel\nlo\n"
+        render_figfont_async("AA", font, Options { width: 1 }, .{}) { move task =>
+            assert task.join() is .Err(.TooWide)
+        }
+        render_async("stop", font: .Banner) { move task =>
+            std.tasks.Task.cancel(move task)
+        }
+    }
+    assert cache.evict("one")
+}

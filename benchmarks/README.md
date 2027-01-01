@@ -46,3 +46,12 @@ is identical in both checkouts. A font change starts a new standalone baseline.
 Verify each build against its own [keycaps.txt](keycaps.txt).
 This workload includes file access, TOIlet parsing, layout and UTF-8 output.
 Like Banner v1, this is informational.
+
+## Library font cache
+
+Run `blood bench --samples 31`. Both [cache workloads](../lib/bench.blood)
+render `Glyphbolt` at 80 columns with the same one-row FIGlet font. The
+`bench_parse_and_render` workload parses the source on each iteration.
+`bench_cached_render` preloads the font once and includes the lookup in every
+timed iteration. Neither workload starts a process or writes to a terminal.
+The [cache tests](../lib/font_cache_tests.blood) compare the resulting bytes.

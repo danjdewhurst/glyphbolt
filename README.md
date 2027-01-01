@@ -116,6 +116,31 @@ assert grid.cell(2, 0).is_none()
 
 Use `glyphbolt.parse_figfont(source)?` for an in-memory font. Pass the result to `glyphbolt.render_figfont(text, font, options)?` or `glyphbolt.layout_figfont(text, font, options)?`. An optional `FigOptions` argument controls spacing, direction and hardblanks. `glyphbolt.read_font_zip(bytes)?` checks and expands a pack into names and UTF-8 source strings. Parse each source before use. For name discovery alone, call `glyphbolt.list_font_zip(bytes)?`.
 
+#### Reusing fonts and rendering asynchronously
+
+Keep a `FontCache` in a long-running program. Pass the result of `read_font_zip` to `preload`, or supply named strings. This example assumes `source` contains the [Keycaps font](examples/keycaps.tlf). The caller grants `.Scheduler` for the worker pool.
+
+```blood
+let cache = glyphbolt.FontCache.new()
+cache.preload([glyphbolt.ArchivedFont { name: "keycaps", source }])?
+if cache.get("keycaps") is .Some(font) {
+    let opts = glyphbolt.Options { width: 40 }
+    let direct = glyphbolt.render_figfont("Bolt", font, opts)?
+    provide { std.tasks.PoolTasks } {
+        glyphbolt.render_figfont_async("Bolt", font, opts, .{}) { move task =>
+            // Other work can run here before joining.
+            assert task.join()? == direct
+        }
+    }
+}
+assert cache.evict("keycaps")
+cache.clear()
+```
+
+Keys are case-sensitive and use 1–255 bytes. A cache holds at most 32 fonts, 4 MiB of source data by input size and 262,144 decoded glyph and comment rows. It retains parsed fonts only. A failed batch leaves existing entries intact. Evict a key before reusing it. Lookups borrow the font for the render.
+
+`render_async` has the same task interface for normal text and the built-in banner. Join the task or call `std.tasks.Task.cancel(move task)` inside the callback. A join returns the synchronous result or error. The task cannot escape its scope. Cancellation can still wait for CPU work to finish. A single short banner typically costs less to render synchronously. The CLI stays synchronous and does not create a cache or worker pool.
+
 ## Feature comparison
 
 The tables describe the verified commands and library. See the [performance checks](benchmarks/README.md) for reproducible measurements.
@@ -166,9 +191,9 @@ AIC = ascii-image-converter. TTE = TerminalTextEffects. Mermaid = mermaid-ascii.
 | Check font files for structural errors with a dedicated utility | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | Install individual fonts or font packs from the CLI | ✓ | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Parse a font from an in-memory string | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Preload fonts and clear the font cache | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Preload fonts and clear the font cache | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Load fonts in a browser | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Render banners synchronously or asynchronously | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Render banners synchronously or asynchronously | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 
 Glyphbolt's five-row built-in font covers printable ASCII. External fonts support [additional character codes](#external-fonts), including Unicode tags. Multi-code-point graphemes and missing characters use a fallback.
 
