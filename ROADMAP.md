@@ -2,7 +2,7 @@
 
 Build a useful command first. The first release candidate should let a person or an AI agent pipe text into Glyphbolt, generate an 80-column ASCII banner and save it in a README without a terminal or manual cleanup.
 
-The long-term target is the union of the capabilities in the [feature comparison](README.md#feature-comparison). Checked steps are complete. Check off a step only when the corresponding behaviour passes its acceptance checks. The README records what actually ships.
+The long-term target is the union of the capabilities in the [feature comparison](COMPARISON.md). Checked steps are complete. Check off a step only when the corresponding behaviour passes its acceptance checks. The feature comparison records what actually ships.
 
 ## Implementation order
 
@@ -26,7 +26,7 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 - [x] Bundle a redistributable font. Render plain ASCII banners with a column limit and word or character wrapping. Save output directly without overwriting an existing file unless explicitly requested. [21–22]
 - [ ] Render arbitrary text as large banners. Missing characters and multi-code-point graphemes still use a fallback. [1]
 
-**First release candidate.** The [README example](README.md#designed-for-ai-agents) and [release CLI tests](tests/test_render.py) exercise this workflow. Pipe text into both commands without a terminal. Verify that each saved banner matches stdout, fits within 80 columns and contains no escape codes. Check that a second run protects the original file. The remaining font work can ship later.
+**First release candidate.** The [agent example](docs/agents.md) and [release CLI tests](tests/test_render.py) exercise this workflow. Pipe text into both commands without a terminal. Verify that each saved banner matches stdout, fits within 80 columns and contains no escape codes. Check that a second run protects the original file. The remaining font work can ship later.
 
 - [x] Parse external FIGlet and TOIlet fonts, including ZIP files. List, inspect, preview, validate and install fonts and packs. Bound decompression and reject unsafe paths. [2–9]
 - [x] Parse in-memory fonts. [10]
@@ -53,7 +53,7 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 - [ ] Add batch input, newline and NUL lists, explicit HTTP(S) input and file watching. Limit download size and redirects. [56–58, 71]
 - [x] Decode still GIF, WebP, TIFF, BMP, QOI, PPM and both TGA variants. Report available codecs with `image --formats`. [60–64, 72]
 - [x] Decode 16-bit PGM, XWD and Farbfeld. [65, 69, 74]
-- [ ] Extend [OpenEXR and DDS coverage](README.md#supported-image-profiles). Radiance HDR, common OpenEXR scanlines, single DDS textures through BC3 and ICO already work. [73, 75]
+- [ ] Extend [OpenEXR and DDS coverage](docs/images.md#supported-image-profiles). Radiance HDR, common OpenEXR scanlines, single DDS textures through BC3 and ICO already work. [73, 75]
 - [ ] Add still decoding for SVG, AVIF, HEIF and JPEG XL. [66–68]
 - [x] Map brightness to presets or custom characters. Render Braille with a configurable threshold. [77–79, 84–85]
 - [ ] Add glyph shape matching, symbol classes, fill symbols, runtime fonts and repeated text. Extend block symbols with sextant and octant shapes. [76, 80–83, 86]
@@ -89,7 +89,7 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 
 - [ ] Register wipe and slide first. Add random selection with inclusion and exclusion lists, repeat counts and canvas reuse. Add the interactive picker, text editing, frame stepping, opt-in plugins and generated effect flags. Let agents select and configure effects without entering the editor. [169–171, 174–175, 177–178]
 - [ ] Build the pulsing BLOOD banner, stretching drips, droplets, splash ripples and filling pool. Simulate fire with diffusion, cooling, glow, drifting sparks, keyboard controls and live resizing. [188–195]
-- [ ] Implement the [37 named effects](README.md#effect-names) in small batches. Include the initial wipe and slide effects in this count. Give each effect a deterministic preview. [196–232]
+- [ ] Implement the [37 named effects](COMPARISON.md#effect-names) in small batches. Include the initial wipe and slide effects in this count. Give each effect a deterministic preview. [196–232]
 
 **Exit check.** Compare the registered names with the full baseline list. Run each effect headlessly with a frame limit and inspect first, middle and final frames. Check filtered selection, repeat counts and canvas reuse. Test resize, cancellation and invalid plugin configuration.
 
@@ -119,6 +119,6 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 | HTML export | 5 | An independent browser renders escaped text and colours |
 | Animated GIF export | 6 | A decoder confirms frame order, delays and looping |
 
-For every milestone, run the [project checks](AGENTS.md#verifying-changes), publish a reproducible example and update the comparison with verified support and limits. A partial mark stays open. Track new README rows here as the comparison grows.
+For every milestone, run the [project checks](AGENTS.md#verifying-changes), publish a reproducible example and update the comparison with verified support and limits. A partial mark stays open. Track new comparison rows here as the comparison grows.
 
 Before claiming parity, recheck each row against the pinned references. Before claiming a speed or memory improvement, compare equivalent release builds on the same machine with the same inputs, dimensions, colour mode and output destination. Report median time, run count, peak memory and visual differences. Keep performance claims specific to the measured workload.

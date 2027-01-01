@@ -1,8 +1,25 @@
 # Contributing to Glyphbolt
 
-Glyphbolt is planning its first release. You can help now by checking a feature comparison, proposing a terminal use case or improving the documentation. Follow the [development setup](README.md#development-setup) to build the CLI.
+Glyphbolt is planning its first release. You can help now by checking a feature comparison, proposing a terminal use case or improving the documentation. Follow the [development setup](#development-setup) to build the CLI.
 
 Please follow the [code of conduct](CODE_OF_CONDUCT.md). Use the [security policy](SECURITY.md) for vulnerabilities.
+
+## Development setup
+
+The [Blood workspace](workspace.blood) contains a host-independent [library](lib) and a [CLI](cli). Build `glyphbolt` in the repository root to enable the `gbolt` symlink on systems that support symbolic links.
+
+Install [Blood](https://github.com/anomalyco/blood) and a compatible Clang compiler. Run these commands from the repository root. The workspace selects Blood 0.0.30 without changing your global default.
+
+```sh
+blood toolchain install 0.0.30
+blood pkg fetch
+blood check
+blood lint
+blood test
+blood build cli.main --release -o ./glyphbolt
+./glyphbolt --help
+./gbolt --version
+```
 
 ## Design for people and AI agents
 
@@ -10,7 +27,7 @@ For CLI changes, show how an agent could complete the task without a terminal or
 
 ## Check a comparison
 
-1. Find the row in the [feature comparison](README.md#feature-comparison) and the revision in [Sources](README.md#sources).
+1. Find the row in the [feature comparison](COMPARISON.md) and the revision in [Sources](COMPARISON.md#sources).
 2. Check the upstream code, documentation or command output. Record the revision, flags and any optional dependencies.
 3. Explain what the evidence shows. Distinguish terminal support from browser-only features. If the behaviour changed after the pinned revision, say when.
 
