@@ -1,0 +1,50 @@
+---
+name: glyphbolt
+description: Use Glyphbolt to turn text, logos and images into ASCII banners, Braille line art or colour block artwork for READMEs and terminals. Also use it to draw text badges and refine terminal art for a specific width.
+---
+
+# Glyphbolt
+
+Run `glyphbolt --help` and check the relevant command's `--help` for the installed options. The shorthand is `gbolt`. In a trusted source checkout, use the local build (`./glyphbolt`). If neither is available, see the [build instructions](https://github.com/danjdewhurst/glyphbolt#get-started). The skill contains no executable.
+
+## Choose a starting point
+
+Use the requested width in terminal columns. If the destination is unknown, start at 80 columns with plain output. Substitute the user's text or local image for the examples below. Pass user input as data, keeping file paths quoted.
+
+**README heading.** Keep the title on one line of banner text. With wrapping disabled, overflow produces an error you can act on. If the text won't fit, try a narrower font or use plain text. The built-in font substitutes `?` for non-ASCII characters. Check the spelling before accepting the result.
+
+```sh
+glyphbolt banner Glyphbolt --width 80 --wrap none --no-colour
+```
+
+**Portable image.** For a plain text file or Markdown code block, start with an ASCII brightness ramp. Supply just the width to preserve proportions. Add a height limit to fit a box.
+
+```sh
+glyphbolt image ridge.png --width 80 --ascii --no-colour
+```
+
+**Fine line art.** When Unicode is acceptable, try Braille for thin strokes. The two outline thresholds retain faint edges connected to stronger ones. For a solid logo, compare against the same render without the outline.
+
+```sh
+glyphbolt image ridge.png --width 40 --symbols braille --outline 12:32 --no-colour
+```
+
+**Colour terminal.** Half blocks show two colours per cell. Use RGB for a truecolour terminal or `--colour 256` for an indexed terminal. Both emit ANSI escapes even when redirected.
+
+```sh
+glyphbolt image ridge.png --width 80 --symbols half --colour rgb
+```
+
+For a badge with exact text and borders, use `glyphbolt draw --help` and pass a script with `--input FILE`. Coordinates start at the top left and increase right and down. Use the batch command for unattended work.
+
+## Refine and deliver
+
+Inspect the result in a monospaced view at the destination width. Compare a second render at the same size if detail is lost. Change one setting at a time.
+
+- If dark lettering disappears on a transparent background, try `--invert` with plain output. Check holes in letters and the outer silhouette. For partially transparent edges, match the destination background with `--matte '#ffffff'` on white or `--matte '#000000'` on black.
+- If tones merge, try `--auto-contrast`. For banding in an ASCII gradient, try `--dither diffusion`. Remove dithering if it breaks up small lettering.
+- If a logo is only recognisable at a larger width, keep the requested limit and report which details were lost. Preserve important words as readable text alongside the art when appropriate.
+
+Check the exit status and keep stderr separate. For automation, add `--json-errors` and read the `code` field on failure. Use `--output FILE` for a new file. This sends the art to the file instead of stdout. Only use `--overwrite` when replacement is authorised.
+
+Verify the final artifact. For strict ASCII, allow only printable ASCII and newlines. For Unicode, count display columns. For ANSI, measure visible cells after excluding styling. In Markdown, preserve leading spaces inside a fenced text block and keep ANSI escapes out. When editing an existing document, change only the requested section.

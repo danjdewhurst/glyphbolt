@@ -46,6 +46,14 @@ printf 'Glyphbolt\n' | ./glyphbolt banner --width 80 --no-colour
 
 Run `./glyphbolt --help` to explore the commands. The examples use `./gbolt`, a symlink to the same executable. Use `./glyphbolt` if your checkout does not support symlinks.
 
+## Agent skill
+
+The [Glyphbolt skill](skills/glyphbolt/SKILL.md) helps agents choose a rendering mode, check legibility and refine the result. Build the CLI first and put `glyphbolt` on your agent’s `PATH`, or run it from the checkout as `./glyphbolt`.
+
+Copy the [glyphbolt folder](skills/glyphbolt) into your agent’s skills directory. For example, you can put the skill in `~/.agents/skills/glyphbolt/SKILL.md`. Start a new session and try this prompt.
+
+> Use $glyphbolt to turn examples/ridge.png into 60-column ASCII art for a README. Compare two contrast settings and show me the clearer version.
+
 ## Examples
 
 ### Turn a picture into terminal art
