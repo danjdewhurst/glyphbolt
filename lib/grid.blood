@@ -13,6 +13,9 @@ pub enum Anchor { NW, N, NE, W, Centre, E, SW, S, SE }
 pub enum Wrap { Word, Char, None }
 
 @derive(Copy, Eq)
+pub enum BlankLines { Keep, Trim, Squeeze }
+
+@derive(Copy, Eq)
 pub enum Font { Text, Banner }
 
 @derive(Copy)
@@ -25,6 +28,8 @@ pub struct Options {
     pub text_anchor: Anchor = .NW
     pub canvas_anchor: Anchor = .NW
     pub wrap: Wrap = .Word
+    pub paragraphs: bool = false
+    pub blank_lines: BlankLines = .Keep
     pub tab_width: u64 = 4
     pub ascii: bool = false
     pub preserve_colour: bool = false

@@ -44,3 +44,15 @@ pub fn bench_cached_render(mut b: std.perf.Bencher) -> u64 {
     }
     total
 }
+
+/// Include rule parsing, decoding, joining and blank-row handling.
+pub fn bench_paragraphs(mut b: std.perf.Bencher) -> u64 {
+    let input = "one\ntwo\n\nthree\nfour\n"
+    let total = 0u64
+    while b.step() {
+        let .Ok(text) = try decode_text(input, .Latin1, "flc2a\nt a-z A-Z\n") else { return 0 }
+        let result = render(text, font: .Banner, paragraphs: true, blank_lines: .Squeeze) ?? ""
+        total += result.len().black_box()
+    }
+    total
+}

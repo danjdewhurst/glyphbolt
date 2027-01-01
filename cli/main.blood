@@ -52,16 +52,25 @@ priv fn resolve_options(req: Request) -> glyphbolt.Options needs { std.sys.Stdio
     o
 }
 
-priv fn read_input(req: Request) -> str needs { std.sys.Fs, std.sys.Stdio }
-    fails { Usage, std.sys.IoError, std.Malformed } {
+priv fn read_input(req: Request, control: [u8]) -> str needs { std.sys.Fs, std.sys.Stdio }
+    fails { Usage, std.sys.IoError, std.Malformed, glyphbolt.DecodeError } {
+    // Validate the rules before waiting for data on stdin.
+    let decoder = glyphbolt.TextDecoder.new(req.encoding, control)?
+    let plain = control.is_empty() && decoder.is_utf8()
     let source = if req.operand is .Some(value) {
-        value.clone()
-    } else if !req.input.is_empty() {
-        std.sys.Fs.read_regular_bounded(req.input, glyphbolt.MAX_INPUT)?.into_str()?
-    } else if std.sys.Stdio.is_tty(0) {
-        fail Usage { message: "Supply text, pipe UTF-8 input or use --input FILE." }
+        if !decoder.is_utf8() {
+            fail Usage { message: "Use a pipe or --input FILE for non-UTF-8 input." }
+        }
+        if plain { value.clone() } else { decoder.decode(value)? }
     } else {
-        std.sys.Stdio.read_all_bytes(glyphbolt.MAX_INPUT)?.into_str()?
+        let data = if !req.input.is_empty() {
+            std.sys.Fs.read_regular_bounded(req.input, glyphbolt.MAX_INPUT)?
+        } else if std.sys.Stdio.is_tty(0) {
+            fail Usage { message: "Supply text, pipe input or use --input FILE." }
+        } else {
+            std.sys.Stdio.read_all_bytes(glyphbolt.MAX_INPUT)?
+        }
+        if plain { data.into_str()? } else { decoder.decode(data.view_of())? }
     }
     if source.is_empty() { fail Usage { message: "Expected non-empty text or --input FILE." } }
     source
@@ -112,7 +121,29 @@ priv fn render_request(req: Request, json: bool) -> u8
     let opts = resolve_options(req)
     if req.command is .Fonts { return stdout(font_command(req, opts)?, json) }
     let font: Option<glyphbolt.FigFont> = if req.font.is_empty() { .None } else { .Some(load_font(req.font, req.entry)?) }
-    let input = try { read_input(req)? } catch {
+    let control = if req.control.is_empty() { std.bytes.Bytes.new() } else {
+        try {
+            std.sys.Fs.read_regular_bounded(req.control, glyphbolt.MAX_CONTROL)?
+        } catch {
+            std.sys.IoError { kind: .Invalid, .. } => {
+                report(json, "invalid_control", "Use a regular FIGlet control file up to 256 KiB.")
+                return 2
+            },
+            std.sys.IoError { .. } => {
+                report(json, "control_error", "Cannot read control file. Check the path and permissions.")
+                return 1
+            },
+        }
+    }
+    let input = try { read_input(req, control.view_of())? } catch {
+        glyphbolt.DecodeError { kind, line } => {
+            let code = match kind {
+                .InvalidControl | .UnsafeControl | .UnsupportedControl | .ControlLimit => "invalid_control",
+                _ => "invalid_input",
+            }
+            report(json, code, glyphbolt.DecodeError { kind, line }.message())
+            return 2
+        },
         std.sys.IoError { kind: .Invalid, .. } => {
             report(json, "invalid_input", "Use a regular file or piped text up to 1 MiB.")
             return 2
@@ -135,6 +166,7 @@ priv fn render_request(req: Request, json: bool) -> u8
     if req.output.is_empty() { return stdout(output, json) }
     try {
         if req.overwrite && !req.font.is_empty() { let _ = can_replace(req.output, req.font)? }
+        if req.overwrite && !req.control.is_empty() { let _ = can_replace(req.output, req.control)? }
         save_file(req.output, output, req.overwrite, req.input)?
     } catch {
         std.sys.IoError { kind: .Exists, .. } => {

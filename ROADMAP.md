@@ -31,7 +31,7 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 - [x] Parse in-memory fonts. [10]
 - [x] Support cache preload and eviction, and synchronous and asynchronous rendering. [11, 13]
 - [x] Implement horizontal and vertical fitting, kerning, smushing rules and bitmasks, hardblanks, direction and alignment. [14–20]
-- [ ] Handle paragraph joining, control files, legacy encodings and blank lines. [23–26]
+- [x] Handle paragraph joining, control files, legacy encodings and blank lines. [23–26]
 - [x] Set named or RGB colours. [27–28]
 
 **Exit check.** Compare fixed-font output with reference banners at narrow, exact-fit and wide widths. Cover right-to-left text, malformed fonts, pack installation, cache resets, control files and legacy encodings. Generate the README banner unattended. Record startup time and peak memory for the release build.

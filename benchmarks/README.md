@@ -55,3 +55,10 @@ render `Glyphbolt` at 80 columns with the same one-row FIGlet font. The
 `bench_cached_render` preloads the font once and includes the lookup in every
 timed iteration. Neither workload starts a process or writes to a terminal.
 The [cache tests](../lib/font_cache_tests.blood) compare the resulting bytes.
+
+## Paragraph input
+
+Run `blood bench -k bench_paragraphs --samples 31`. Each iteration parses a
+FIGlet uppercase rule, decodes Latin-1 text, joins two pairs of lines, renders
+an 80-column ASCII banner and reduces the gap to one row. This includes rule
+compilation but excludes process startup and file access.

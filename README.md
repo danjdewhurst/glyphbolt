@@ -26,7 +26,7 @@ printf 'Glyphbolt\n' | ./gbolt banner --width 80 --no-colour | cmp "$tmp/art.txt
 LC_ALL=C awk 'length > 80 || /[^ -~]/ { exit 1 } END { if (!NR) exit 1 }' "$tmp/art.txt"
 ```
 
-The CLI refuses to overwrite an existing file unless you specify `--overwrite`. Use `--json-errors` for [machine-readable diagnostics](#cli-behaviour). See the [roadmap](ROADMAP.md) for the remaining work on fonts, images, animation and diagrams.
+The CLI refuses to overwrite an existing file unless you specify `--overwrite`. Use `--json-errors` for [machine-readable diagnostics](#cli-behaviour). See the [roadmap](ROADMAP.md) for the remaining work on drawing, images, animation and diagrams.
 
 ## Development setup
 
@@ -60,9 +60,9 @@ Run either name with no arguments or `--version` to print the build description.
 
 - **Layout.** Width follows the output terminal or defaults to 80 columns. Set `--width` explicitly or use `--ignore-terminal` for stable dimensions. Height grows to fit unless you set `--height`. Tabs use input display columns before wrapping. The default `--wrap word` splits long words between graphemes. Use `char` to wrap at each character or `none` to reject overflow. Output omits trailing spaces.
 - **Position.** `--text-anchor` places lines inside the canvas. `--canvas-anchor` positions the canvas inside the output terminal or an explicit `--viewport 80x24`. Both accept `nw`, `n`, `ne`, `w`, `c`, `e`, `sw`, `s` and `se`. The default is top left (`nw`). The viewport adds leading space without clipping or filling the rest of the terminal.
-- **Limits.** Use UTF-8 input up to 1 MiB. Use 1–4096 columns, 1–16384 rows, up to 1,048,576 cells and tab stops every 1–32 columns (default 4). The original [MIT](LICENSE) [banner font](lib/font.blood) covers printable ASCII. The built-in banner and `text --ascii` replace other visible graphemes with `?`.
+- **Limits.** Limit text to 1 MiB both before and after decoding. UTF-8 is the default. Use 1–4096 columns, 1–16384 rows, up to 1,048,576 cells and tab stops every 1–32 columns (default 4). The original [MIT](LICENSE) [banner font](lib/font.blood) covers printable ASCII. The built-in banner and `text --ascii` replace other visible graphemes with `?`.
 - **Colour.** Redirected and saved output defaults to plain text. `--no-colour` forces plain output. `--colour 256` and `--colour rgb` force indexed and truecolour ANSI output. Automatic colour respects `NO_COLOR` and `TERM=dumb`. Set `--fg` or `--bg` to a named ANSI colour or a quoted `#RRGGBB` value. Input controls are removed. `--preserve-colour` reads the foreground and background from ANSI SGR sequences. An SGR reset restores the terminal default, including when the initial foreground or background was set with an option. Raw escapes never pass through.
-- **Files.** `--output FILE` saves instead of writing to stdout. A new file requires a filesystem with hard links for atomic creation. `--overwrite` can replace a regular file and preserves its POSIX permission bits. New files use mode 0666 subject to umask. Input aliases and symbolic destinations are protected.
+- **Files.** `--output FILE` saves instead of writing to stdout. A new file requires a filesystem with hard links for atomic creation. `--overwrite` can replace a regular file and preserves its POSIX permission bits. New files use mode 0666 subject to umask. Input, font and control file aliases and symbolic destinations are protected.
 - **Completions.** Use `eval "$(gbolt completions bash)"` in Bash or `source <(gbolt completions zsh)` in Zsh after `compinit`. Each script registers both names.
 
 Errors go to stderr. Add `--json-errors` for one object with a stable `code` and a human-readable `message`. For example, `./gbolt --json-errors --unknown` leaves stdout empty and exits with 2.
@@ -70,8 +70,8 @@ Errors go to stderr. Add `--json-errors` for one object with a stable `code` and
 | Exit | Meaning | JSON codes |
 | ---: | --- | --- |
 | 0 | Success or a closed output pipe | None |
-| 1 | Cannot read input or fonts, install, save or write output | `input_error`, `font_error`, `output_exists`, `output_error` |
-| 2 | Bad arguments, invalid input, unsupported fonts or text that cannot fit | `invalid_arguments`, `invalid_input`, `invalid_font`, `invalid_archive`, `font_selection`, `layout_error` |
+| 1 | Cannot read input, fonts or control files, install, save or write output | `input_error`, `font_error`, `control_error`, `output_exists`, `output_error` |
+| 2 | Bad arguments, invalid input, unsupported fonts or text that cannot fit | `invalid_arguments`, `invalid_input`, `invalid_control`, `invalid_font`, `invalid_archive`, `font_selection`, `layout_error` |
 
 ### External fonts
 
@@ -103,7 +103,30 @@ Pass the path directly to `banner --font`. Glyphbolt detects ZIP data even in fi
 - **Packs.** Use stored or deflated ZIP entries. Limits are 512 entries, 1 MiB each and 16 MiB total before and after decompression. These limits include non-font entries. Glyphbolt checks paths and checksums, rejects links and unsafe names, and flattens font paths. Case-insensitive duplicate font names fail. Finder resource forks under `__MACOSX/` are skipped after safety checks. Only `.flf` and `.tlf` files are installed. Keep the original pack and check its licence before redistribution.
 - **Installation.** Specify `fonts install FILE --to DIR`. Use portable names of at most 255 bytes with ASCII letters, digits, spaces, parentheses, `+`, `-`, `_` and `.`. Names cannot start with a space, dot or hyphen, or use a reserved device name. All fonts and destinations are checked before writing. The directory can be new or existing. Each file is published separately and existing files are protected. An interruption or write failure can leave earlier files installed.
 
+### Paragraphs and input encodings
+
+Both `text` and `banner` keep input lines separate by default. Use `--paragraphs` to join consecutive nonblank lines with one space before wrapping. It preserves indentation on the first line and ignores spaces and tabs around a join. A blank line starts a new paragraph. Unlike FIGlet’s `-p`, indentation alone does not start one. A final newline adds no space, including in right-to-left banners.
+
+Use `--blank-lines trim` to remove blank rows around the artwork or `squeeze` to also reduce internal gaps to one row. The default is `keep`. This runs after font fitting and before alignment. Use `--vertical full` with an external font to preserve gaps during fitting. Layout limits apply before trimming. Trimming an entirely blank result leaves zero rows unless you request a height.
+
+```sh
+printf 'One\ntwo\n\nthree\n' | ./gbolt banner --paragraphs --blank-lines squeeze
+printf '\332\304\277\n' | ./gbolt text --encoding cp437
+
+tmp=$(mktemp -d)
+printf 'flc2a\nt a-z A-Z\n' > "$tmp/upper.flc"
+./gbolt text --control "$tmp/upper.flc" 'Hello'
+python3 tools/make_control.py shift-jis > "$tmp/jp.flc"
+printf '\223\372\226\173\n' | ./gbolt text --control "$tmp/jp.flc"
+```
+
+- **Source bytes.** Use `--encoding utf8`, `latin1` or `cp437` for files and pipes. A text argument is always UTF-8. The [table generator](tools/make_control.py) uses Python 3.10+ standard codecs. Choose `hz`, `shift-jis` or `iso-2022-jp` once, then reuse the generated file with `--control`. The last example prints `日本`. Banners need a font with matching glyphs.
+- **Rules.** Use one uncompressed FIGlet control file of up to 256 KiB. Write `t` with Latin-1 literals, escaped character codes or equal-length ranges, or use pairs of decimal, octal or hex numbers. Glyphbolt also reads adjacent escapes and escaped ranges without a leading `t`, as found in FIGlet’s `upper.flc`. FIGlet 2.2.5 ignores those unprefixed ranges. The first match wins. Use `f` to start another translation pass. Limits are eight passes and 65,536 expanded entries in total. The file may start with `flc2a`. Start a comment with `#`.
+- **Encoding commands.** The last of `u` (UTF-8), `h` (HZ), `j` (Shift-JIS), `b` (double-byte) or `g` (ISO 2022 graphic sets) overrides `--encoding`. Map packed and private character codes to Unicode before rendering. The generated Japanese tables exclude vendor extensions such as CP932. The ISO 8859-8 left-to-right and right-to-left marks are dropped. Invalid sequences, missing packed-code mappings and rules that introduce terminal controls or other bidirectional controls fail. The decoder supports ISO 2022 designations and shifts, without enforcing every profile's switching rules.
+
 ### Blood library
+
+Use `glyphbolt.decode_text(bytes, .Utf8, rules)?` before layout to apply a control file. For repeated calls, compile it once with `glyphbolt.TextDecoder.new(.Utf8, rules)?`. Each `decoder.decode(bytes)?` starts with a fresh shift state. Use the renderer to filter terminal sequences before display. Set `paragraphs: true` or `blank_lines: .Trim` or `.Squeeze` in the render options.
 
 The [library](lib) has no host capabilities. Call `glyphbolt.render` to get text or `glyphbolt.layout` to inspect the grid. Coordinates start at zero. The two columns of a wide glyph refer to the same cell. Out-of-bounds lookups return `None`.
 
@@ -212,12 +235,14 @@ FIGlet enables TLF by default. FIGlet.js parses uncompressed TLF data, but its l
 | Align banners left, centre or right | ✓ | ✗ | ✓ | ✓ | ✗ | ✗ |
 | Wrap banners to a specified column count | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Switch between word and character wrapping | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Join line breaks within paragraphs before rendering | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
-| Remap characters with .flc control files | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
-| Read HZ, Shift-JIS and ISO 2022 input | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
-| Strip or normalise blank lines around a banner | ✗ | ✗ | ✓ | ✗ | ✓ | ✗ |
+| Join line breaks within paragraphs before rendering | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| Remap characters with .flc control files | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| Read HZ, Shift-JIS and ISO 2022 input | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| Strip or normalise blank lines around a banner | ✓ | ✗ | ✓ | ✗ | ✓ | ✗ |
 | Set banner foreground and background with RGB values | ✓ | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Set named ANSI foreground and background colours | ✓ | ✗ | ✓ | ✗ | ✗ | ✗ |
+
+Glyphbolt reads HZ, Shift-JIS and ISO 2022 through [control files](#paragraphs-and-input-encodings). The supplied generator covers HZ, standard Shift-JIS and ISO-2022-JP.
 
 #### Filters and drawing
 

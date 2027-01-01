@@ -1,0 +1,39 @@
+namespace glyphbolt
+
+test "join only consecutive nonblank lines before wrapping" {
+    let opts = Options { paragraphs: true }
+    assert render("A\nB", .{})? == "A\nB\n"
+    assert render("  first\t \r\n\tsecond  \n \t \n  next\n", opts)? == "  first second\n\n  next\n"
+    assert render("a\n   ", opts)? == "a\n\n"
+    assert render("\n\n", opts)? == "\n\n"
+    assert render("hi\n世界", paragraphs: true, width: 7)? == "hi 世界\n"
+    assert render("hi\n世界", paragraphs: true, width: 6)? == "hi\n世界\n"
+    assert (try render("AB\nCD", paragraphs: true, width: 4, wrap: .None)) is .Err(.TooWide)
+    assert render("A\n B", paragraphs: true, font: .Banner)? == render("A B", font: .Banner)?
+    let rtl = render_figfont("A\nB\n", identity_font()?, opts, rtl: .Some(true))?
+    assert rtl == "B A\n"
+}
+
+test "joining preserves colours across discarded whitespace and removes control strings first" {
+    let opts = Options { paragraphs: true, preserve_colour: true, colour: .Truecolour }
+    let src = " \x1b[31mA\t \n  \x1b[34m B\x1b[0m\n\x1b]52;c;ignored\x07\nC\nD"
+    let expected = " \x1b[31mA \x1b[34mB\x1b[0m\n\nC D\n"
+    assert render(src, opts)? == expected
+    assert render_figfont(src, identity_font()?, opts, vertical: .Full)? == expected
+    assert render("界\n  \x1b[32mé\n  2", opts)? == "界 \x1b[32mé 2\x1b[0m\n"
+}
+
+test "trim or squeeze empty artwork rows before height and alignment" {
+    let source = "\nA\n\n\nB\n\n"
+    let opts = Options { blank_lines: .Trim }
+    assert render(source, opts)? == "A\n\n\nB\n"
+    assert render(source, blank_lines: .Squeeze)? == "A\n\nB\n"
+    assert render("\n \n", opts)? == ""
+    assert render("A\n\n\nB", height: 3, blank_lines: .Squeeze)? == "A\n\nB\n"
+    assert (try render(source, height: 2, blank_lines: .Squeeze)) is .Err(.TooTall)
+    assert render("\nA\n\n", width: 2, height: 3, text_anchor: .SE, blank_lines: .Trim)? == "\n\n A\n"
+    assert render_figfont(source, identity_font()?, opts, vertical: .Full)? == "A\n\n\nB\n"
+    let banner = render("A", font: .Banner)?
+    assert render("\nA\n\n", font: .Banner, blank_lines: .Trim, height: 5)? == banner
+    assert render("\nA\n\nA\n", font: .Banner, blank_lines: .Squeeze)? == "$banner\n$banner"
+}

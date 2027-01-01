@@ -46,7 +46,7 @@ priv fn add_row(mut grid: Grid, letters: [Cell], opts: Options) fails { RenderEr
     let banner = opts.font is .Banner
     let rows = if banner { FONT_HEIGHT } else { 1u64 }
     let height = grid.rows.len() + rows
-    if opts.height > 0 && height > opts.height { fail .TooTall }
+    if opts.blank_lines is .Keep && opts.height > 0 && height > opts.height { fail .TooTall }
     if height > MAX_HEIGHT || height * opts.width > MAX_CELLS { fail .Limit }
     let end = letters.len()
     while end > 0 && letters[end-1].text == " " { end -= 1 }
@@ -125,7 +125,7 @@ pub fn layout(input: str, opts: Options) -> Grid fails { RenderError } {
     validate(input, opts)?
     let grid = Grid { columns: opts.width }
     let changes: Vec<StyleChange> = []
-    let text = clean_text(input, opts.preserve_colour, opts.style, mut changes)
+    let text = prepare_text(input, opts, mut changes)
     let change = 0u64
     let style = opts.style
     let next = 0u64
@@ -164,6 +164,7 @@ pub fn layout(input: str, opts: Options) -> Grid fails { RenderError } {
 }
 
 priv fn position_grid(move grid: Grid, opts: Options) -> Grid fails { RenderError } {
+    if !(opts.blank_lines is .Keep) { grid.rows = normalise_rows(move grid.rows, opts.blank_lines) }
     if opts.height > 0 && grid.rows.len() > opts.height { fail .TooTall }
     grid.lines = if opts.height > 0 { opts.height } else { grid.rows.len() }
     grid.top = vertical(opts.text_anchor, grid.lines - grid.rows.len())

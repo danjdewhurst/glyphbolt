@@ -1,0 +1,154 @@
+namespace glyphbolt
+
+test "decode explicit Latin-1 and CP437, preserving UTF-8 by default at the CLI" {
+    assert decode_text("Café ☕", .Utf8)? == "Café ☕"
+    let latin: [u8; 4] = [67, 97, 102, 233]
+    assert decode_text(latin, .Latin1)? == "Café"
+    let dos: [u8; 8] = [0xda, 0xc4, 0xbf, 10, 0xb3, 0x82, 0xb3, 0xff]
+    assert decode_text(dos, .Cp437)? == "┌─┐\n│é│ "
+    let bad = try decode_text(latin, .Utf8)
+    assert bad is .Err(DecodeError { kind: .InvalidUtf8, .. })
+    assert decode_text("猫", .Latin1, "u\n")? == "猫"
+}
+
+test "FIGlet literal and numeric mappings, ranges, escaped characters and comments" {
+    let rules = "flc2a\r\n# Latin-1 literals\r\n\r\nt a-c A-C\n0x23 0125 # octal U\nt \\\\ \\ \nt \\65 \\0x03a9\n"
+    assert decode_text("ac", .Utf8, "t a b\rt c d\r")? == "bd"
+    assert decode_text("abc#\\A", .Utf8, rules)? == "ABCU Ω"
+    assert decode_text("a b", .Utf8, "t \\  #")? == "a#b"
+    assert decode_text("x-y", .Utf8, "t - \\t\nt y \\n")? == "x\t\n"
+    let latin_rule: [u8; 5] = ['t', ' ', 0xe9, ' ', 'e']
+    assert decode_text("Café", .Utf8, latin_rule)? == "Cafe"
+    assert decode_text("a", .Utf8, "t a \\0x1f680")? == "🚀"
+}
+
+test "first matching rule wins each stage and f starts a new stage" {
+    let rules = "t A B\nt B A\nt A C\nt A-Z a-z\nf\nt B C"
+    assert decode_text("ABC", .Utf8, rules)? == "CAc"
+    assert decode_text("ABC", .Utf8)? == "ABC"
+}
+
+test "stock FIGlet table conventions allow adjacent escapes and suppress direction marks" {
+    assert decode_text("abc", .Utf8, "t \\97\\65\nt b\\66\nt c C")? == "ABC"
+    assert decode_text("AZ", .Utf8, "t \\0x01\\0x01 \\0x0100")? == "AZ"
+    assert decode_text("αβγ", .Utf8, "\\0x03B1-\\0x03B3 \\0x0391-\\0x0393")? == "ΑΒΓ"
+    let bytes: [u8; 4] = [0xfd, 0xe0, 0xfe, 65]
+    let rules = "0xFD 0x200E\n0xFE 0x200F\n0xE0 0x5D0"
+    assert decode_text(bytes, .Latin1, rules)? == "אA"
+    assert decode_text("abc", .Utf8, "j\n97 0x200E\n98 0x200F")? == "c"
+}
+
+test "translations never change existing terminal payloads or create dangerous controls" {
+    let text = "\x1b]52;c;secret\x07\x1b[31mred\x1b[0m"
+    let decoded = decode_text(text, .Utf8, "t a-z A-Z\nt ] Z\n")?
+    let c1 = std.text.from_scalar(0x9d)
+    assert decode_text("$c1!hidden\x07A", .Utf8, "t \\0x9d X")? == "A"
+    assert decode_text("\x1bΩ31mx", .Utf8, "t \\0x3a9 [")? == "[31mx"
+    assert decode_text("\x1b[3Ωmx", .Utf8, "t \\0x3a9 1")? == "1mx"
+    assert render(decoded, .{})? == "RED\n"
+    assert render(decoded, preserve_colour: true, colour: .Truecolour)? == "\x1b[31mRED\x1b[0m\n"
+    assert decode_text("A", .Utf8, "0x1b 0x1b\n0x9b 0x9b")? == "A"
+    for rules in ["t A \\e", "65 155", "t X \\0x202e", "t \\65-\\67 \\26-\\28"] {
+        let bad = try decode_text("A", .Utf8, rules)
+        assert bad is .Err(DecodeError { kind: .UnsafeControl, line: 1 })
+    }
+}
+
+test "bad mappings report the source line and unsupported commands never silently pass" {
+    for bad in ["t", "t ab", "t x", "t z-a a-z", "t a-z A-C", "t A \\", "t a \\z", "0x 65",
+                "0109 21", "0x10ffff 0x110000", "123 0xd800", "t \\0xd7ff-\\0xe000 \\0xd7ff-\\0xe000",
+                "1 18446744073709551616"] {
+        let parsed = try decode_text("x", .Utf8, "# comment\n$bad")
+        assert parsed is .Err(DecodeError { kind: .InvalidControl, line: 2 })
+    }
+    let unsupported = try decode_text("x", .Utf8, "flc2a\nunknown\n")
+    assert unsupported is .Err(DecodeError { kind: .UnsupportedControl, line: 2 })
+}
+
+@tag("stress")
+test "bound input and UTF-8 output before layout" {
+    let large = Vec.filled<u8>(MAX_INPUT + 1, 0xdb)
+    let source = try decode_text(large, .Cp437)
+    assert source is .Err(DecodeError { kind: .InputLimit, .. })
+    let expanded = try decode_text(large.view_of()[..MAX_INPUT / 2], .Cp437)
+    assert expanded is .Err(DecodeError { kind: .InputLimit, .. })
+    let translated = try decode_text(large.view_of()[..MAX_INPUT / 2], .Latin1, "t \\219 \\0x10ffff")
+    assert translated is .Err(DecodeError { kind: .InputLimit, .. })
+    let file = try decode_text("a", .Utf8, large)
+    assert file is .Err(DecodeError { kind: .ControlLimit, .. })
+}
+
+test "bound the number of passes and mapping range expansions" {
+    let stages = try decode_text("a", .Utf8, "f\nf\nf\nf\nf\nf\nf\nf\n")
+    assert stages is .Err(DecodeError { kind: .ControlLimit, line: 8 })
+    let range = try decode_text("a", .Utf8, "t \\65536-\\131072 \\65536-\\131072")
+    assert range is .Err(DecodeError { kind: .ControlLimit, line: 1 })
+}
+
+test "private FIGlet codes can be translated but cannot leak as Unicode" {
+    let control = "t ~ \\-3\nt A \\65"
+    assert decode_text("A", .Utf8, control)? == "A"
+    let unsupported = try decode_text("~", .Utf8, control)
+    assert unsupported is .Err(DecodeError { kind: .Unmapped, .. })
+    assert decode_text("ab", .Utf8, "t a-b \\-3-\\-2\nf\nt \\-3-\\-2 X-Y")? == "XY"
+    for rules in ["t 1 \\-1", "t x \\-2147483648", "t \\-3-\\3 A-G"] {
+        let invalid = try decode_text("a", .Utf8, rules)
+        assert invalid is .Err(DecodeError { kind: .InvalidControl, .. })
+    }
+}
+
+test "HZ framing, continuation, escapes and packed Chinese codes" {
+    let hz = "flc2a\nh\n0x5650 0x4e2d\n0x397a 0x56fd"
+    assert decode_text("A~~B~\n~{VP9z~}!", .Utf8, hz)? == "A~B中国!"
+    let missing = try decode_text("~{VP~}", .Utf8, "h")
+    assert missing is .Err(DecodeError { kind: .Unmapped, .. })
+    for bad in ["~", "~{V", "~{VP", "~}", "~x", "~{~{"] {
+        let invalid = try decode_text(bad, .Utf8, hz)
+        assert invalid is .Err(DecodeError { kind: .InvalidEncoding, .. })
+    }
+}
+
+test "a compiled control file resets shift state between decodes and after failure" {
+    let decoder = TextDecoder.new(.Utf8, "g 0 94 B\ng 1 94 I\n0x490041 90")?
+    assert !decoder.is_utf8()
+    assert decoder.decode("\x0eA")? == "Z"
+    assert decoder.decode("A")? == "A"
+    assert (try decoder.decode("\x0e\x1b")) is .Err(DecodeError { kind: .InvalidEncoding, .. })
+    assert decoder.decode("A")? == "A"
+    assert TextDecoder.new(.Latin1, "u")?.is_utf8()
+}
+
+test "FIGlet Shift-JIS and DBCS precedence, double bytes and invalid pairs" {
+    let sjis: [u8; 5] = [0x93, 0xfa, 0x96, 0x7b, 0xb1]
+    let map = "0x93fa 0x65e5\n0x967b 0x672c\nh\nj"
+    assert decode_text(sjis, .Utf8, map)? == "日本ｱ"
+    let dbcs: [u8; 2] = [0xb0, 0xb1]
+    assert decode_text(dbcs, .Utf8, "b\n0xb0b1 0x41")? == "A"
+    let packed: [u8; 4] = [0xd8, 0xa1, 0xdf, 0xff]
+    assert decode_text(packed, .Utf8, "0xD8A1 0x4e2d\n0xDFFF 0x41\nb")? == "中A"
+    let invalid = try decode_text(packed, .Utf8, "b\n0xd8a1 0xd8a1")
+    assert invalid is .Err(DecodeError { kind: .InvalidControl, line: 2 })
+    let truncated = try decode_text(dbcs[..1], .Utf8, "b")
+    assert truncated is .Err(DecodeError { kind: .InvalidEncoding, .. })
+    let bad: [u8; 2] = [0x81, 0x7f]
+    let invalid = try decode_text(bad, .Utf8, "j")
+    assert invalid is .Err(DecodeError { kind: .InvalidEncoding, .. })
+}
+
+test "ISO 2022 G sets use designation and both locking and single shifts" {
+    let table = "g 0 94 J\ng1 94 I\ng L0\ng R 1\ng2 94 I\n0x4a005c 0xa5\n0x490031 0x30a2"
+    let bytes: [u8; 9] = [92, 0xb1, 14, 49, 15, 92, 142, 49, 92]
+    assert decode_text(bytes, .Utf8, table)? == "¥アア¥ア¥"
+    assert decode_text("\x1b(IA\x1b(BB", .Utf8, "g0 94 B\n0x490041 0x2605")? == "★B"
+    let jp = "g0 94 B\n0x42467c 0x65e5\n0x424b5c 0x672c"
+    assert decode_text("\x1b$$BF|K\\\x1b(B!", .Utf8, jp)? == "日本!"
+    assert decode_text("\x1b$$(BF|K\\\x1b(B!", .Utf8, jp)? == "日本!"
+    for malformed in ["\x1b", "\x1b$$", "\x1b$$B!", "\x1bN", "\x1b]52;c;secret\x07"] {
+        let invalid = try decode_text(malformed, .Utf8, jp)
+        assert invalid is .Err(DecodeError { kind: .InvalidEncoding, .. })
+    }
+    for bad in ["g", "g4 94 J", "g0 96 B", "gR4", "g 1 94x9 J", "gL0g"] {
+        let invalid = try decode_text("a", .Utf8, bad)
+        assert invalid is .Err(DecodeError { kind: .InvalidControl, .. })
+    }
+}

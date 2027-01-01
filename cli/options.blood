@@ -11,6 +11,8 @@ priv struct Request {
     help: bool = false
     operand: Option<str> = .None
     input: str = ""
+    control: str = ""
+    encoding: glyphbolt.Encoding = .Utf8
     font: str = ""
     entry: str = ""
     fig: glyphbolt.FigOptions = glyphbolt.FigOptions {}
@@ -67,6 +69,19 @@ priv fn fitting(value: str, vertical: bool) -> glyphbolt.FigFit fails { Usage } 
 priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
     match key {
         "--input" => { req.input = value.clone() },
+        "--control" => { req.control = value.clone() },
+        "--encoding" => {
+            req.encoding = match value {
+                "utf8" => .Utf8, "latin1" => .Latin1, "cp437" => .Cp437,
+                _ => fail Usage { message: "Expected --encoding utf8, latin1 or cp437." },
+            }
+        },
+        "--blank-lines" => {
+            req.options.blank_lines = match value {
+                "keep" => .Keep, "trim" => .Trim, "squeeze" => .Squeeze,
+                _ => fail Usage { message: "Expected --blank-lines keep, trim or squeeze." },
+            }
+        },
         "--font" => { req.font = value.clone() },
         "--font-entry" => { req.entry = value.clone() },
         "--horizontal" => { req.fig.horizontal = fitting(value, false)? },
@@ -148,6 +163,7 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
             }
             match arg {
                 "--ignore-terminal" => { req.ignore_terminal = true },
+                "--paragraphs" => { req.options.paragraphs = true },
                 "--ascii" => { req.options.ascii = true },
                 "--no-colour" => { req.auto_colour = false },
                 "--preserve-colour" => { req.options.preserve_colour = true },
