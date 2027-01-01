@@ -1,6 +1,55 @@
 namespace cli
 
 priv fn help_text(command: Command) -> str {
+    if command is .Draw {
+        return "Usage: glyphbolt draw [OPTIONS] [--] [SCRIPT]
+       gbolt draw --repl [--ascii] [--colour MODE] [--json-errors]
+
+Read a quoted UTF-8 script, a pipe or --input FILE. One instruction per line.
+Skip blank lines and lines starting with #. Start with a single blank cell
+at 0,0. Signed coordinates grow right and down. The canvas expands as needed.
+
+  grow X Y W H                Include this rectangle. W and H are positive.
+  text X Y DIR TEXT           Write in direction n ne e se s sw w or nw.
+  line X Y X2 Y2 [BRUSH]      Draw a line including both endpoints.
+  rect X Y W H [BRUSH]        Outline a rectangle.
+  polygon X,Y X,Y X,Y ...     Close the outline. Append -- BRUSH to customise.
+  fill X Y TILE               Fill matching connected ink within the canvas.
+  background TILE             Repeat behind ink. Use \"\" to clear the tile.
+  copy X Y W H DX DY [MODE]   Paste a snapshot at DX,DY. Skip unpainted cells.
+                              identity (default), mirror, flip, rotate-90,
+                              rotate-180 or rotate-270 clockwise.
+  fg COLOUR / bg COLOUR       Set future colours (default, black, red, green,
+                              yellow, blue, magenta, cyan, white, bright- names
+                              or #RRGGBB). Both start at default.
+  cell X Y / bounds           Write one JSON inspection record to stderr.
+  clear                       Reset artwork and colours. Keep work limits.
+
+TEXT, BRUSH and TILE use the rest of the line. A JSON string preserves edge
+spaces. Use \\n in a quoted tile for a new row. Tiles need equal row widths.
+Brushes and tiles use single-column glyphs. Omit BRUSH for automatic lines.
+
+  --repl           Read stdin live. Use show to print and quit to exit.
+                   Print pending changes on quit or EOF. No file options.
+  --input FILE     Read a regular script file instead of stdin.
+  --output FILE    Save the final artwork instead of printing it.
+  --overwrite      Allow replacing a different regular output file.
+  --ascii          Use ASCII line art and replace other Unicode with ?.
+  --colour MODE    auto (plain when redirected), none, 256 or rgb.
+  --no-colour      Same as --colour none.
+  --json-errors    Write code and message to stderr, plus line for scripts.
+  -h, --help       Print this help.
+
+Limits: 1 MiB, 65536 lines, 4096 columns, 16384 rows and 1048576 cells.
+Drawing allows 8388608 work units. REPL output allows 8388608 cells and 64 MiB.
+Exit: 0 success or closed pipe, 1 I/O error, 2 usage, input or drawing error.
+
+Examples:
+  printf 'rect 0 0 9 3\\ntext 2 1 e Hello\\n' | gbolt draw
+  glyphbolt draw --input examples/bolt.draw --ascii
+  gbolt draw --repl
+"
+    }
     if command is .Fonts {
         return "Usage: glyphbolt fonts ACTION [FILE|DIR] [OPTIONS]
 
@@ -103,6 +152,7 @@ Examples:
        gbolt     [--json-errors] COMMAND [OPTIONS]
 
   banner [TEXT]        Render a built-in or external font.
+  draw [SCRIPT]        Draw on a canvas from a script or use --repl.
   fonts ACTION         List, inspect, preview, validate or install fonts.
   text [TEXT]          Wrap and position Unicode or ASCII text.
   completions SHELL    Generate bash or zsh completions for both names.
@@ -125,7 +175,8 @@ priv fn completions(shell: str) -> str fails { Usage } {
     let flags = "--input --encoding --control --paragraphs --blank-lines --filter --output --overwrite --width --height --wrap --tab-width --text-anchor --canvas-anchor --viewport --ignore-terminal --ascii --colour --no-colour --preserve-colour --fg --bg --json-errors --help"
     let banner = "$flags --font --font-entry --direction --horizontal --vertical --show-hardblank"
     let actions = "list inspect preview validate install"
-    let commands = "text banner fonts completions --help --version --json-errors"
+    let drawing = "--repl --input --output --overwrite --ascii --colour --no-colour --json-errors --help"
+    let commands = "text banner draw fonts completions --help --version --json-errors"
     let filters = "rainbow metallic mirror flip crop border rotate-0 rotate-45 rotate-90 rotate-135 rotate-180 rotate-225 rotate-270 rotate-315"
     let positions = "nw n ne w c e sw s se"
     let colours = "default black red green yellow blue magenta cyan white bright-black bright-red bright-green bright-yellow bright-blue bright-magenta bright-cyan bright-white"
@@ -137,6 +188,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
         case \"$${COMP_WORDS[i]}\" in
             text) words='$flags'; break ;;
             banner) words='$banner'; break ;;
+            draw) words='$drawing'; break ;;
             fonts) words='$actions' ;;
             preview) words='--width --sample --help --json-errors'; break ;;
             install) words='--to --help --json-errors'; break ;;
@@ -175,6 +227,7 @@ _glyphbolt() {
         case $$words[i] in
             text) choices=($flags); break ;;
             banner) choices=($banner); break ;;
+            draw) choices=($drawing); break ;;
             fonts) choices=($actions) ;;
             preview) choices=(--width --sample --help --json-errors); break ;;
             install) choices=(--to --help --json-errors); break ;;

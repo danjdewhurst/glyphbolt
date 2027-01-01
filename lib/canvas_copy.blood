@@ -1,0 +1,71 @@
+namespace glyphbolt
+
+// Store orientation as a horizontal mirror followed by quarter turns.
+// Reflecting a rotated mark reverses its direction of rotation.
+priv fn draw_turn(mark: Mark, transform: CanvasTransform) -> Mark {
+    let out = mark
+    let turns: u8 = match transform {
+        .Identity => 0, .Rotate90 => 1, .Rotate180 => 2, .Rotate270 => 3,
+        .Mirror | .Flip => {
+            out.mirrored = !out.mirrored
+            out.turns = 4 - out.turns
+            if transform is .Flip { 2 } else { 0 }
+        },
+    }
+    out.turns = (out.turns + turns) % 4
+    out
+}
+
+/// Paste a snapshot at the given top-left coordinate. The selection must be
+/// in bounds and contain complete glyphs. Unpainted cells are transparent.
+/// Reflections and clockwise rotations also transform directional symbols.
+/// A quarter turn reserves a column per source row, or two if it has wide ink.
+pub fn Canvas.copy_rect(mut canvas: Canvas, source: Rect, to: Point, transform: CanvasTransform)
+    fails { CanvasError } {
+    draw_size(source)?
+    draw_validate(to.x, to.y)?
+    let w = source.width
+    let h = source.height
+    if !draw_inside(canvas.area, source.x, source.y) ||
+       !draw_inside(canvas.area, source.x + w.to_i64() - 1, source.y + h.to_i64() - 1) {
+        fail .Outside
+    }
+    draw_charge(mut canvas, w * h)?
+    let quarter = transform is .Rotate90 | .Rotate270
+    if quarter && h > MAX_WIDTH { fail .Limit }
+    let snapshot = Vec.with_capacity<u32>(w * h)
+    let lanes = Vec.filled<u64>(h, 1)
+    let span = 0u64
+    for y in 0..h {
+        for x in 0..w {
+            let mark = draw_read(canvas, source.x + x.to_i64(), source.y + y.to_i64())
+            if x == 0 && mark.id == 1 { fail .Wide }
+            if draw_wide(canvas, mark) {
+                if x + 1 == w { fail .Wide }
+                lanes[y] = 2
+            }
+            snapshot.push(draw_pack(mark))
+        }
+        span += lanes[y]
+    }
+    let target = Rect { x: to.x, y: to.y, width: if quarter { span } else { w },
+                        height: if quarter { w } else { h } }
+    canvas.area = draw_union(canvas.area, target)?
+    let lane = 0u64
+    for y in 0..h {
+        let bottom = h - 1 - y
+        for x in 0..w {
+            let mark = draw_unpack(snapshot[y * w + x])
+            if mark.id < 2 { continue }
+            let width = canvas.palette[mark.id.to_u64() - 2].width
+            let right = w - x - width
+            let (u, v) = match transform {
+                .Identity => (x, y), .Mirror => (right, y), .Flip => (x, bottom),
+                .Rotate90 => (span - lane - lanes[y], x),
+                .Rotate180 => (right, bottom), .Rotate270 => (lane, right),
+            }
+            draw_put(mut canvas, to.x + u.to_i64(), to.y + v.to_i64(), draw_turn(mark, transform))
+        }
+        lane += lanes[y]
+    }
+}

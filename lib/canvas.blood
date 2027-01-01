@@ -1,0 +1,261 @@
+namespace glyphbolt
+
+/// Coordinates are display columns and rows. Positive y points down.
+@derive(Copy, Eq)
+pub struct Point { pub x: i64, pub y: i64 }
+
+@derive(Copy, Eq)
+pub struct Rect { pub x: i64, pub y: i64, pub width: u64, pub height: u64 }
+
+@derive(Copy, Eq)
+pub enum Direction { N, NE, E, SE, S, SW, W, NW }
+
+@derive(Copy, Eq)
+pub enum CanvasTransform { Identity, Mirror, Flip, Rotate90, Rotate180, Rotate270 }
+
+@derive(Copy, Eq)
+pub enum CanvasError { InvalidSize, InvalidPattern, Outside, Wide, Limit }
+
+// Bound cumulative drawing work, including repeated visits to the same cells.
+// Limit each grapheme too, since a one-column brush can repeat a million times.
+pub const MAX_CANVAS_WORK: u64 = 8 * MAX_CELLS
+priv const MAX_MARK_BYTES: u64 = 256
+
+// A mark references one immutable palette entry. ID 0 is unpainted and ID 1
+// reserves the trailing column of a wide glyph. Transforms change orientation
+// without adding new copies of the text or its style to the palette.
+@derive(Copy, Eq)
+priv struct Mark {
+    id: u32 = 0
+    // A stroke tip looks like a full line, but has just one connection.
+    // Store that direction as 1..4 clockwise from north before transforms.
+    tip: u8 = 0
+    mirrored: bool = false
+    turns: u8 = 0
+}
+
+@derive(Copy)
+priv struct Tile { start: u32 = 0, width: u64 = 0, height: u64 = 0 }
+
+/// An expandable canvas. The origin stays in bounds. Untouched rows need
+/// no cell storage, and extending left or up never moves existing artwork.
+pub struct Canvas {
+    priv area: Rect = Rect { x: 0, y: 0, width: 1, height: 1 }
+    priv rows: Vec<Vec<u32>> = []
+    priv palette: Vec<Cell> = []
+    priv tile: Tile = Tile {}
+    priv pen: Tile = Tile {}
+    priv work: u64 = 0
+}
+
+pub fn Canvas.new() -> Canvas { Canvas {} }
+pub fn Canvas.bounds(canvas: Canvas) -> Rect { canvas.area }
+
+priv fn draw_charge(mut canvas: Canvas, cost: u64) fails { CanvasError } {
+    if cost > MAX_CANVAS_WORK - canvas.work { fail .Limit }
+    canvas.work += cost
+}
+
+priv fn draw_validate(x: i64, y: i64) fails { CanvasError } {
+    if x.unsigned_abs() >= MAX_WIDTH || y.unsigned_abs() >= MAX_HEIGHT { fail .Limit }
+}
+
+priv fn draw_size(rect: Rect) fails { CanvasError } {
+    if rect.width == 0 || rect.height == 0 { fail .InvalidSize }
+    if rect.width > MAX_WIDTH || rect.height > MAX_HEIGHT || rect.width * rect.height > MAX_CELLS {
+        fail .Limit
+    }
+    draw_validate(rect.x, rect.y)?
+}
+
+priv fn draw_inside(rect: Rect, x: i64, y: i64) -> bool {
+    x >= rect.x && x < rect.x + rect.width.to_i64() &&
+    y >= rect.y && y < rect.y + rect.height.to_i64()
+}
+
+priv fn draw_union(a: Rect, b: Rect) -> Rect fails { CanvasError } {
+    draw_size(b)?
+    let x = std.num.min(a.x, b.x)
+    let y = std.num.min(a.y, b.y)
+    let right = std.num.max(a.x + a.width.to_i64(), b.x + b.width.to_i64())
+    let bottom = std.num.max(a.y + a.height.to_i64(), b.y + b.height.to_i64())
+    let rect = Rect { x, y, width: (right - x).to_u64(), height: (bottom - y).to_u64() }
+    draw_size(rect)?
+    rect
+}
+
+/// Include a rectangle without allocating its blank cells or cropping old ink.
+pub fn Canvas.grow(mut canvas: Canvas, rect: Rect) fails { CanvasError } {
+    draw_charge(mut canvas, 1)?
+    canvas.area = draw_union(canvas.area, rect)?
+}
+
+// Interleave rows around the origin (0, -1, 1, -2, 2, ...). Each has
+// separate left and right halves, so a one-sided drawing stores no gaps.
+priv fn draw_index(x: i64, y: i64) -> (u64, u64) {
+    let row = if y < 0 { y.unsigned_abs() * 2 - 1 } else { y.to_u64() * 2 }
+    if x < 0 { (row * 2 + 1, x.unsigned_abs() - 1) } else { (row * 2, x.to_u64()) }
+}
+
+// Keep the palette index (at most 21 bits), tip and orientation together,
+// so rows and snapshots cost four bytes per occupied slot.
+priv fn draw_pack(mark: Mark) -> u32 {
+    mark.id * 64 + mark.tip.to_u32() * 8 + (if mark.mirrored { 4 } else { 0 }) + mark.turns.to_u32()
+}
+
+priv fn draw_unpack(bits: u32) -> Mark {
+    Mark { id: bits >> 6u32, tip: ((bits >> 3u32) & 7).to_u8(),
+           mirrored: bits & 4 != 0, turns: (bits & 3).to_u8() }
+}
+
+priv fn draw_read(canvas: Canvas, x: i64, y: i64) -> Mark {
+    let (i, j) = draw_index(x, y)
+    if i >= canvas.rows.len() || j >= canvas.rows[i].len() { return Mark {} }
+    draw_unpack(canvas.rows[i][j])
+}
+
+priv fn draw_set(mut canvas: Canvas, x: i64, y: i64, mark: Mark) {
+    let (i, j) = draw_index(x, y)
+    if i >= canvas.rows.len() {
+        canvas.rows.reserve(i + 1 - canvas.rows.len())
+        while i >= canvas.rows.len() { canvas.rows.push([]) }
+    }
+    if j >= canvas.rows[i].len() {
+        canvas.rows[i].reserve(j + 1 - canvas.rows[i].len())
+        while j >= canvas.rows[i].len() { canvas.rows[i].push(0) }
+    }
+    canvas.rows[i][j] = draw_pack(mark)
+}
+
+priv fn draw_wide(canvas: Canvas, mark: Mark) -> bool {
+    mark.id >= 2 && canvas.palette[mark.id.to_u64() - 2].width == 2
+}
+
+// Remove both halves when painting over either column of a wide character.
+priv fn draw_put(mut canvas: Canvas, x: i64, y: i64, mark: Mark) {
+    let wide = draw_wide(canvas, mark)
+    if draw_read(canvas, x, y).id == 1 { draw_set(mut canvas, x - 1, y, .{}) }
+    let last = if wide { x + 1 } else { x }
+    if draw_wide(canvas, draw_read(canvas, last, y)) { draw_set(mut canvas, last + 1, y, .{}) }
+    draw_set(mut canvas, x, y, mark)
+    if wide { draw_set(mut canvas, x + 1, y, Mark { id: 1 }) }
+}
+
+priv fn draw_period(n: i64, size: u64) -> u64 {
+    let rem = n % size.to_i64()
+    if rem < 0 { (rem + size.to_i64()).to_u64() } else { rem.to_u64() }
+}
+
+priv fn draw_tile(tile: Tile, x: i64, y: i64) -> Mark {
+    if tile.width == 0 { return Mark {} }
+    let i = draw_period(y, tile.height) * tile.width + draw_period(x, tile.width)
+    Mark { id: tile.start + i.to_u32() }
+}
+
+priv fn draw_visible(canvas: Canvas, x: i64, y: i64) -> Mark {
+    let mark = draw_read(canvas, x, y)
+    if mark.id == 0 { draw_tile(canvas.tile, x, y) } else { mark }
+}
+
+priv fn draw_cell(canvas: Canvas, mark: Mark) -> Cell {
+    if mark.id == 0 { return Cell { text: " ", width: 1, style: Style {} } }
+    let cell = canvas.palette[mark.id.to_u64() - 2].clone()
+    if mark.mirrored { cell.text = orient(move cell.text, .Mirror) }
+    if mark.turns > 0 { cell.text = orient(move cell.text, .Rotate(mark.turns * 2)) }
+    cell
+}
+
+/// Inspect the visible cell, including the repeating background. Both columns
+/// of a wide glyph return the same cell. Outside the current bounds returns None.
+pub fn Canvas.cell(canvas: Canvas, at: Point) -> Option<Cell> {
+    if !draw_inside(canvas.area, at.x, at.y) { return .None }
+    let mark = draw_visible(canvas, at.x, at.y)
+    if mark.id == 1 { mark = draw_read(canvas, at.x - 1, at.y) }
+    .Some(draw_cell(canvas, mark))
+}
+
+priv fn draw_clean(mut canvas: Canvas, src: str) -> str fails { CanvasError } {
+    if src.len() > MAX_INPUT { fail .Limit }
+    draw_charge(mut canvas, src.len() + 1)?
+    let changes: Vec<StyleChange> = []
+    clean_text(src, false, .{}, mut changes)
+}
+
+priv fn draw_step(direction: Direction) -> (i64, i64) {
+    match direction {
+        .N => (0, -1), .NE => (1, -1), .E => (1, 0), .SE => (1, 1),
+        .S => (0, 1), .SW => (-1, 1), .W => (-1, 0), .NW => (-1, -1),
+    }
+}
+
+/// Write one run, stripping controls. The starting point is the first glyph's
+/// leading column in the chosen direction. Westward glyphs extend to the left.
+/// Steps advance by the glyph width horizontally and one row vertically.
+pub fn Canvas.write(mut canvas: Canvas, at: Point, direction: Direction, text: str, style: Style)
+    fails { CanvasError } {
+    draw_validate(at.x, at.y)?
+    let clean = draw_clean(mut canvas, text)?
+    let (dx, dy) = draw_step(direction)
+    let area = canvas.area
+    let cursor = at
+    let positions: Vec<Point> = []
+    let ink: Vec<Cell> = []
+    let i = 0u64
+    while i < clean.len() {
+        let start = i
+        i = std.text.next_grapheme(clean, i)
+        if clean.byte(start) == '\n' || clean.byte(start) == '\t' { continue }
+        let glyph: view str = clean[start..i]
+        let width = std.text.grapheme_width(glyph)
+        if width == 0 { continue }
+        if glyph.len() > MAX_MARK_BYTES || width > 2 { fail .Limit }
+        let x = if dx < 0 { cursor.x + 1 - width.to_i64() } else { cursor.x }
+        area = draw_union(area, Rect { x, y: cursor.y, width, height: 1 })?
+        positions.push(Point { x, y: cursor.y })
+        ink.push(Cell { text: glyph.to_owned(), width, style })
+        cursor.x += dx * width.to_i64()
+        cursor.y += dy
+    }
+    if canvas.palette.len() + ink.len() > MAX_CELLS { fail .Limit }
+    let first = canvas.palette.len() + 2
+    canvas.palette.append_move(move ink)
+    canvas.area = area
+    for j in 0..positions.len() {
+        draw_put(mut canvas, positions[j].x, positions[j].y, Mark { id: (first + j).to_u32() })
+    }
+}
+
+priv fn draw_ascii(text: str, width: u64) -> str {
+    if width == 2 { return "??" }
+    match text {
+        "─" | "━" | "═" => "-", "│" | "┃" | "║" => "|",
+        "╱" => "/", "╲" => "\\", "╳" => "X",
+        "┌" | "┐" | "└" | "┘" | "├" | "┤" | "┬" | "┴" | "┼" => "+",
+        _ => "?",
+    }
+}
+
+/// Export a stable snapshot. The top-left corner becomes Grid coordinate 0,0.
+/// ASCII substitutions keep column counts. Repeated long marks are byte-limited.
+pub fn Canvas.grid(canvas: Canvas, ascii: bool) -> Grid fails { CanvasError } {
+    let r = canvas.area
+    let grid = Grid { columns: r.width, lines: r.height, rows: Vec.with_capacity<Row>(r.height) }
+    let bytes = 0u64
+    for y in 0..r.height {
+        let row = Row {}
+        let cursor = RowCursor {}
+        for x in 0..r.width {
+            let mark = draw_visible(canvas, r.x + x.to_i64(), r.y + y.to_i64())
+            if mark.id < 2 { continue }
+            let cell = draw_cell(canvas, mark)
+            if cell.text == " " && cell.style == (Style {}) { continue }
+            if ascii && cell.text.len() > 1 { cell.text = draw_ascii(cell.text, cell.width) }
+            bytes += cell.text.len()
+            if bytes > MAX_CANVAS_WORK { fail .Limit }
+            put_filtered(mut row, mut cursor, x, cell.text, cell.width, cell.style)
+        }
+        trim_row(mut row, .Truecolour)
+        grid.rows.push(move row)
+    }
+    grid
+}

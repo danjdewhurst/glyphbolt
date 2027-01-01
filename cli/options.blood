@@ -1,7 +1,7 @@
 namespace cli
 
 @derive(Copy, Eq)
-priv enum Command { Default, Version, Text, Banner, Fonts, Completions }
+priv enum Command { Default, Version, Text, Banner, Draw, Fonts, Completions }
 
 @derive(Copy, Eq)
 priv enum FontAction { List, Inspect, Preview, Validate, Install }
@@ -9,6 +9,7 @@ priv enum FontAction { List, Inspect, Preview, Validate, Install }
 priv struct Request {
     command: Command = .Default
     help: bool = false
+    repl: bool = false
     operand: Option<str> = .None
     input: str = ""
     control: str = ""
@@ -186,6 +187,7 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
             }
             match arg {
                 "--ignore-terminal" => { req.ignore_terminal = true },
+                "--repl" => { req.repl = true },
                 "--paragraphs" => { req.options.paragraphs = true },
                 "--ascii" => { req.options.ascii = true },
                 "--no-colour" => { req.auto_colour = false },
@@ -202,9 +204,9 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
             }
         } else if req.command is .Default {
             req.command = match arg {
-                "text" => .Text, "banner" => .Banner, "fonts" => .Fonts,
+                "text" => .Text, "banner" => .Banner, "draw" => .Draw, "fonts" => .Fonts,
                 "completions" => .Completions,
-                _ => fail Usage { message: "Expected text, banner, fonts or completions." },
+                _ => fail Usage { message: "Expected text, banner, draw, fonts or completions." },
             }
         } else if req.command is .Fonts && req.action.is_none() {
             req.action = .Some(match arg {
@@ -240,6 +242,17 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
         }
         return req
     }
+    if req.command is .Draw {
+        if req.help { return req }
+        for flag in seen.items_view() {
+            if flag is "--ascii" | "--colour" | "--repl" { continue }
+            if !req.repl && (flag is "--input" | "--output" | "--overwrite") { continue }
+            fail Usage { message: "Unsupported drawing option. See glyphbolt draw --help." }
+        }
+        if req.repl && req.operand.is_some() {
+            fail Usage { message: "Use stdin with --repl. Omit --repl to render a script." }
+        }
+    } else if req.repl { fail Usage { message: "Use --repl with draw." } }
     if seen.contains("--to") || seen.contains("--sample") {
         fail Usage { message: "Use --to with fonts install or --sample with fonts preview." }
     }
@@ -250,7 +263,7 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
     if !req.font.is_empty() && !(req.command is .Banner) {
         fail Usage { message: "Use --font with banner." }
     }
-    if !(req.command is .Text | .Banner) && !seen.is_empty() {
+    if !(req.command is .Text | .Banner | .Draw) && !seen.is_empty() {
         fail Usage { message: "Render options need text or banner." }
     }
     if req.overwrite && req.output.is_empty() {

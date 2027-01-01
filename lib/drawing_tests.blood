@@ -1,0 +1,163 @@
+namespace glyphbolt
+
+priv fn script_art(d: Drawing) -> str fails { DrawError } { d.grid(false)?.to_text(.Plain) }
+
+test "a drawing script matches direct canvas operations" {
+    let d = Drawing.new()
+    for line in ["# Two badges", "", "rect 0 0 9 3", "fill 1 1 .", "text 2 1 e Glyph",
+                 "copy 0 0 9 3 9 0 mirror"] {
+        assert d.execute(line)? is .None
+    }
+    assert script_art(d)? == "┌───────┐┌───────┐\n│.Glyph.││.hpylG.│\n└───────┘└───────┘\n"
+    let c = Canvas.new()
+    let r = Rect { x: 0, y: 0, width: 9, height: 3 }
+    c.rect(r, "", .{})?
+    c.fill(Point { x: 1, y: 1 }, ".", .{})?
+    c.write(Point { x: 2, y: 1 }, .E, "Glyph", .{})?
+    c.copy_rect(r, Point { x: 9, y: 0 }, .Mirror)?
+    assert c.bounds() == d.bounds()
+    assert c.grid(true)?.to_text(.Plain) == d.grid(true)?.to_text(.Plain)
+}
+
+test "only inspection produces compact JSON, with escaped text and signed coordinates" {
+    let d = Drawing.new()
+    assert d.execute("  # bounds  ")? is .None
+    assert d.execute("\ttext\t-2 +1 e 界")? is .None
+    assert d.execute("bounds")? == .Some("{\"type\":\"bounds\",\"x\":-2,\"y\":0,\"width\":3,\"height\":2}")
+    assert d.execute("cell -1 1")? == .Some("{\"type\":\"cell\",\"x\":-1,\"y\":1,\"text\":\"界\",\"width\":2}")
+    assert d.execute("cell 0 0")? == .Some("{\"type\":\"cell\",\"x\":0,\"y\":0,\"text\":\" \",\"width\":1}")
+    assert d.execute("cell 1 0")? == .Some("{\"type\":\"cell\",\"x\":1,\"y\":0,\"text\":null,\"width\":0}")
+    assert d.execute("text 0 0 e \"\\u0022\\u005c\"")? is .None
+    assert d.execute("cell 0 0")? == .Some("{\"type\":\"cell\",\"x\":0,\"y\":0,\"text\":\"\\\"\",\"width\":1}")
+    assert d.execute("cell 1 0")? == .Some("{\"type\":\"cell\",\"x\":1,\"y\":0,\"text\":\"\\\\\",\"width\":1}")
+}
+
+test "quoted drawing payloads preserve whitespace and support multiline patterns" {
+    let d = Drawing.new()
+    for line in ["grow -1 -1 7 4", "background \"ab\\ncd\"", "text 0 0 e \" x \"", "text 0 1 e #  hi"] {
+        assert d.execute(line)? is .None
+    }
+    assert script_art(d)? == "dcdcdcd\nb x bab\nd#  hid\nbababab\n"
+    assert d.execute("background \"\"")? is .None
+    assert script_art(d)? == "\n  x\n #  hi\n\n"
+    assert d.execute("clear")? is .None
+    assert d.execute("polygon 0,0 3,0 3,3 0,3 -- xo")? is .None
+    assert d.execute("fill 1 1 \"AB\\nCD\"")? is .None
+    assert script_art(d)? == "xoxo\noABx\nxCDo\noxox\n"
+}
+
+test "named and RGB colours belong to subsequent marks and clear resets them" {
+    let d = Drawing.new()
+    for line in ["fg bright-red", "bg #123abc", "line 0 0 2 0 x", "fg default", "bg default",
+                 "text 1 0 e o"] {
+        assert d.execute(line)? is .None
+    }
+    let g = d.grid(false)?
+    let expected = Style { fg: .Indexed(9), bg: .Rgb { r: 18, g: 58, b: 188 } }
+    assert g.cell(0, 0) is .Some(a) && a.style == expected
+    assert g.cell(1, 0) is .Some(b) && b.style == (Style {})
+    assert d.execute("fg red")? is .None
+    assert d.execute("clear")? is .None
+    assert d.bounds() == (Rect { x: 0, y: 0, width: 1, height: 1 })
+    assert d.execute("text 0 0 e X")? is .None
+    assert d.grid(false)?.cell(0, 0) is .Some(c) && c.style == (Style {})
+}
+
+test "all drawing directions and copy operations use the canvas conventions" {
+    let dirs: Vec<(str, Direction)> = [("n", .N), ("ne", .NE), ("e", .E), ("se", .SE),
+                                      ("s", .S), ("sw", .SW), ("w", .W), ("nw", .NW)]
+    let copies: Vec<(str, CanvasTransform)> = [("", .Identity), ("identity", .Identity),
+        ("mirror", .Mirror), ("flip", .Flip), ("rotate-90", .Rotate90),
+        ("rotate-180", .Rotate180), ("rotate-270", .Rotate270)]
+    for (name, dir) in dirs {
+        let d = Drawing.new()
+        let c = Canvas.new()
+        assert d.execute("text 0 0 $name ┌界f")? is .None
+        c.write(Point { x: 0, y: 0 }, dir, "┌界f", .{})?
+        assert d.bounds() == c.bounds() && script_art(d)? == c.grid(false)?.to_text(.Plain)
+    }
+    for (name, op) in copies {
+        let d = Drawing.new()
+        let c = Canvas.new()
+        assert d.execute("text 0 0 e ┌─┐")? is .None
+        assert d.execute("copy 0 0 3 1 1 0 $name")? is .None
+        c.write(Point { x: 0, y: 0 }, .E, "┌─┐", .{})?
+        c.copy_rect(c.bounds(), Point { x: 1, y: 0 }, op)?
+        assert d.bounds() == c.bounds() && script_art(d)? == c.grid(false)?.to_text(.Plain)
+    }
+}
+
+test "drawing errors identify physical lines without echoing input or committing failed instructions" {
+    let d = Drawing.new()
+    assert d.execute("# comment")? is .None
+    assert d.execute("   ")? is .None
+    assert d.execute("text 0 0 e OK")? is .None
+    let errors: Vec<(str, DrawProblem)> = [
+        ("TEXT 0 0 e a", .Unknown), ("repeat 1000 clear", .Unknown), ("quit", .Unknown),
+        ("fg private-value", .Colour), ("bg red trailing", .Syntax),
+        ("grow 4 4 -2 2", .InvalidSize), ("grow 4 4 2 2 extra", .Syntax),
+        ("rect 0 0 0 1", .InvalidSize), ("rect 0 0 3 2 界", .Wide),
+        ("line 0 0 4", .Syntax), ("line 0 0 x 2", .Number),
+        ("text 0 0 E wrong", .Direction), ("text 0 0 n", .Syntax),
+        ("text 0 0 e \"\"", .Syntax), ("text 1.0 0 n a", .Number),
+        ("text 0x10 0 s a", .Number), ("text 0 4_5 w a", .Number),
+        ("text 9223372036854775808 0 e a", .Number),
+        ("text -9223372036854775809 0 e a", .Number),
+        ("text -9223372036854775808 0 e a", .Limit),
+        ("text 4095 0 e AB", .Limit), ("fill 2 0 .", .Outside),
+        ("polygon 0,0 1,0", .InvalidSize), ("polygon 0,0 a 1,0", .Syntax),
+        ("polygon 0,0 1,1 1,0 --", .Syntax), ("polygon 0,0 1,1,2 1,0", .Number),
+        ("background \"x\\nyy\"", .InvalidPattern), ("background", .Syntax),
+        ("copy 0 0 2 1 0 0 rotate-45", .Transform), ("copy 0 0 2 1 0 0 mirror extra", .Syntax),
+        ("copy 2 0 3 1 0 0", .Outside), ("cell 1 1 extra", .Syntax),
+        ("bounds extra", .Syntax), ("clear extra", .Syntax),
+        ("text 0 0 e \"oops", .Quote), ("text 0 0 e \"x\" rest", .Quote),
+        ("text 0 0 e \"\\q\"", .Quote), ("text 0 0 e \"\\ud800\"", .Quote),
+    ]
+    for i in 0..errors.len() {
+        let (line, kind) = errors[i]
+        let .Err(error) = try d.execute(line) else {
+            std.test.fail_msg("Expected the invalid instruction at index $i to be rejected.")
+            return
+        }
+        assert error.kind == kind && error.line == 4 + i
+        let msg = error.message()
+        assert !msg.contains("private-value") && std.json.encode(msg) == "\"$msg\""
+        assert script_art(d)? == "OK\n"
+        assert d.bounds() == (Rect { x: 0, y: 0, width: 2, height: 1 })
+    }
+    assert d.execute("text 0 0 e X")? is .None
+    assert d.grid(false)?.cell(0, 0) is .Some(a) && a.style == (Style {})
+}
+
+test "drawing rejects raw and escaped controls even in comments or quoted strings" {
+    let d = Drawing.new()
+    for line in ["#\x1b[31m", "text 0 0 e a\x00b", "clear\r", "clear\nbounds", "fill 0 0 \x7f",
+                 "text 0 0 e a\tb", "\u{202e}clear", "# \u{85}", "background \"\\u001b[2J\"",
+                 "text 0 0 e \"a\\nb\"", "line 0 0 1 1 \"a\\nb\"", "background \"\\t\"",
+                 "text 0 0 e \"\\u2028\"", "polygon 0,0 1,1 0,1 -- \"\\u009b\""] {
+        assert (try d.execute(line)) is .Err(e) && e.kind == .Control
+    }
+    assert script_art(d)? == "\n"
+}
+
+test "clear preserves cumulative drawing work and input limits" {
+    let d = Drawing.new()
+    d.canvas.work = MAX_CANVAS_WORK - 1
+    assert d.execute("clear")? is .None
+    assert d.execute("grow 0 0 1 2")? is .None
+    assert d.execute("clear")? is .None
+    assert (try d.execute("grow 0 0 1 2")) is .Err(e) && e.kind == .Limit && e.line == 4
+    assert d.bounds().height == 1
+    let count = Drawing.new()
+    count.lines = MAX_DRAW_LINES - 2
+    assert count.execute("clear")? is .None
+    assert count.execute("# last")? is .None
+    assert (try count.execute("")) is .Err(e) && e.line == MAX_DRAW_LINES + 1 && e.kind == .Limit
+    let bytes = Drawing.new()
+    bytes.bytes = MAX_INPUT - 8
+    assert bytes.execute("clear")? is .None
+    assert bytes.execute("##")? is .None
+    assert (try bytes.execute("")) is .Err(e) && e.kind == .Limit && e.line == 3
+    assert (try bytes.execute("clear")) is .Err(e) && e.kind == .Limit && e.line == 4
+}

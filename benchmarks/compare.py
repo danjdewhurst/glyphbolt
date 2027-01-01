@@ -127,20 +127,27 @@ def main():
     result.update(revision=os.getenv("GITHUB_SHA"), base=os.getenv("BASE_SHA"),
                   compiler=os.getenv("BLOOD_VERSION"))
     # Compare the same input, with each revision's own expected output.
-    titles = {"banner": "ASCII banner", "keycaps": "TOIlet file and banner"}
-    for name, source in (("banner", None), ("keycaps", "examples/keycaps.tlf")):
+    banner = ("banner", "--width", "80", "--no-colour")
+    workloads = {
+        "banner": ("ASCII banner (80 columns)", None, (*banner, "Glyphbolt")),
+        "keycaps": ("TOIlet file and banner (80 columns)", "examples/keycaps.tlf",
+                    (*banner, "--font", "examples/keycaps.tlf", "Glyphbolt")),
+        "drawing": ("Drawing script (38 × 11)", "examples/bolt.draw",
+                    ("draw", "--input", "examples/bolt.draw", "--ascii", "--no-colour")),
+    }
+    for name, (_, source, arguments) in workloads.items():
         fixture = f"{name}.txt"
         builds = comparable_builds(paths, fixture, source)
         if "candidate" in builds:
-            flags = ("--font", str(builds["candidate"].parent / source)) if source else ()
-            result[name] = benchmark(builds, f"{name}-v1", fixture,
-                                     ("banner", "--width", "80", "--no-colour", *flags, "Glyphbolt"))
+            flags = tuple(str(paths["candidate"].parent / arg) if arg == source else arg
+                          for arg in arguments)
+            result[name] = benchmark(builds, f"{name}-v1", fixture, flags)
     Path("performance.json").write_text(json.dumps(result, indent=2) + "\n")
     print_summary("CLI startup", result)
-    for name, title in titles.items():
+    for name, (title, _, _) in workloads.items():
         if name in result:
             print()
-            print_summary(f"{title} (80 columns)", result[name])
+            print_summary(title, result[name])
     if result["regressions"]:
         print("\nRegression in " + ", ".join(result["regressions"]))
         return 1

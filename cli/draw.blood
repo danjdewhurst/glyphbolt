@@ -1,0 +1,139 @@
+namespace cli
+
+priv fn drawing_error(json: bool, error: glyphbolt.DrawError) needs { std.sys.Stdio } {
+    let n = error.line
+    let message = error.message()
+    if json {
+        std.sys.Stdio.eprintln("{\"code\":\"invalid_drawing\",\"line\":$n,\"message\":\"$message\"}")
+    } else {
+        std.sys.Stdio.eprintln("glyphbolt: Line $n. $message See glyphbolt draw --help.")
+    }
+}
+
+priv fn draw_script(input: str, ascii: bool) -> glyphbolt.Grid needs { std.sys.Stdio }
+    fails { glyphbolt.DrawError } {
+    let drawing = glyphbolt.Drawing.new()
+    let next = 0u64
+    while next < input.len() {
+        let start = next
+        let end = std.bytes.next_line(input, mut next)
+        let result = drawing.execute(input[start..end])?
+        if result is .Some(info) { std.sys.Stdio.eprintln(info) }
+    }
+    drawing.grid(ascii)?
+}
+
+priv struct DrawSession {
+    drawing: glyphbolt.Drawing
+    pending: bool = false
+    cells: u64 = glyphbolt.MAX_CANVAS_WORK
+    bytes: u64 = 67_108_864
+    line: u64 = 0
+}
+
+// Bound repeated exports separately from drawing work. A one-word show
+// command can make a million cells visible, including a repeating tile.
+priv fn display_canvas(mut session: DrawSession, opts: glyphbolt.Options) -> bool
+    needs { std.sys.Stdio } fails { glyphbolt.DrawError, std.sys.IoError } {
+    let bounds = session.drawing.bounds()
+    let cost = bounds.width * bounds.height
+    let limit = glyphbolt.DrawError { line: session.line, kind: .Limit }
+    if cost > session.cells { fail limit }
+    session.cells -= cost
+    let text = session.drawing.grid(opts.ascii)?.to_text(opts.colour)
+    if text.len() > session.bytes { fail limit }
+    session.bytes -= text.len()
+    session.pending = false
+    try {
+        std.sys.Stdio.write_out_no_sigpipe(text)?
+    } catch {
+        std.sys.IoError { kind: .BrokenPipe, .. } => return false,
+        _ => ?
+    }
+    true
+}
+
+priv fn repl_line(mut session: DrawSession, raw: str, opts: glyphbolt.Options, interactive: bool)
+    -> bool needs { std.sys.Stdio } fails { glyphbolt.DrawError, std.sys.IoError } {
+    session.line += 1
+    // Only spaces and tabs may surround a command. Leave embedded CRs
+    // for the drawing parser to diagnose, including before show and quit.
+    let line = std.text.trim_bytes(raw, |b| b == ' ' || b == '\t')
+    if line == "show" || line == "quit" {
+        // Count REPL commands in the same line budget and error locations.
+        let _ = session.drawing.execute("")?
+        if line == "show" { return display_canvas(mut session, opts)? }
+        if session.pending { let _ = display_canvas(mut session, opts)? }
+        return false
+    }
+    let reply = session.drawing.execute(raw) catch { e => {
+        if !interactive || e.kind is .Limit { fail e }
+        drawing_error(false, e)
+        return true
+    } }
+    if reply is .Some(info) {
+        std.sys.Stdio.eprintln(info)
+    } else if !line.is_empty() && !line.starts_with("#") {
+        session.pending = true
+    }
+    true
+}
+
+// Stay in normal line mode. Accumulate at most one bounded session and
+// advance the cursor once, even if reads split a UTF-8 character or CRLF.
+priv fn draw_repl(opts: glyphbolt.Options, json: bool) -> u8 needs { std.sys.Stdio }
+    fails { glyphbolt.DrawError } {
+    let session = DrawSession { drawing: glyphbolt.Drawing.new() }
+    let interactive = !json && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2)
+    let input = std.bytes.Bytes.new()
+    let at = 0u64
+    let start = 0u64
+    loop {
+        if interactive && at == start {
+            try {
+                std.sys.Stdio.write_err_bytes_no_sigpipe("draw> ")?
+            } catch {
+                std.sys.IoError { .. } => return 1,
+            }
+        }
+        let remaining = std.num.max(1, glyphbolt.MAX_INPUT - input.len())
+        let n = try {
+            std.sys.Stdio.read_in_max(mut input, remaining)?
+        } catch {
+            std.sys.IoError { .. } => {
+                report(json, "input_error", "Could not read the drawing session from stdin.")
+                return 1
+            },
+        }
+        if input.len() > glyphbolt.MAX_INPUT {
+            fail glyphbolt.DrawError { line: session.line + 1, kind: .Limit }
+        }
+        let src = input.view_of()
+        try {
+            while start < src.len() {
+                at = std.bytes.find_byte(src, at, src.len(), '\n')
+                if at == src.len() && n > 0 { break }
+                let end = at
+                if end > start && src[end-1] == '\r' { end -= 1 }
+                let raw = std.text.from_utf8_slice(src[start..end])?
+                if !repl_line(mut session, raw, opts, interactive)? { return 0 }
+                if at < src.len() { at += 1 }
+                start = at
+            }
+            if n == 0 {
+                if session.pending { let _ = display_canvas(mut session, opts)? }
+                return 0
+            }
+        } catch {
+            std.Malformed { .. } => {
+                report(json, "invalid_input", "Expected a UTF-8 drawing script.")
+                return 2
+            },
+            std.sys.IoError { .. } => {
+                report(json, "output_error", "Could not write the drawing to stdout.")
+                return 1
+            },
+            _ => ?
+        }
+    }
+}

@@ -1,0 +1,13 @@
+# Glyphbolt badge, 38 by 11 cells.
+fg #6197C8
+rect 0 0 38 11
+line 15 0 15 10
+fg #FFD666
+polygon 8,1 12,1 9,4 13,4 4,9 7,6 3,6 -- #
+fill 8 3 #
+fg #7DE3C2
+text 18 3 e G L Y P H B O L T
+fg #6197C8
+line 18 5 34 5
+fg default
+text 20 7 e Draw with text
