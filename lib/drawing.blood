@@ -5,7 +5,7 @@ pub const MAX_DRAW_LINES: u64 = 65_536
 @derive(Copy, Eq)
 pub enum DrawProblem {
     Unknown, Syntax, Number, Direction, Transform, Colour, Quote, Control,
-    InvalidSize, InvalidPattern, Outside, Wide, Limit
+    InvalidSize, InvalidPattern, Outside, Wide, Bounds, Limit
 }
 
 @derive(Copy, Eq)
@@ -26,6 +26,7 @@ pub fn DrawError.message(error: DrawError) -> str {
         .InvalidPattern => "Use a non-empty pattern with equally wide rows.",
         .Outside => "Keep the fill seed or copy source inside the canvas.",
         .Wide => "Use single-column brushes and select complete wide glyphs.",
+        .Bounds => "Fit the canvas and origin within 4096 columns, 16384 rows and 1048576 cells.",
         .Limit => "Drawing exceeds an input, canvas or work limit.",
     }
 }
@@ -45,7 +46,7 @@ pub fn Drawing.bounds(drawing: Drawing) -> Rect { drawing.canvas.bounds() }
 priv fn script_problem(error: CanvasError) -> DrawProblem {
     match error {
         .InvalidSize => .InvalidSize, .InvalidPattern => .InvalidPattern,
-        .Outside => .Outside, .Wide => .Wide, .Limit => .Limit,
+        .Outside => .Outside, .Wide => .Wide, .Bounds => .Bounds, .Limit => .Limit,
     }
 }
 

@@ -32,7 +32,7 @@ pub fn Canvas.copy_rect(mut canvas: Canvas, source: Rect, to: Point, transform: 
     }
     draw_charge(mut canvas, w * h)?
     let quarter = transform is .Rotate90 | .Rotate270
-    if quarter && h > MAX_WIDTH { fail .Limit }
+    if quarter && h > MAX_WIDTH { fail .Bounds }
     let snapshot = Vec.with_capacity<u32>(w * h)
     let lanes = Vec.filled<u64>(h, 1)
     let span = 0u64

@@ -52,12 +52,12 @@ test "canvas strips controls and preserves colour, graphemes and complete wide c
 test "failed drawing cannot grow or partly alter the canvas" {
     let c = Canvas.new()
     c.write(pt(0, 0), .E, "safe", .{})?
-    assert (try c.write(pt(4095, 0), .E, "AB", .{})) is .Err(.Limit)
-    assert (try c.write(pt(std.i64.MIN, 0), .W, "?", .{})) is .Err(.Limit)
-    assert (try c.grow(box_at(std.i64.MAX, 0, 1, 1))) is .Err(.Limit)
-    assert (try c.grow(box_at(0, 0, std.u64.MAX, std.u64.MAX))) is .Err(.Limit)
+    assert (try c.write(pt(4095, 0), .E, "AB", .{})) is .Err(.Bounds)
+    assert (try c.write(pt(std.i64.MIN, 0), .W, "?", .{})) is .Err(.Bounds)
+    assert (try c.grow(box_at(std.i64.MAX, 0, 1, 1))) is .Err(.Bounds)
+    assert (try c.grow(box_at(0, 0, std.u64.MAX, std.u64.MAX))) is .Err(.Bounds)
     assert (try c.grow(box_at(0, 0, 1, 0))) is .Err(.InvalidSize)
-    assert (try c.grow(box_at(0, 0, MAX_WIDTH, 257))) is .Err(.Limit)
+    assert (try c.grow(box_at(0, 0, MAX_WIDTH, 257))) is .Err(.Bounds)
     assert drawing(c)? == "safe\n"
     assert c.bounds() == box_at(0, 0, 4, 1)
 }
@@ -103,7 +103,7 @@ test "stroke direction, closing corners and degenerate edges are deterministic" 
     c.line(pt(0, 1), pt(0, 1), "+", .{})?
     assert drawing(c)? == "0#23\n+#xy\n8#65\n"
     assert (try c.polygon([pt(0, 0), pt(1, 1)], "", .{})) is .Err(.InvalidSize)
-    assert (try c.line(pt(0, 0), pt(std.i64.MAX, 0), "", .{})) is .Err(.Limit)
+    assert (try c.line(pt(0, 0), pt(std.i64.MAX, 0), "", .{})) is .Err(.Bounds)
     assert (try c.rect(box_at(0, 0, 2, 2), "界", .{})) is .Err(.Wide)
     assert (try c.line(pt(0, 0), pt(2, 1), "a\nb", .{})) is .Err(.InvalidPattern)
 }
@@ -198,8 +198,8 @@ test "copy validates complete wide glyphs and rejects bounds before changing ink
     assert (try c.copy_rect(box_at(-1, 0, 1, 1), pt(0, 0), .Mirror)) is .Err(.Wide)
     assert (try c.copy_rect(box_at(0, 0, 2, 1), pt(0, 0), .Identity)) is .Err(.Wide)
     assert (try c.copy_rect(box_at(1, 0, 2, 1), pt(0, 0), .Flip)) is .Err(.Outside)
-    assert (try c.copy_rect(r, pt(std.i64.MIN, 0), .Flip)) is .Err(.Limit)
-    assert (try c.copy_rect(r, pt(4094, 0), .Rotate90)) is .Err(.Limit)
+    assert (try c.copy_rect(r, pt(std.i64.MIN, 0), .Flip)) is .Err(.Bounds)
+    assert (try c.copy_rect(r, pt(4094, 0), .Rotate90)) is .Err(.Bounds)
     assert c.bounds() == r && drawing(c)? == "界a\nbcd\n"
     c.copy_rect(r, pt(2, 0), .Mirror)?
     c.copy_rect(r, pt(5, 0), .Rotate90)?
@@ -286,8 +286,8 @@ test "reserving a maximum canvas allocates no rows and checks either boundary" {
     c.grow(r)?
     assert c.rows.is_empty()
     assert c.cell(pt(-4095, -255)) is .Some(v) && v.text == " "
-    assert (try c.grow(box_at(1, 0, 1, 1))) is .Err(.Limit)
-    assert (try c.grow(box_at(0, -256, 1, 1))) is .Err(.Limit)
+    assert (try c.grow(box_at(1, 0, 1, 1))) is .Err(.Bounds)
+    assert (try c.grow(box_at(0, -256, 1, 1))) is .Err(.Bounds)
     assert c.bounds() == r
 }
 

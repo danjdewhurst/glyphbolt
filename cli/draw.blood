@@ -26,6 +26,7 @@ priv fn draw_script(input: str, ascii: bool) -> glyphbolt.Grid needs { std.sys.S
 priv struct DrawSession {
     drawing: glyphbolt.Drawing
     pending: bool = false
+    shown: bool = false
     cells: u64 = glyphbolt.MAX_CANVAS_WORK
     bytes: u64 = 67_108_864
     line: u64 = 0
@@ -44,6 +45,7 @@ priv fn display_canvas(mut session: DrawSession, opts: glyphbolt.Options) -> boo
     if text.len() > session.bytes { fail limit }
     session.bytes -= text.len()
     session.pending = false
+    session.shown = true
     try {
         std.sys.Stdio.write_out_no_sigpipe(text)?
     } catch {
@@ -67,14 +69,22 @@ priv fn repl_line(mut session: DrawSession, raw: str, opts: glyphbolt.Options, i
         return false
     }
     let reply = session.drawing.execute(raw) catch { e => {
-        if !interactive || e.kind is .Limit { fail e }
+        if !interactive { fail e }
+        if e.kind is .Limit {
+            if session.pending { let _ = display_canvas(mut session, opts)? }
+            fail e
+        }
         drawing_error(false, e)
         return true
     } }
     if reply is .Some(info) {
         std.sys.Stdio.eprintln(info)
     } else if !line.is_empty() && !line.starts_with("#") {
-        session.pending = true
+        // Pen changes affect only future marks. A colour-only session
+        // still produces the initial blank canvas, just like a script.
+        if !session.shown || !(line.starts_with("fg") || line.starts_with("bg")) {
+            session.pending = true
+        }
     }
     true
 }

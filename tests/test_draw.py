@@ -138,6 +138,14 @@ class DrawingCLI(unittest.TestCase):
                 if proc.poll() is None:
                     proc.kill()
 
+    def test_pen_changes_do_not_repeat_a_snapshot(self):
+        self.assertEqual(self.render("--repl", data=b"fg red\nquit\n"), (b"\n", []))
+        for end in (b"quit\n", b""):
+            script = b"text 0 0 e A\nshow\nfg red\nbg\tblue\n"
+            self.assertEqual(self.render("--repl", data=script + end), (b"A\n", []))
+            self.assertEqual(self.render("--repl", data=script + b"text 1 0 e B\n" + end),
+                             (b"A\nAB\n", []))
+
     def test_repl_display_budget_and_closed_pipe(self):
         p = run("./glyphbolt", "draw", "--repl", "--json-errors",
                 data=b"grow 0 0 4096 256\n" + b"show\n" * 9)
@@ -159,7 +167,12 @@ class DrawingCLI(unittest.TestCase):
                     self.assertEqual(receive_until(master, b"draw> "), b"draw> ")
                     os.write(master, b"oops\n")
                     self.assertIn(b"Line 1.", receive_until(master, b"draw> "))
-                    os.write(master, b"text 0 0 e OK\nshow\n")
+                    os.write(master, b"text 0 0 e OK\n")
+                    receive_until(master, b"draw> ")
+                    for bad in (b"text 5000 0 e x\n", b"grow 0 0 4096 257\n"):
+                        os.write(master, bad)
+                        self.assertIn(b"Fit the canvas", receive_until(master, b"draw> "))
+                    os.write(master, b"show\n")
                     self.assertEqual(receive_until(p.stdout.fileno(), b"\n"), b"OK\n")
                     p.send_signal(signal.SIGINT)
                     self.assertIn(p.wait(timeout=3), (-signal.SIGINT, 130))

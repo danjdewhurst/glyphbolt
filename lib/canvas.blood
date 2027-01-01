@@ -14,7 +14,7 @@ pub enum Direction { N, NE, E, SE, S, SW, W, NW }
 pub enum CanvasTransform { Identity, Mirror, Flip, Rotate90, Rotate180, Rotate270 }
 
 @derive(Copy, Eq)
-pub enum CanvasError { InvalidSize, InvalidPattern, Outside, Wide, Limit }
+pub enum CanvasError { InvalidSize, InvalidPattern, Outside, Wide, Bounds, Limit }
 
 // Bound cumulative drawing work, including repeated visits to the same cells.
 // Limit each grapheme too, since a one-column brush can repeat a million times.
@@ -57,13 +57,13 @@ priv fn draw_charge(mut canvas: Canvas, cost: u64) fails { CanvasError } {
 }
 
 priv fn draw_validate(x: i64, y: i64) fails { CanvasError } {
-    if x.unsigned_abs() >= MAX_WIDTH || y.unsigned_abs() >= MAX_HEIGHT { fail .Limit }
+    if x.unsigned_abs() >= MAX_WIDTH || y.unsigned_abs() >= MAX_HEIGHT { fail .Bounds }
 }
 
 priv fn draw_size(rect: Rect) fails { CanvasError } {
     if rect.width == 0 || rect.height == 0 { fail .InvalidSize }
     if rect.width > MAX_WIDTH || rect.height > MAX_HEIGHT || rect.width * rect.height > MAX_CELLS {
-        fail .Limit
+        fail .Bounds
     }
     draw_validate(rect.x, rect.y)?
 }
