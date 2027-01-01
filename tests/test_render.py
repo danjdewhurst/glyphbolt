@@ -212,6 +212,7 @@ class RenderTests(unittest.TestCase):
         bash = r'''
             eval "$(./gbolt completions bash)" || exit 1
             complete -p glyphbolt gbolt > /dev/null || exit 2
+            [[ $(complete -p gbolt) == *'-o filenames'* ]] || exit 7
             suggestions() {
                 COMP_WORDS=(gbolt "$@" "")
                 COMP_CWORD=$(( $# + 1 ))
