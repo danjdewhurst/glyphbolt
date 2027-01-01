@@ -54,7 +54,7 @@ class ImageCLI(unittest.TestCase):
 
     def test_formats_and_help(self):
         self.assertEqual(self.render("--formats").decode().splitlines(),
-                         "bmp dds exr farbfeld gif hdr ico jpeg pgm png ppm qoi tga tiff webp xwd".split())
+                         "bmp dds exr farbfeld gif hdr ico jpeg pgm png ppm qoi svg tga tiff webp xwd".split())
         help_text = self.render("--help")
         for flag in (b"--width", b"--height", b"--symbols", b"--colour", b"--ramp", b"--formats"):
             self.assertIn(flag, help_text)
@@ -89,6 +89,45 @@ class ImageCLI(unittest.TestCase):
                 self.assertEqual(self.render(path, "--width", "2", "--ramp", ".#"), b"#.\n")
                 path.write_bytes(tga[:-1])
                 self.error("invalid_image", path)
+                # 60 is both the image ID length and an XML opening angle bracket.
+                path.write_bytes(b"<" + tga[1:18] + b"A" * 60 + tga[18:])
+                self.assertEqual(self.render(path, "--width", "2", "--ramp", ".#"), b"#.\n")
+
+    def test_svg_signatures_transparency_and_limits(self):
+        icon = (b"\xef\xbb\xbf  <!-- original -->\n<svg viewBox='0 0 4 2'>"
+                b"<path d='M1 0H3V2H1Z' fill='white'/></svg>")
+        self.assertEqual(self.render("--width", "4", "--ascii", data=icon), b" @@\n")
+        source = Path("examples/beacon.svg")
+        for width in (40, 80, 160):
+            args = ("--width", str(width), "--symbols", "half", "--colour", "rgb")
+            result = self.render(source, *args)
+            self.assertEqual(len(result.splitlines()), width // 4)
+            self.assertEqual(result, self.render(*args, data=source.read_bytes()))
+        self.error("invalid_image", data=icon[:-1])
+        self.error("invalid_image", data=icon + b"<svg/>")
+        for tag in (b"<image href='file:example'/>", b"<script/>", b"<text>Hello</text>",
+                    b"<use href='https://example.invalid/path'/>"):
+            self.error("unsupported_image", data=b"<svg>" + tag + b"</svg>")
+        self.error("image_limit", data=b"<svg width='4096' height='513'/>")
+        self.error("image_limit", data=b"<svg/>" + b" " * (2 << 20))
+
+    def test_svg_reuses_small_shapes_and_samples_small_icons(self):
+        large = (b"<svg width='1920' height='1080' id='root'><defs>"
+                 b"<rect id='star' width='24' height='48' fill='white'/></defs>"
+                 + b"<g/>" * 300 + b"<use href='#star'/>" * 20 + b"</svg>")
+        out = self.render("--width", "80", "--ascii", data=large)
+        self.assertTrue(out.startswith(b"@"))
+        # Editor exports often repeat default paint properties on every path.
+        shapes = b"<path style='opacity: 1; fill-opacity:0.5;stroke-opacity:1' d='M0 0h2v2z'/>" * 70
+        stops = b"<stop style='stop-opacity:1'/>" * 70
+        picture = large.replace(b"<g/>" * 300, b"<defs><linearGradient>" + stops +
+                                b"</linearGradient></defs>" + shapes + b"<g opacity='100%'/>" * 70)
+        self.assertEqual(self.render("--width", "80", "--ascii", data=picture), out)
+        self.error("image_limit", data=picture.replace(b"opacity: 1;", b"Opacity: .5;"))
+        small = b"<svg viewBox='0 0 12 12'><path d='M0 0L12 12H0Z' fill='white'/></svg>"
+        flags = ("--width", "48", "--symbols", "half", "--colour", "rgb")
+        explicit = small.replace(b"<svg ", b"<svg width='96' height='96' ")
+        self.assertEqual(self.render(*flags, data=small), self.render(*flags, data=explicit))
 
     def test_jpeg_orientation_before_sizing_and_override(self):
         # APP1 with a little-endian IFD0. Rotate the F 90 degrees clockwise.
@@ -300,7 +339,7 @@ class ImageCLI(unittest.TestCase):
     def test_errors_and_limits(self):
         self.error("invalid_arguments")
         self.error("input_error", "missing\x1b[2J", status=1)
-        self.error("unsupported_image", data=b"<svg></svg>")
+        self.error("unsupported_image", data=b"<html></html>")
         self.error("invalid_image", data=RIDGE.read_bytes()[:-1])
         self.error("invalid_input", data=b"x" * (16 * 1024 * 1024 + 1))
         for dims in (b"16385 1", b"4097 4096"):

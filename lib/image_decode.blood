@@ -12,7 +12,7 @@ pub fn ImageError.message(error: ImageError) -> str {
     match error {
         .Unsupported => "Unsupported image format or encoding. Try a PNG or JPEG.",
         .Invalid => "Invalid, truncated or overly complex image. Check the original file.",
-        .Limit => "Image exceeds a size or metadata limit. Use up to 16 MiB, 16384 pixels per side and 16777216 pixels total.",
+        .Limit => "Image exceeds a size or complexity limit. Use up to 16 MiB, 16384 pixels per side and 16777216 pixels total. For SVG use up to 2 MiB and 2097152 pixels or simplify the artwork.",
     }
 }
 
@@ -116,8 +116,11 @@ priv fn decode_pixels(data: [u8], tga: bool, auto_orient: bool) -> PixelImage fa
 
 /// Decode a still image by signature. GIF and WebP use the first frame,
 /// TIFF uses the first page. Later frames and pages are not decoded.
+/// Static SVG uses the document's intrinsic size, viewBox or 300×150.
+/// For small SVGs, svg_min_side requests a longer side of up to 256 pixels
+/// rounded up to a whole multiple of the original, within the work limits.
 /// Apply JPEG EXIF orientation by default. Colour profiles are ignored.
-pub fn decode_image(data: [u8], auto_orient: bool = true) -> PixelImage fails { ImageError } {
+pub fn decode_image(data: [u8], auto_orient: bool = true, svg_min_side: u64 = 0) -> PixelImage fails { ImageError } {
     check_image_input(data)?
     if data.starts_with(b"P2") || data.starts_with(b"P5") { return decode_pgm(data)? }
     if data.starts_with(b"farbfeld") { return decode_farbfeld(data)? }
@@ -129,6 +132,15 @@ pub fn decode_image(data: [u8], auto_orient: bool = true) -> PixelImage fails { 
     if data.starts_with(b"\x00\x00\x01\x00") { return decode_ico(data)? }
     if data.starts_with(b"\x76\x2f\x31\x01") { return decode_exr(data)? }
     if data.starts_with(b"DDS ") { return decode_dds(data)? }
+    // XML starts after an optional UTF-8 BOM and whitespace. A TGA
+    // image ID length can also be '<', followed by map type 0 or 1.
+    let start = if data.starts_with(b"\xef\xbb\xbf") { 3u64 } else { 0u64 }
+    while start < data.len() && (data[start] is ' ' | '\r' | '\n' | '\t') { start += 1 }
+    if start + 1 < data.len() && data[start] == '<' && data[start + 1] > 1 &&
+       !data.ends_with(b"TRUEVISION-XFILE.\x00") {
+        if data.len() > 2_097_152 { fail .Limit }
+        return decode_svg(data[start..], svg_min_side)?
+    }
     decode_pixels(data, false, auto_orient)?
 }
 

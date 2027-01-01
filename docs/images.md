@@ -6,6 +6,7 @@ Run `gbolt image FILE` or pipe an image to `gbolt image`. Try the original [Ridg
 
 ```sh
 ./gbolt image --formats
+./gbolt image examples/beacon.svg --width 72 --symbols half --colour rgb
 ./gbolt image examples/ridge.png --width 40 --ascii --no-colour
 ./glyphbolt image --width 80 --symbols half --colour rgb < examples/ridge.png
 ./gbolt image examples/ridge.png --width 80 --symbols braille --threshold 96
@@ -22,7 +23,7 @@ cmp "$tmp/ridge.txt" benchmarks/image.txt
 ./gbolt image examples/ridge.png --width 80 --colour 256 --output "$tmp/ridge.ansi"
 ```
 
-- **Formats.** Read BMP, DDS, OpenEXR, Farbfeld, GIF, Radiance HDR, ICO, JPEG, PGM, PNG, PPM, QOI, TGA, TIFF, WebP and XWD. The decoder uses file signatures. Footerless TGA 1.0 requires a `.tga` filename. Take the first frame of a GIF or WebP and the first page of a TIFF. Later frames and pages are not decoded.
+- **Formats.** Read BMP, DDS, OpenEXR, Farbfeld, GIF, Radiance HDR, ICO, JPEG, PGM, PNG, PPM, QOI, static SVG, TGA, TIFF, WebP and XWD. The decoder uses file signatures. Footerless TGA 1.0 requires a `.tga` filename. Take the first frame of a GIF or WebP and the first page of a TIFF. Later frames and pages are not decoded.
 - **Orientation.** JPEG input uses the primary EXIF orientation before sizing or flipping. Use `--no-orient` for the stored pixels. Missing or malformed orientation metadata leaves the pixels unchanged. Colour profiles are ignored.
 - **Size.** Without dimensions, fit the output terminal and leave a row for the prompt. Redirected, saved and `--ignore-terminal` output defaults to 80 columns. Set `--width` or `--height` to derive the other dimension. Set both to fit inside a box. Add `--stretch` to fill it exactly. `--cell-aspect 1:2` means a cell twice as tall as it is wide. Trailing blanks are omitted.
 - **Symbols.** Plain output defaults to the `ascii` ramp. Use `--symbols dense` for more levels, `blocks` for shades, `half` for two samples per row or `braille` for eight dots per cell. `--threshold` sets the inclusive dot or monochrome half-block threshold (0–255, default 128). A custom `--ramp` has 2–64 printable single-column glyphs from least to most ink. Each can contain up to 16 bytes, including combining accents. `--ascii` rejects non-ASCII symbol choices.
@@ -74,9 +75,18 @@ Active dithering defaults to the ASCII ramp even on a colour terminal. It change
 | --- | --- |
 | PGM and Farbfeld | Plain P2 or binary P5 greyscale with maximum value 1–65535. Farbfeld uses straight RGBA16. Both convert to 8-bit channels. |
 | XWD | X11 version 7 ZPixmap without an X offset. TrueColor with 8, 16, 24 or 32 bits per pixel, or an 8-bit indexed image. |
+| SVG | [Static vectors](#static-svg) with paths, basic shapes, transforms, solid fills and strokes, inline styles and linear gradients. |
 | DDS | Top level of one 2D texture. Masked RGB(A), BC1, BC2 and BC3, including DX10 RGBA8, BGRA8, BGRX8 and BC1–3 UNORM or sRGB. Declared mip levels must fit the file. No BC4–7, cubemaps, volumes or arrays. |
 | ICO | Largest icon by area, then highest declared bit depth. PNG or uncompressed 1, 4, 8, 16, 24 or 32-bit Windows bitmap with a transparency mask. |
 | Radiance HDR | RGBE, flat or run-length encoded. All scan directions. Uses the midpoint of each [Radiance quantisation interval](https://github.com/NREL/Radiance/blob/master/src/common/color.c). Very bright saturated colours can wash out. No XYZE or exposure adjustment. |
 | OpenEXR | Version 2 single-part scanlines with contiguous chunks in increasing or decreasing Y order. Uncompressed, RLE, ZIPS or ZIP. Full-resolution RGB or Y with optional alpha. HALF, FLOAT and normalised UINT channels. No tiles, extra channels, deep data, PIZ, PXR24, B44 or DWA. |
 
 HDR and OpenEXR assume linear sRGB, clip to the unit range and convert to sRGB bytes. OpenEXR returns the data window with straight alpha. It allows at most 4,096 attributes and 4,096 chunks. Each compressed ZIP stream allows eight DEFLATE blocks plus one per full 4 KiB of decoded data.
+
+### Static SVG
+
+Try the original [Beacon at dusk](../examples/beacon.svg) illustration, distributed under the [MIT licence](../LICENSE). Glyphbolt reads UTF-8 SVG. It derives missing dimensions from the `viewBox` or falls back to 300×150. The CLI takes extra samples for small icons. It scales both dimensions by the same whole number, subject to the work limits.
+
+Use presentation attributes or inline styles. A `use` element can reference a local ID with `href="#name"` or `xlink:href`. The target must exist and cannot itself contain a `use`. A DOCTYPE can precede the root without an internal subset. Glyphbolt never fetches resources or runs code. Convert text to paths. Export to PNG for external assets, embedded images, stylesheets, filters, masking, clipping paths, markers, dashed strokes or radial gradients. Unsupported elements can fail with `unsupported_image`. The renderer can ignore unrecognised properties.
+
+Limit SVG to 2 MiB, 2,097,152 pixels, 8,192 elements and 64 nesting levels. Allow up to 256 attributes per element and 32,768 in total. Each reference also counts the work of its target. The pixel count times the number of shapes must fit within 536,870,912. At 1920×1080 this allows 258 shapes and up to 64 opacity layers, including at most eight at once. Long paths or repeated references can also cause `image_limit`. Simplify the source or reduce the document dimensions before retrying.

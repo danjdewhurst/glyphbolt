@@ -1,0 +1,198 @@
+namespace glyphbolt
+
+// A use may repeat any one subtree, including a forward reference. Keep
+// the cost of each ID so a small symbol costs only its own shapes.
+@derive(Copy)
+priv struct SvgCost {
+    elements: u64 = 0
+    bytes: u64 = 0
+    paths: u64 = 0
+    shapes: u64 = 0
+    layers: u64 = 0
+    peak: u64 = 0
+    has_use: bool = false
+}
+
+priv fn svg_add(mut total: SvgCost, part: SvgCost) {
+    total.elements += part.elements
+    total.bytes += part.bytes
+    total.paths += part.paths
+    total.shapes += part.shapes
+    total.layers += part.layers
+    total.peak = std.num.max(total.peak, part.peak)
+    total.has_use = total.has_use || part.has_use
+}
+
+priv struct SvgFrame { tag: xml.Token, children: SvgCost = SvgCost {} }
+
+// Only element opacity can require a separate canvas. Fill, stroke and
+// gradient stop opacity apply directly to paint. Count ambiguous values.
+priv fn svg_opaque(raw: view str) -> bool {
+    let s = std.text.trim_view(raw)
+    let percent = s.ends_with("%")
+    let end = if percent { s.len() - 1 } else { s.len() }
+    if end > 32 { return false }
+    let n = std.num.parse_f64(s[..end]) ?? return false
+    n.is_finite() && n >= (if percent { 100.0 } else { 1.0 })
+}
+
+priv fn svg_layer(t: xml.Token, data: [u8]) -> bool {
+    let attrs = t.attrs(data)
+    while attrs.next(data) is .Some(a) {
+        if a.named(data, "opacity") && !svg_opaque(a.value(data)) { return true }
+        if !a.named(data, "style") { continue }
+        let style = std.text.ascii_lower_str(a.value(data))
+        if !style.contains("opacity") { continue }
+        if style.contains("/*") { return true }
+        for field in std.text.split_views(style, ";") {
+            let colon = field.find(":") ?? continue
+            if std.text.trim_view(field[..colon]) == "opacity" && !svg_opaque(field[colon + 1..]) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn svg_element(t: xml.Token, data: [u8], mut cost: SvgCost, mut refs: Vec<str>) fails { ImageError } {
+    cost.elements += 1
+    cost.bytes += t.end - t.start
+    let painted = t.named(data, "rect") || t.named(data, "circle") || t.named(data, "ellipse") ||
+        t.named(data, "line") || t.named(data, "polyline") || t.named(data, "polygon") || t.named(data, "path")
+    if painted {
+        cost.shapes += 1
+        if t.attr(data, "d") is .Some(d) { cost.paths += d.raw_value(data).len() }
+        if t.attr(data, "points") is .Some(p) { cost.paths += p.raw_value(data).len() }
+    } else if t.named(data, "use") {
+        let href = t.attr_qualified(data, "href") ?? t.attr_qualified(data, "xlink:href") ?? fail .Unsupported
+        let link = href.value(data).trim()
+        if link.len() < 2 || !link.starts_with("#") { fail .Unsupported }
+        refs.push(link[1..].clone())
+        cost.has_use = true
+    } else {
+        for name in ["script", "text", "tspan", "image", "foreignObject", "style",
+                     "filter", "pattern", "mask", "clipPath", "radialGradient",
+                     "animate", "animateMotion", "animateTransform", "set", "marker"] {
+            if t.named(data, name) { fail .Unsupported }
+        }
+    }
+    // A fill and stroke may be inherited. Budget one layer even if an
+    // individual shape ultimately needs no separate compositing.
+    if svg_layer(t, data) {
+        cost.layers += 1
+        cost.peak += 1
+    }
+}
+
+// The SVG renderer accepts an XML prefix after a scanner error. Scan the
+// whole document first to catch malformed tokens and unbalanced elements.
+priv fn svg_document(data: [u8]) -> SvgCost fails { ImageError } {
+    let scanner = xml.Scanner.with_options(xml.Options { max_attributes: 256 })
+    scanner.push(data)
+    scanner.finish()
+    let stack: Vec<SvgFrame> = []
+    let targets: std.BTreeMap<str, SvgCost> = std.BTreeMap.new()
+    let refs: Vec<str> = []
+    let total = SvgCost {}
+    let elements = 0u64
+    let attrs = 0u64
+    let doctype = false
+    loop {
+        let step = scanner.next() catch {
+            xml.Error.TooLarge { .. } | xml.Error.TooManyAttributes { .. } => fail .Limit,
+            _ => fail .Invalid,
+        }
+        let .Token(t) = step else { break }
+        let frame = match t.kind {
+            .Comment | .Pi => continue,
+            .Declaration => {
+                // Accept the optional SVG 1.1 declaration, without a DTD subset.
+                // The renderer does not resolve external identifiers.
+                if doctype || elements != 0 || !t.named(data, "DOCTYPE") ||
+                   std.bytes.find_byte(data, t.start, t.end, '[') != t.end { fail .Unsupported }
+                doctype = true
+                continue
+            },
+            .Text | .Cdata => {
+                if stack.is_empty() {
+                    if t.kind is .Cdata { fail .Invalid }
+                    for c in t.content(data) {
+                        if !(c is ' ' | '\n' | '\r' | '\t') { fail .Invalid }
+                    }
+                }
+                continue
+            },
+            .EndTag => {
+                let open = stack.pop() ?? fail .Invalid
+                if !std.bytes.eq(t.qualified(data), open.tag.qualified(data)) { fail .Invalid }
+                open
+            },
+            .StartTag | .EmptyTag => {
+                if stack.is_empty() {
+                    if elements != 0 { fail .Invalid }
+                    if !t.named(data, "svg") { fail .Unsupported }
+                }
+                elements += 1
+                attrs += t.attr_count
+                if elements > 8192 || attrs > 32768 || stack.len() >= 64 { fail .Limit }
+                if t.kind is .StartTag {
+                    stack.push(SvgFrame { tag: t })
+                    continue
+                }
+                SvgFrame { tag: t }
+            },
+        }
+        let cost = frame.children
+        svg_element(frame.tag, data, mut cost, mut refs)?
+        if frame.tag.attr(data, "id") is .Some(a) {
+            let id = a.value(data)
+            if id.is_empty() || targets.contains(id) { fail .Invalid }
+            targets.insert(move id, cost)
+        }
+        if stack.is_empty() { total = cost }
+        else {
+            let parent = stack.len() - 1
+            svg_add(mut stack[parent].children, cost)
+        }
+    }
+    if elements == 0 || !stack.is_empty() { fail .Invalid }
+    let peak = total.peak
+    for id in refs {
+        let .Some(part) = targets.get_view(id) else { fail .Invalid }
+        if part.has_use { fail .Unsupported }
+        svg_add(mut total, part)
+        total.peak = std.num.max(total.peak, peak + part.peak)
+    }
+    if total.elements > 32768 || total.bytes > 4_194_304 || total.peak > 16 { fail .Limit }
+    total
+}
+
+priv fn svg_fits(cost: SvgCost, w: u64, h: u64) -> bool {
+    // Limit simultaneous offscreen canvases to 64 MiB. The rasteriser
+    // also charges reused layers against a cumulative 512 MiB budget.
+    let pixels = w * h
+    pixels <= 2_097_152 && cost.peak * pixels <= 16_777_216 &&
+        cost.layers * pixels <= 134_217_728 && cost.shapes * pixels <= 536_870_912 &&
+        cost.paths * (w + h + 256) <= 268_435_456
+}
+
+priv fn svg_error(error: svg.Error) -> ImageError {
+    if error is .InvalidDimension { .Invalid } else { .Limit }
+}
+
+priv fn decode_svg(data: [u8], min_side: u64) -> PixelImage fails { ImageError } {
+    let cost = svg_document(data)?
+    let vp = svg.probe_svg_viewport(data, 0, 0) catch { e => fail svg_error(e) }
+    check_image_size(vp.width, vp.height)?
+    if !svg_fits(cost, vp.width, vp.height) { fail .Limit }
+    // Preserve the exact aspect ratio of small icons. If supersampling
+    // would exceed the work budget, the intrinsic resolution still fits.
+    let side = std.num.max(vp.width, vp.height)
+    let scale = 1u64
+    if side < min_side {
+        let factor = (std.num.min(min_side, 256) + side - 1) / side
+        if svg_fits(cost, vp.width * factor, vp.height * factor) { scale = factor }
+    }
+    let result = svg.render(data, vp.width * scale, vp.height * scale) catch { e => fail svg_error(e) }
+    PixelImage { width: result.width, height: result.height, rgba: move result.pixels }
+}

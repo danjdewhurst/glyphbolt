@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="180" viewBox="0 0 360 180">
+  <title>Beacon at dusk</title>
+  <defs>
+    <linearGradient id="sky" x2="0%" y2="100%">
+      <stop stop-color="#0e183c"/>
+      <stop offset=".55" stop-color="#634887"/>
+      <stop offset="1" stop-color="#ff8e67"/>
+    </linearGradient>
+    <path id="wave" d="M0 0q12 -4 24 0t24 0t24 0t24 0t24 0t24 0" fill="none" stroke="#65c9db" stroke-width="2"/>
+  </defs>
+  <rect width="360" height="132" fill="url(#sky)"/>
+  <circle cx="292" cy="64" r="27" fill="#ffd991"/>
+  <path d="M113 44L336 6v17L113 52" fill="#ffeda5" opacity=".65"/>
+  <path d="M86 46L0 21v14l86 17" fill="#ffeda5" opacity=".65"/>
+  <path d="M0 121l35 -16 42 18 61 -21 53 19 38 -10 22 7 29 -14 28 4 52 -12v40H0" fill="#373462"/>
+  <rect y="132" width="360" height="48" fill="#114069"/>
+  <use href="#wave" x="208" y="143"/>
+  <use href="#wave" x="132" y="158"/>
+  <use href="#wave" x="246" y="173"/>
+  <path d="M77 136L88 57h24l11 79z" fill="#f9ebcd"/>
+  <path d="M85 78h30l2 15H83zM81 108h38l2 15H79z" fill="#f15848"/>
+  <rect x="87" y="39" width="26" height="18" fill="#ffed99" stroke="#172242" stroke-width="4"/>
+  <path d="M77 39l23 -19 23 19zM77 56h46v7H77zM0 138l45 -15 31 9 45 -3 40 15 34 36H0" fill="#101938"/>
+  <path d="M173 64q9 0 14 6q6 -6 14 -6M202 42q6 0 10 5q5 -5 11 -5" fill="none" stroke="#181b3a" stroke-width="3"/>
+</svg>

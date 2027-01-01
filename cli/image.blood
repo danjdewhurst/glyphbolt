@@ -2,7 +2,7 @@ namespace cli
 
 // The version-one TGA header has no signature. Try it only when the
 // filename identifies a TGA and no other format matched the data.
-priv fn read_image(path: str, auto_orient: bool) -> glyphbolt.PixelImage needs { std.sys.Fs, std.sys.Stdio }
+priv fn read_image(path: str, auto_orient: bool, svg_min_side: u64) -> glyphbolt.PixelImage needs { std.sys.Fs, std.sys.Stdio }
     fails { Usage, std.sys.IoError, glyphbolt.ImageError } {
     let data = if !path.is_empty() {
         std.sys.Fs.read_regular_bounded(path, glyphbolt.MAX_IMAGE_BYTES)?
@@ -12,7 +12,7 @@ priv fn read_image(path: str, auto_orient: bool) -> glyphbolt.PixelImage needs {
         std.sys.Stdio.read_all_bytes(glyphbolt.MAX_IMAGE_BYTES)?
     }
     if data.is_empty() { fail Usage { message: "Expected a non-empty image file or pipe." } }
-    glyphbolt.decode_image(data.view_of(), auto_orient) catch {
+    glyphbolt.decode_image(data.view_of(), auto_orient, svg_min_side) catch {
         glyphbolt.ImageError.Unsupported => {
             if std.text.ascii_lower_str(path).ends_with(".tga") {
                 return glyphbolt.decode_tga(data.view_of())?
@@ -26,7 +26,7 @@ priv fn read_image(path: str, auto_orient: bool) -> glyphbolt.PixelImage needs {
 priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
     needs { std.sys.Fs, std.sys.Stdio } fails { Usage, FontFailure, std.sys.IoError } {
     if req.formats {
-        return stdout("bmp\ndds\nexr\nfarbfeld\ngif\nhdr\nico\njpeg\npgm\npng\nppm\nqoi\ntga\ntiff\nwebp\nxwd\n", json)
+        return stdout("bmp\ndds\nexr\nfarbfeld\ngif\nhdr\nico\njpeg\npgm\npng\nppm\nqoi\nsvg\ntga\ntiff\nwebp\nxwd\n", json)
     }
     let options = req.image.clone()
     options.width = req.options.width
@@ -43,7 +43,8 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
         if !req.shapes.fill.is_empty() { set.fill = req.shapes.fill.clone() }
         options.symbols = .Match(move set)
     }
-    let src = try { read_image(req.input, req.auto_orient)? } catch {
+    let svg_min_side = std.num.max(options.width * 2, options.height * 4)
+    let src = try { read_image(req.input, req.auto_orient, svg_min_side)? } catch {
         std.sys.IoError { kind: .Invalid, .. } => {
             report(json, "invalid_input", "Use a regular image file or pipe up to 16 MiB.")
             return 2
@@ -79,8 +80,12 @@ priv fn image_help() -> str {
 
 Convert a still image. Supply a file, --input FILE or a pipe (also -).
 Read BMP, DDS, OpenEXR, Farbfeld, GIF, Radiance HDR, ICO, JPEG, PGM, PNG,
-PPM, QOI, TGA, TIFF, WebP and XWD. Use a .tga filename for footerless TGA.
+PPM, QOI, SVG, TGA, TIFF, WebP and XWD. Use .tga for footerless TGA.
 Take the first frame or page, the largest icon or the top mip level.
+SVG reads static paths, shapes and linear gradients. Small icons use
+extra samples. No text, external assets, stylesheets, DTD subsets or
+filters. Up to 2 MiB, 2097152 pixels and 8192 elements. Large canvases
+allow fewer shapes, shorter paths and fewer opacity layers.
 
   --formats           List input formats built into this version, one per line.
   --no-orient         Ignore JPEG EXIF orientation (applied by default).
@@ -155,6 +160,7 @@ Exit: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout error.
 
 Examples:
   gbolt image examples/ridge.png --width 40 --ascii --no-colour
+  gbolt image examples/beacon.svg --width 72 --symbols half --colour rgb
   glyphbolt image --width 80 --symbols half --colour rgb < examples/ridge.png
   gbolt image examples/ridge.png --symbols braille --threshold 96
   gbolt image examples/ridge.png --symbols braille --outline 12:32

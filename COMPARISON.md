@@ -132,7 +132,7 @@ TOIlet can crop all four margins and apply a border. The pyfiglet option strips 
 | QOI input | ✓ | ✓ | ✗ | ✓ | ✓ | ✓ |
 | PPM input | ✓ | ◐ | ✗ | ✓ | ✓ | ✓ |
 | PGM input with 16-bit samples | ✓ | ◐ | ✗ | ✓ | ✗ | ✓ |
-| SVG input | ✗ | ✓ | ✗ | ✗ | ◐ | ✗ |
+| SVG input | ◐ | ✓ | ✗ | ✗ | ◐ | ✗ |
 | AVIF and HEIF input | ✗ | ✓ | ✗ | ✗ | ◐ | ✗ |
 | JPEG XL input | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | X Window Dump input | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
@@ -143,7 +143,7 @@ TOIlet can crop all four margins and apply a border. The pyfiglet option strips 
 | Farbfeld input | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | DDS and ICO input | ◐ | ◐ | ✗ | ✓ | ✗ | ✗ |
 
-- Glyphbolt combines the Blood 0.0.30 image package with local decoders. See [formats and limits](docs/images.md#converting-images) and [supported image profiles](docs/images.md#supported-image-profiles).
+- Glyphbolt combines the Blood 0.0.30 image and SVG packages with local decoders. The [static SVG profile](docs/images.md#static-svg) supports shapes, paths and linear gradients. Convert text to paths and flatten filters before use. See [formats and limits](docs/images.md#converting-images) and [supported image profiles](docs/images.md#supported-image-profiles).
 - Chafa can use optional codecs. Its macOS ImageIO fallback accounts for the ◐ marks above. ImageIO decoded sample files for each of those formats on macOS 26.7.3, including 16-bit PGM. Other system versions may differ.
 - Both Blood tools use a decoder that detects TGA 2.0 files with a footer. Bloodscii can also fall back to the browser for formats such as SVG and AVIF. HEIF support depends on the browser.
 - GIF input can mean reading only the first frame. AIC needs `--only-save` to mix GIFs with stills or process several GIFs together.
