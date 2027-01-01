@@ -1,0 +1,36 @@
+namespace glyphbolt
+
+// A gradient with sharp vertical silhouettes and a varying alpha channel.
+// Constructing the input and decoding image formats are outside the timer.
+priv fn bench_image_source() -> PixelImage {
+    let src = PixelImage { width: 640, height: 360, rgba: [] }
+    for y in 0..src.height {
+        for x in 0..src.width {
+            src.rgba.push((255 * x / (src.width - 1)).to_u8())
+            src.rgba.push((255 * y / (src.height - 1)).to_u8())
+            src.rgba.push(if x % 64 < 32 { 255 } else { 0 })
+            src.rgba.push(if y < 180 { 255 } else { (x % 256).to_u8() })
+        }
+    }
+    move src
+}
+
+pub fn bench_image_ascii(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_image_source()
+    let total = 0u64
+    while b.step() {
+        let grid = src.to_grid(width: 80) ?? return 0
+        total += grid.to_text(.Plain).len().black_box()
+    }
+    total
+}
+
+pub fn bench_image_braille(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_image_source()
+    let total = 0u64
+    while b.step() {
+        let grid = src.to_grid(width: 160, symbols: .Braille, palette: .Rgb) ?? return 0
+        total += grid.to_text(.Indexed).len().black_box()
+    }
+    total
+}

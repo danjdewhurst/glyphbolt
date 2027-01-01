@@ -2,5 +2,8 @@ Package {
     name: "glyphbolt"
     caps: []
     test_caps: [.Scheduler]
-    deps: [Dep { name: "zip", source: .Blood, caps: [] }]
+    deps: [
+        Dep { name: "zip", source: .Blood, caps: [] }
+        Dep { name: "image", source: .Blood, caps: [] }
+    ]
 }

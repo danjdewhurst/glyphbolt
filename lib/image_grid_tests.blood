@@ -1,0 +1,162 @@
+namespace glyphbolt
+
+priv fn still(width: u64, height: u64, tones: [u8]) -> PixelImage {
+    let rgba: Vec<u8> = []
+    for v in tones { rgba.push(v); rgba.push(v); rgba.push(v); rgba.push(255) }
+    PixelImage { width, height, rgba: move rgba }
+}
+
+test "image grid fits cell proportions, exact dimensions and a bounding box" {
+    let src = still(2, 2, [0, 255, 255, 0])
+    let auto = src.to_grid()?
+    assert auto.width() == 80 && auto.height() == 40
+    let narrow = src.to_grid(width: 3)?
+    assert narrow.width() == 3 && narrow.height() == 2
+    let tall = src.to_grid(height: 6)?
+    assert tall.width() == 12 && tall.height() == 6
+    let fit = src.to_grid(width: 50, height: 8)?
+    assert fit.width() == 16 && fit.height() == 8
+    let square = src.to_grid(width: 4, height: 10, cell_height: 1)?
+    assert square.width() == 4 && square.height() == 4
+    let wide = src.to_grid(width: 11, height: 3, stretch: true)?
+    assert wide.width() == 11 && wide.height() == 3
+}
+
+test "image grid combines fractional pixel footprints before rounding" {
+    let src = still(3, 1, [255, 0, 255])
+    let grid = src.to_grid(width: 2, palette: .Rgb, symbols: .Blocks)?
+    assert grid.to_text(.Plain) == "██\n"
+    assert grid.to_text(.Truecolour) == "\x1b[38;2;170;170;170m██\x1b[0m\n"
+    let up = still(2, 1, [0, 255]).to_grid(width: 3, palette: .Rgb, symbols: .Blocks)?
+    let .Some(mid) = up.cell(1, 0) else { assert false; return }
+    assert mid.style.fg == .Rgb { r: 128, g: 128, b: 128 }
+}
+
+test "image grid composites alpha over a matte and omits fully transparent pixels" {
+    let src = PixelImage { width: 2, height: 1, rgba: [255, 0, 0, 255, 0, 255, 0, 0] }
+    let half = src.to_grid(width: 1, symbols: .Blocks, palette: .Rgb, background: .Some(0x0000ff))?
+    assert half.to_text(.Truecolour) == "\x1b[38;2;128;0;128m█\x1b[0m\n"
+    let cut = src.to_grid(width: 1, symbols: .Blocks, palette: .Rgb, alpha_threshold: 129)?
+    assert cut.to_text(.Truecolour) == "\n"
+    let flipped = src.to_grid(width: 2, symbols: .Blocks, palette: .Rgb, flip_x: true, alpha_threshold: 0)?
+    assert flipped.to_text(.Truecolour) == " \x1b[38;2;255;0;0m█\x1b[0m\n"
+}
+
+test "image grid supports light backgrounds and one-column Unicode ramps" {
+    let src = still(3, 1, [0, 128, 255])
+    assert src.to_grid(width: 3)?.to_text(.Plain) == " +@\n"
+    assert src.to_grid(width: 3, invert: true)?.to_text(.Plain) == "@=\n"
+    assert src.to_grid(width: 3, symbols: .Blocks)?.to_text(.Plain) == " ▒█\n"
+    assert src.to_grid(width: 3, symbols: .Custom(".é▓"))?.to_text(.Plain) == ".é▓\n"
+    assert src.to_grid(width: 3, symbols: .Dense)?.to_text(.Plain).ends_with("@\n")
+}
+
+test "image grid rejects controls, ambiguous ramps, bad sizes and malformed rasters" {
+    let src = still(1, 1, [255])
+    for text in ["", "x", "a界", "\t*", "\x1b[31m@", "a\u{200b}b", "a\u{202e}b",
+                  "\u{0301}X", "a\u{200d}b", "a\u{ad}b", std.text.repeat("a", 65)] {
+        assert (try src.to_grid(width: 1, symbols: .Custom(text.clone()))) is .Err(.InvalidRamp)
+    }
+    assert (try src.to_grid(width: 8, stretch: true)) is .Err(.InvalidSize)
+    assert (try src.to_grid(cell_width: 0)) is .Err(.InvalidSize)
+    assert (try src.to_grid(cell_height: 1025)) is .Err(.InvalidSize)
+    assert (try src.to_grid(contrast: 401)) is .Err(.InvalidAdjustment)
+    assert (try src.to_grid(brightness: -256)) is .Err(.InvalidAdjustment)
+    assert (try src.to_grid(background: .Some(0x1000000))) is .Err(.InvalidAdjustment)
+    assert (try src.to_grid(width: MAX_WIDTH + 1)) is .Err(.Limit)
+    assert (try src.to_grid(width: MAX_WIDTH, height: MAX_HEIGHT, stretch: true)) is .Err(.Limit)
+    let damaged = PixelImage { width: 1, height: 2, rgba: [255] }
+    assert (try damaged.to_grid()) is .Err(.InvalidImage)
+}
+
+test "image grid half blocks use independent samples and exact terminal colour pairs" {
+    let mono = still(2, 4, [255, 0, 0, 255, 255, 255, 255, 255])
+    assert mono.to_grid(width: 2, symbols: .Half)?.to_text(.Plain) == "▀▄\n██\n"
+    assert mono.to_grid(width: 2, symbols: .Half, flip_y: true)?.to_text(.Plain) == "██\n▄▀\n"
+    let rgba = image.Image { w: 1, h: 2, pixels: [255, 0, 0, 255, 0, 0, 255, 255] }
+    let src = decode_image(image.png_encode(rgba)?)?
+    let grid = src.to_grid(width: 1, symbols: .Half, palette: .Rgb)?
+    assert grid.to_text(.Truecolour) == "\x1b[38;2;255;0;0;48;2;0;0;255m▀\x1b[0m\n"
+    assert grid.to_text(.Indexed) == "\x1b[38;5;196;48;5;21m▀\x1b[0m\n"
+    let grey = src.to_grid(width: 1, symbols: .Half, palette: .Greyscale)?
+    assert grey.to_text(.Truecolour) == "\x1b[38;2;54;54;54;48;2;19;19;19m▀\x1b[0m\n"
+    let hole = PixelImage { width: 1, height: 2, rgba: [255, 0, 0, 0, 0, 0, 255, 255] }
+    assert hole.to_grid(width: 1, symbols: .Half, palette: .Rgb)?.to_text(.Truecolour) ==
+        "\x1b[38;2;0;0;255m▄\x1b[0m\n"
+}
+
+test "image grid maps all eight Braille positions with an inclusive dot threshold" {
+    let dots = ["⠁", "⠈", "⠂", "⠐", "⠄", "⠠", "⡀", "⢀"]
+    for i in 0u64..8 {
+        let values = Vec.filled<u8>(8, 127)
+        values[i] = 128
+        let grid = still(2, 4, values).to_grid(width: 1, symbols: .Braille)?
+        let .Some(dot) = grid.cell(0, 0) else { assert false; return }
+        assert dot.text == dots[i] && dot.width == 1
+    }
+    let all = still(2, 4, Vec.filled<u8>(8, 127))
+    assert all.to_grid(width: 1, symbols: .Braille, threshold: 127)?.to_text(.Plain) == "⣿\n"
+    assert all.to_grid(width: 1, symbols: .Braille)?.to_text(.Plain) == "\n"
+}
+
+test "image grid applies contrast around mid-grey, adds brightness and clips" {
+    let src = still(3, 1, [0, 128, 255])
+    assert src.to_grid(width: 3, contrast: 0)?.to_text(.Plain) == "+++\n"
+    assert src.to_grid(width: 3, brightness: 255)?.to_text(.Plain) == "@@@\n"
+    assert src.to_grid(width: 3, brightness: -255)?.to_text(.Plain) == "\n"
+    assert src.to_grid(width: 3, flip_x: true)?.to_text(.Plain) == "@+\n"
+}
+
+// Compare the streaming reductions with a small independent reference.
+// Expand onto a common integer lattice, then count each point once.
+priv fn reference_sample(src: view PixelImage, x: u64, y: u64, w: u64, h: u64) -> Colour {
+    let amount = src.width * src.height * 255
+    let r = amount / 2
+    let g = amount / 2
+    let b = amount / 2
+    for j in 0..src.height {
+        for i in 0..src.width {
+            let px = (x * src.width + i) / w
+            let py = (y * src.height + j) / h
+            let start = 4 * (py * src.width + px)
+            let alpha = src.rgba[start + 3].to_u64()
+            r += src.rgba[start].to_u64() * alpha + 17 * (255 - alpha)
+            g += src.rgba[start + 1].to_u64() * alpha + 34 * (255 - alpha)
+            b += src.rgba[start + 2].to_u64() * alpha + 51 * (255 - alpha)
+        }
+    }
+    .Rgb { r: (r / amount).to_u8(), g: (g / amount).to_u8(), b: (b / amount).to_u8() }
+}
+
+test "image grid matches independent area samples on each scale path and both flips" {
+    let src = PixelImage { width: 5, height: 3, rgba: [] }
+    for i in 0u64..60 { src.rgba.push((1 + i * 47 % 255).to_u8()) }
+    let sizes: [(u64, u64); 5] = [(2, 1), (7, 1), (2, 9), (7, 9), (5, 3)]
+    for (w, h) in sizes {
+        for flip_x in [false, true] {
+            for flip_y in [false, true] {
+                let grid = src.to_grid(width: w, height: h, stretch: true, symbols: .Blocks, palette: .Rgb,
+                                       background: .Some(0x112233), flip_x: flip_x, flip_y: flip_y)?
+                for y in 0..h {
+                    for x in 0..w {
+                        let .Some(cell) = grid.cell(x, y) else { assert false; return }
+                        let sx = if flip_x { w - 1 - x } else { x }
+                        let sy = if flip_y { h - 1 - y } else { y }
+                        assert cell.style.fg == reference_sample(src, sx, sy, w, h)
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "image grid supports opposing extreme aspect ratios with a row of storage" {
+    let h = PixelImage { width: MAX_IMAGE_SIDE, height: 1, rgba: Vec.filled<u8>(MAX_IMAGE_SIDE * 4, 255) }
+    let v = PixelImage { width: 1, height: MAX_IMAGE_SIDE, rgba: h.rgba.clone() }
+    let tall = h.to_grid(width: 1, height: MAX_HEIGHT, stretch: true, symbols: .Braille)?
+    assert tall.to_text(.Plain) == std.text.repeat("⣿\n", MAX_HEIGHT)
+    let wide = v.to_grid(width: MAX_WIDTH, height: 1, stretch: true, symbols: .Braille)?
+    assert wide.to_text(.Plain).len() == MAX_WIDTH * 3 + 1
+    assert (try v.to_grid(width: 80)) is .Err(.Limit)
+    assert v.to_grid(width: 80, height: 24)?.width() == 1
+}

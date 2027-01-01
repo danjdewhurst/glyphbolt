@@ -1,0 +1,118 @@
+namespace glyphbolt
+
+test "image decoding preserves straight RGBA, row order and transparent colours" {
+    let src = image.Image { w: 2, h: 2, pixels: [
+        255, 0, 0, 255, 0, 255, 0, 128,
+        0, 0, 255, 0, 12, 34, 56, 78,
+    ] }
+    for encoded in [image.png_encode(src)?, image.webp_encode(src)?, image.bmp_encode(src)?,
+                    image.qoi_encode(src)?, image.tiff_encode(src)?, image.tga_encode(src)?] {
+        let got = decode_image(encoded)?
+        assert got.width == 2 && got.height == 2
+        assert got.rgba.view_of().eq(src.pixels.view_of())
+        assert (try decode_image(encoded[..encoded.len() - 1])) is .Err(_)
+    }
+}
+
+test "image decoding accepts baseline JPEG and requires a complete scan" {
+    let src = image.Image { w: 3, h: 1, pixels: [
+        0, 0, 0, 255, 128, 128, 128, 255, 255, 255, 255, 255,
+    ] }
+    for encoded in [image.jpeg_encode(src, 100)?, image.jpeg_encode_420(src, 100)?] {
+        let got = decode_image(encoded)?
+        assert got.width == 3 && got.height == 1
+        assert got.rgba[0] <= 2 && got.rgba[4] >= 126 && got.rgba[4] <= 130 && got.rgba[8] >= 253
+        assert got.rgba[3] == 255 && got.rgba[7] == 255 && got.rgba[11] == 255
+        assert (try decode_image(encoded[..encoded.len() - 1])) is .Err(.Invalid)
+    }
+}
+
+test "image decoding reads the first GIF frame and rejects a missing trailer" {
+    let src = image.Image { w: 2, h: 1, pixels: [255, 0, 0, 255, 0, 0, 255, 255] }
+    let encoded = image.gif_encode(src)?
+    let got = decode_image(encoded)?
+    assert got.width == 2 && got.height == 1
+    assert got.rgba.view_of().eq(src.pixels.view_of())
+    assert (try decode_image(encoded[..encoded.len() - 1])) is .Err(.Invalid)
+}
+
+test "image decoding uses the first frame of an animated GIF and requires the trailer" {
+    // Two one-pixel frames with a global red/blue palette.
+    let data: Vec<u8> = []
+    data.push_bytes(b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\x00\x00\x00\x00\xff")
+    for codes in [0x44u8, 0x4c] {
+        data.push_bytes(b"\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02")
+        data.push(codes)
+        data.push_bytes(b"\x01\x00")
+    }
+    data.push(0x3b)
+    let got = decode_image(data)?
+    assert got.width == 1 && got.height == 1
+    assert got.rgba.view_of().eq(b"\xff\x00\x00\xff")
+    assert (try decode_image(data[..data.len() - 1])) is .Err(.Invalid)
+    data.push_bytes(b"\x00padding")
+    assert decode_image(data)?.rgba.view_of().eq(got.rgba.view_of())
+}
+
+test "image decoding distinguishes a GIF trailer from an extension byte" {
+    let data: Vec<u8> = []
+    data.push_bytes(b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\x00\x00\x00\x00\xff")
+    data.push_bytes(b"\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00")
+    data.push_bytes(b"\x21\xfe\x01\x3b")
+    assert (try decode_image(data)) is .Err(.Invalid)
+    data.push_bytes(b"\x00\x3b\x00")
+    assert decode_image(data)?.width == 1
+}
+
+test "image decoding reads ASCII and 16-bit binary PPM" {
+    let ascii = decode_image("P3\n# two pixels\n2 1\n15\n15 0 1 0 15 0")?
+    assert ascii.width == 2 && ascii.height == 1
+    assert ascii.rgba.view_of().eq(b"\xff\x00\x11\xff\x00\xff\x00\xff")
+    let encoded = b"P6\n1 1\n65535\n\xff\xff\x80\x00\x00\x00"
+    let binary = decode_image(encoded)?
+    assert binary.rgba.view_of().eq(b"\xff\x80\x00\xff")
+    assert (try decode_image(encoded[..encoded.len() - 1])) is .Err(.Invalid)
+    assert (try decode_image("P3\n1 1\n255\n256 0 0")) is .Err(.Invalid)
+}
+
+test "image decoding accepts footerless TGA only when the caller requests it" {
+    let src = image.Image { w: 2, h: 1, pixels: [5, 6, 7, 8, 5, 6, 7, 8] }
+    for compression in [image.TgaCompression.Uncompressed, .Rle] {
+        let encoded = image.tga_encode(src, image.TgaEncodeOptions { compression })?
+        let legacy = encoded[..encoded.len() - 26]
+        assert (try decode_image(legacy)) is .Err(.Unsupported)
+        assert decode_image(encoded)?.rgba.view_of().eq(src.pixels.view_of())
+        assert decode_tga(encoded)?.rgba.view_of().eq(src.pixels.view_of())
+        assert decode_tga(legacy)?.rgba.view_of().eq(src.pixels.view_of())
+        assert (try decode_tga(encoded[..encoded.len() - 1])) is .Err(.Invalid)
+        assert (try decode_tga(legacy[..legacy.len() - 1])) is .Err(.Invalid)
+    }
+}
+
+test "image decoding checks per-axis and aggregate pixels before raster allocation" {
+    assert (try decode_image("")) is .Err(.Invalid)
+    assert (try decode_image("unknown")) is .Err(.Unsupported)
+    assert (try decode_image(b"\x89PNG")) is .Err(.Invalid)
+    assert (try decode_image("P6\n0 1\n255\n")) is .Err(.Invalid)
+    assert (try decode_image("P6\n16385 1\n255\n")) is .Err(.Limit)
+    assert (try decode_image("P6\n1 16385\n255\n")) is .Err(.Limit)
+    assert (try decode_image("P6\n4097 4096\n255\n")) is .Err(.Limit)
+    assert (try decode_image("P6\n4096 4096\n255\n")) is .Err(.Invalid)
+}
+
+@tag("stress")
+test "image decoding enforces the inclusive compressed byte limit" {
+    let large = Vec.filled<u8>(MAX_IMAGE_BYTES + 1, 0)
+    assert (try decode_image(large)) is .Err(.Limit)
+    assert (try decode_image(large[..MAX_IMAGE_BYTES])) is .Err(.Unsupported)
+}
+
+test "image validation checks caller-supplied dimensions before multiplication" {
+    let bad = PixelImage { width: std.u64.MAX, height: std.u64.MAX, rgba: [] }
+    assert (try bad.validate()) is .Err(.Limit)
+    bad.width = 1
+    bad.height = 1
+    assert (try bad.validate()) is .Err(.Invalid)
+    bad.rgba = [4, 3, 2, 1]
+    bad.validate()?
+}

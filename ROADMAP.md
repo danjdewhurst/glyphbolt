@@ -23,7 +23,8 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 
 ## 2. Ship the first banner workflow
 
-- [x] Bundle a redistributable font. Render plain ASCII banners with a column limit and word or character wrapping. Save output directly without overwriting an existing file unless explicitly requested. [1, 21–22]
+- [x] Bundle a redistributable font. Render plain ASCII banners with a column limit and word or character wrapping. Save output directly without overwriting an existing file unless explicitly requested. [21–22]
+- [ ] Render arbitrary text as large banners. Missing characters and multi-code-point graphemes still use a fallback. [1]
 
 **First release candidate.** The [README example](README.md#designed-for-ai-agents) and [release CLI tests](tests/test_render.py) exercise this workflow. Pipe text into both commands without a terminal. Verify that each saved banner matches stdout, fits within 80 columns and contains no escape codes. Check that a second run protects the original file. The remaining font work can ship later.
 
@@ -47,20 +48,27 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 
 ## 4. Convert still images
 
-- [ ] Publish an image-to-ASCII library API. Start with local PNG and JPEG, then add batch input, newline and NUL lists, explicit HTTP(S) input, EXIF orientation and file watching. Limit download size, redirects and decoded dimensions. [54–59, 70–71]
-- [ ] Add still decoding for GIF, WebP, TIFF, BMP, QOI, PPM, 16-bit PGM, SVG, AVIF, HEIF, JPEG XL, XWD, both TGA variants, OpenEXR, Radiance HDR, Farbfeld, DDS and ICO. Report which codecs are available on each build. [60–69, 72–75]
-- [ ] Start with brightness ramps. Add glyph shape matching, custom sets, presets, symbol classes, fill symbols, runtime fonts, repeated text, Braille thresholds and block, sextant and octant shapes. [76–86]
-- [ ] Add ordered, error diffusion and noise dithering with grain and intensity controls. Implement outlines, hysteresis, brightness and contrast, histogram stretching, inversion and flips. [87–96]
-- [ ] Add plain, greyscale, ANSI, indexed and RGB output. Configure foregrounds, backgrounds, tinted palettes, cell sampling, quantisation and transparency. [97–106]
-- [ ] Size by width, height or both. Support stretching, cell aspect ratios, centring, grids, linked labels, margins and frames. [107–116]
-- [ ] Reuse the banner file writer to save converted images directly as plain text or ANSI. [125–126]
+- [x] Publish a still image-to-ASCII library API and convert local PNG and JPEG files. Bound input bytes, pixel counts and decoded dimensions. [54–55, 59]
+- [ ] Add batch input, newline and NUL lists, explicit HTTP(S) input, EXIF orientation and file watching. Limit download size and redirects. [56–58, 70–71]
+- [x] Decode still GIF, WebP, TIFF, BMP, QOI, PPM and both TGA variants. Report available codecs with `image --formats`. [60–64, 72]
+- [ ] Add still decoding for 16-bit PGM, SVG, AVIF, HEIF, JPEG XL, XWD, OpenEXR, Radiance HDR, Farbfeld, DDS and ICO. [65–69, 73–75]
+- [x] Map brightness to presets or custom characters. Render Braille with a configurable threshold. [77–79, 84–85]
+- [ ] Add glyph shape matching, symbol classes, fill symbols, runtime fonts and repeated text. Extend block symbols with sextant and octant shapes. [76, 80–83, 86]
+- [x] Adjust brightness and contrast independently, reverse the ramp and flip images. [93, 95–96]
+- [ ] Add ordered, error diffusion and noise dithering with grain and intensity controls. Implement outlines, hysteresis and histogram stretching. [87–92, 94]
+- [x] Support indexed and RGB output, sampled cell backgrounds, plain text, greyscale and adjustable transparency. [97, 99, 101–102, 106]
+- [ ] Add basic ANSI, fixed foregrounds, tinted palettes, median sampling and selectable quantisation. [98, 100, 103–105]
+- [x] Size by width, height or both. Support stretching and cell aspect ratios. [107–111]
+- [ ] Add centring, grids, linked labels, margins and frames. [112–116]
+- [x] Reuse the banner file writer to save converted images directly as plain text or ANSI. [125–126]
 
 **Exit check.** Compare both saved formats with the corresponding output streams. Verify a watched file refreshes after replacement. Test a valid and a truncated sample per codec on a supported build and a clear error when that codec is unavailable. Keep a format open until a supported build passes. Compare library and CLI output for a gradient, a transparent logo and a rotated photograph. Inspect edges and proportions at 40, 80 and 160 columns. Measure conversion time and peak memory at equal output dimensions.
 
 ## 5. Support terminal graphics and file exports
 
 - [ ] Add Kitty, iTerm2 and Sixel output, multiplexer passthrough, bounded capability probes and escape compression. Fall back to character output when graphics are unavailable. [130–135]
-- [ ] Control CPU threads, effort, cursor movement, polite mode, clearing, viewport size and preprocessing. Ship completion scripts for image options using milestone 1’s generator. [136–143]
+- [ ] Control CPU threads, effort, cursor movement, polite mode, clearing, viewport size and preprocessing. [136–142]
+- [x] Ship completion scripts for image options using milestone 1’s generator. [143]
 - [ ] List export formats. Add HTML, IRC colours, banner SVG and TGA, PostScript, troff and BBCode. Reuse SVG output for images. Add PNG and configurable raster fonts and backgrounds. [39–42, 127–129]
 
 **Exit check.** Test supported terminals directly and through tmux and screen. Capture fallback output without a TTY. Open exported files in independent readers and check dimensions, colours, transparency and escaping. Compare output byte counts before and after compression.

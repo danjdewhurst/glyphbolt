@@ -1,0 +1,130 @@
+namespace glyphbolt
+
+// In each axis, a source pixel spans 'size' units, and an output sample
+// spans 'source' units. Their integer overlap gives exact box-filter weights.
+@derive(Copy)
+priv struct SampleSpan { first: u64, end: u64, left: u64, right: u64 }
+
+priv fn sample_span(index: u64, source: u64, size: u64, flip: bool) -> SampleSpan {
+    let left = (if flip { size - 1 - index } else { index }) * source
+    let right = left + source
+    SampleSpan { first: left / size, end: (right + size - 1) / size, left, right }
+}
+
+@inline
+priv fn overlap(span: SampleSpan, i: u64, size: u64) -> u64 {
+    std.num.min(span.right, (i + 1) * size) - std.num.max(span.left, i * size)
+}
+
+// Accumulate premultiplied colour. Even the largest channel sum is at
+// most 255 * 255 * MAX_IMAGE_PIXELS. Round only after both axes.
+@derive(Copy)
+priv struct Coverage { r: u64 = 0, g: u64 = 0, b: u64 = 0, a: u64 = 0 }
+
+@inline
+priv fn add_pixel(mut sum: Coverage, rgba: [u8], at: u64, weight: u64) {
+    let alpha = rgba[at + 3].to_u64() * weight
+    sum.r += rgba[at].to_u64() * alpha
+    sum.g += rgba[at + 1].to_u64() * alpha
+    sum.b += rgba[at + 2].to_u64() * alpha
+    sum.a += alpha
+}
+
+@inline
+priv fn add_coverage(mut sum: Coverage, part: Coverage, weight: u64) {
+    sum.r += part.r * weight
+    sum.g += part.g * weight
+    sum.b += part.b * weight
+    sum.a += part.a * weight
+}
+
+@derive(Copy)
+priv struct ImageSample {
+    visible: bool = false
+    level: u8 = 0
+    r: u8 = 0
+    g: u8 = 0
+    b: u8 = 0
+}
+
+@inline
+priv fn adjust_channel(value: u64, opts: ImageOptions) -> u8 {
+    if opts.brightness == 0 && opts.contrast == 100 { return value.to_u8() }
+    let adjusted = (value.to_i32() - 128) * opts.contrast.to_i32() / 100 + 128 + opts.brightness
+    std.num.clamp(adjusted, 0, 255).to_u8()
+}
+
+priv fn image_sample(sum: Coverage, area: u64, opts: ImageOptions) -> ImageSample {
+    let alpha = (sum.a + area / 2) / area
+    if alpha == 0 || alpha < opts.alpha_threshold.to_u64() { return .{} }
+    let matte = (opts.background ?? (if opts.invert { 0xffffff } else { 0 })).to_u64()
+    let full = area * 255
+    let gap = full - sum.a
+    let r = adjust_channel((sum.r + (matte >> 16) * gap + full / 2) / full, opts)
+    let g = adjust_channel((sum.g + ((matte >> 8) & 255) * gap + full / 2) / full, opts)
+    let b = adjust_channel((sum.b + (matte & 255) * gap + full / 2) / full, opts)
+    let light = ((54 * r.to_u32() + 183 * g.to_u32() + 19 * b.to_u32() + 128) >> 8).to_u8()
+    if opts.palette is .Greyscale { r = light; g = light; b = light }
+    ImageSample { visible: true, level: if opts.invert { 255 - light } else { light }, r, g, b }
+}
+
+priv struct ImageSampler {
+    width: u64
+    height: u64
+    spans: Vec<SampleSpan> = []
+    sums: Vec<Coverage>
+    cache: Vec<Coverage> = []
+    cached_y: u64 = MAX_IMAGE_SIDE
+}
+
+priv fn image_sampler(src: view PixelImage, shape: ImageShape, opts: ImageOptions) -> ImageSampler {
+    let width = shape.columns * shape.across
+    let height = shape.rows * shape.down
+    // Usually reduce source columns vertically, then combine horizontally.
+    // When shrinking X but enlarging Y, reduce X first and reuse a source
+    // row across all its destination rows. Thus both pass costs are linear
+    // in input plus output samples even for opposing extreme aspect ratios.
+    let horizontal_first = width < src.width && height > src.height
+    let count = if horizontal_first { width } else { src.width }
+    let plan = ImageSampler { width, height, sums: Vec.filled<Coverage>(count, .{}) }
+    if horizontal_first { plan.cache = Vec.filled<Coverage>(width, .{}) }
+    for x in 0..width { plan.spans.push(sample_span(x, src.width, width, opts.flip_x)) }
+    move plan
+}
+
+priv fn sample_row(src: view PixelImage, opts: ImageOptions, mut plan: ImageSampler,
+                   y: u64, mut band: Vec<ImageSample>, offset: u64) {
+    let vertical = sample_span(y, src.height, plan.height, opts.flip_y)
+    for sum in mut plan.sums { sum = .{} }
+    for row in vertical.first..vertical.end {
+        let py = if opts.flip_y { vertical.end - 1 - (row - vertical.first) } else { row }
+        let wy = overlap(vertical, py, plan.height)
+        let start = py * src.width
+        if plan.cache.is_empty() {
+            for px in 0..src.width { add_pixel(mut plan.sums[px], src.rgba, 4 * (start + px), wy) }
+        } else {
+            if py != plan.cached_y {
+                for x in 0..plan.width {
+                    let span = plan.spans[x]
+                    let sum = Coverage {}
+                    for px in span.first..span.end {
+                        add_pixel(mut sum, src.rgba, 4 * (start + px), overlap(span, px, plan.width))
+                    }
+                    plan.cache[x] = sum
+                }
+                plan.cached_y = py
+            }
+            for x in 0..plan.width { add_coverage(mut plan.sums[x], plan.cache[x], wy) }
+        }
+    }
+    for x in 0..plan.width {
+        let sum = Coverage {}
+        if plan.cache.is_empty() {
+            let span = plan.spans[x]
+            for px in span.first..span.end {
+                add_coverage(mut sum, plan.sums[px], overlap(span, px, plan.width))
+            }
+        } else { sum = plan.sums[x] }
+        band[offset + x] = image_sample(sum, src.width * src.height, opts)
+    }
+}

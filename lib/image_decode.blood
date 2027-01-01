@@ -1,0 +1,121 @@
+namespace glyphbolt
+
+pub const MAX_IMAGE_BYTES: u64 = 16_777_216
+pub const MAX_IMAGE_SIDE: u64 = 16_384
+pub const MAX_IMAGE_PIXELS: u64 = 16_777_216
+
+@derive(Copy, Eq)
+pub enum ImageError { Unsupported, Invalid, Limit }
+
+pub fn ImageError.message(error: ImageError) -> str {
+    match error {
+        .Unsupported => "Unsupported image format or encoding. Try a PNG or JPEG.",
+        .Invalid => "Invalid, truncated or overly complex image. Check the original file.",
+        .Limit => "Use at most 16 MiB of input, 16384 pixels per side and 16777216 pixels in total.",
+    }
+}
+
+/// Straight RGBA8, four bytes per pixel, left to right and top to bottom.
+/// Rows have no padding. An alpha of 0 is transparent and 255 is opaque.
+pub struct PixelImage {
+    pub width: u64
+    pub height: u64
+    pub rgba: Vec<u8>
+}
+
+priv fn check_image_size(width: u64, height: u64) fails { ImageError } {
+    if width == 0 || height == 0 { fail .Invalid }
+    if width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE || width * height > MAX_IMAGE_PIXELS {
+        fail .Limit
+    }
+}
+
+/// Validate caller-supplied pixels before indexing or allocating by size.
+pub fn PixelImage.validate(src: view PixelImage) fails { ImageError } {
+    check_image_size(src.width, src.height)?
+    if src.rgba.len() != src.width * src.height * 4 { fail .Invalid }
+}
+
+priv fn image_error(error: image.Error) -> ImageError {
+    match error {
+        .Unsupported => .Unsupported,
+        .Malformed => .Invalid,
+        .PixelLimit { .. } => .Limit,
+    }
+}
+
+// The first frame decoder stops before the trailer. Walk the framing only,
+// skipping colour tables and compressed bytes, so a 0x3b inside a payload
+// cannot hide a truncation and trailing padding does not hide the trailer.
+priv fn check_gif_blocks(data: [u8], max_blocks: u64) fails { ImageError } {
+    if data.len() < 13 { fail .Invalid }
+    let at = 13u64
+    if data[10] & 0x80 != 0 { at += 6u64 << (data[10] & 7) }
+    for _ in 0..max_blocks {
+        if at >= data.len() { fail .Invalid }
+        match data[at] {
+            0x3b => return,
+            0x21 => { at += 2 }, // extension and label
+            0x2c => {
+                if at + 10 > data.len() { fail .Invalid }
+                let packed = data[at + 9]
+                at += 10
+                if packed & 0x80 != 0 { at += 6u64 << (packed & 7) }
+                at += 1 // LZW minimum code size
+            },
+            _ => fail .Invalid,
+        }
+        while true {
+            if at >= data.len() { fail .Invalid }
+            let size = data[at].to_u64()
+            at += size + 1
+            if size == 0 { break }
+        }
+    }
+    fail .Invalid
+}
+
+priv fn decode_pixels(data: [u8], tga: bool) -> PixelImage fails { ImageError } {
+    if data.is_empty() { fail .Invalid }
+    if data.len() > MAX_IMAGE_BYTES { fail .Limit }
+    // Bound the header and the full decode independently. Header inspection
+    // alone cannot establish that the compressed raster is complete.
+    let caps = image.Caps { max_pixels: MAX_IMAGE_PIXELS, max_chunks: 4096 }
+    let header = if tga {
+        image.tga_inspect(data, caps) catch { e => fail image_error(e) }
+    } else {
+        image.inspect(data, caps) catch { e => fail image_error(e) }
+    }
+    check_image_size(header.w.to_u64(), header.h.to_u64())?
+    if header.format is .Gif { check_gif_blocks(data, caps.max_chunks)? }
+    // A TGA 1.0 raster must consume the final byte. Otherwise a damaged
+    // TGA 2.0 footer could be mistaken for an older, footerless file.
+    if tga && !data.ends_with(b"TRUEVISION-XFILE.\x00") &&
+       (try image.tga_inspect(data[..data.len() - 1], caps)) is .Ok(_) {
+        fail .Invalid
+    }
+    let raster = if tga {
+        image.tga_decode(data, caps) catch { e => fail image_error(e) }
+    } else {
+        image.decode(data, caps) catch { e => fail image_error(e) }
+    }
+    if raster.w != header.w || raster.h != header.h { fail .Invalid }
+    let result = PixelImage {
+        width: raster.w.to_u64(), height: raster.h.to_u64(), rgba: move raster.pixels,
+    }
+    result.validate()?
+    move result
+}
+
+/// Decode a still image by signature. GIF and WebP use the first frame,
+/// TIFF uses the first page. Later frames and pages are not decoded.
+/// EXIF orientation and colour profiles are ignored.
+pub fn decode_image(data: [u8]) -> PixelImage fails { ImageError } {
+    decode_pixels(data, false)?
+}
+
+/// Also accept footerless TGA 1.0 when the caller knows the input format.
+/// Its header has no magic number, so automatic detection requires TGA 2.0.
+pub fn decode_tga(data: [u8]) -> PixelImage fails { ImageError } {
+    decode_pixels(data, true)?
+}

@@ -1,0 +1,207 @@
+"""Headless and terminal contracts for still image conversion."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import re
+import struct
+import tempfile
+import termios
+import unittest
+import zlib
+
+from test_render import NAMES, run
+
+RIDGE = Path("examples/ridge.png")
+IMAGES = Path("tests/images")
+GREY = b"P6\n3 1\n255\n" + b"\0" * 3 + b"\x80" * 3 + b"\xff" * 3
+CHECKS = b"P6\n2 2\n255\n" + b"\xff" * 3 + b"\0" * 6 + b"\xff" * 3
+WHITE = b"P3\n1 1\n1\n1 1 1\n"
+
+
+def rgba(width, height, pixels):
+    """An independent PNG encoder for small unfiltered RGBA test patterns."""
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    row = 4 * width
+    assert len(pixels) == row * height
+    scan = b"".join(b"\0" + pixels[i:i + row] for i in range(0, len(pixels), row))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(scan)) + chunk(b"IEND", b"")
+
+
+class ImageCLI(unittest.TestCase):
+    def render(self, *args, data=b""):
+        output = []
+        for name in NAMES:
+            p = run(name, "image", *args, data=data, start_new_session=True)
+            self.assertEqual((p.returncode, p.stderr), (0, b""), args)
+            output.append(p.stdout)
+        self.assertEqual(*output)
+        return output[0]
+
+    def error(self, code, *args, data=b"", status=2):
+        for name in NAMES:
+            p = run(name, "image", "--json-errors", *args, data=data, start_new_session=True)
+            self.assertEqual((p.returncode, p.stdout), (status, b""), (args, p.stderr))
+            err = json.loads(p.stderr)
+            self.assertEqual(err["code"], code, args)
+            self.assertNotIn("\x1b", err["message"])
+
+    def test_formats_and_help(self):
+        self.assertEqual(self.render("--formats").decode().splitlines(),
+                         "bmp gif jpeg png ppm qoi tga tiff webp".split())
+        help_text = self.render("--help")
+        for flag in (b"--width", b"--height", b"--symbols", b"--colour", b"--ramp", b"--formats"):
+            self.assertIn(flag, help_text)
+        for shell in ("bash", "zsh"):
+            flags = set(re.findall(rb"--[a-z-]+", help_text))
+            self.assertLessEqual(flags, set(re.findall(rb"--[a-z-]+", run("./gbolt", "completions", shell).stdout)))
+
+    def test_independent_encoders_and_first_frame_or_page(self):
+        # Original MIT fixtures from ImageMagick. The lossy WebP and LZW
+        # TIFF each show white first, then black.
+        letter = b"######\n#.....\n####..\n#.....\n"
+        for name, expected in (
+            ("f-progressive.jpg", letter), ("f.bmp", letter), ("f.qoi", letter),
+            ("two.webp", b"######\n" * 6), ("double.tif", b"######\n" * 3),
+        ):
+            with self.subTest(name=name):
+                data = (IMAGES / name).read_bytes()
+                self.assertEqual(self.render("--width", "6", "--cell-aspect", "1:1",
+                                             "--ramp", ".#", data=data), expected)
+                self.error("invalid_image", data=data[:20])
+
+    def test_footerless_tga_requires_a_filename_hint(self):
+        # Top-left, uncompressed BGR, one white and one black pixel.
+        tga = bytes.fromhex("000002 0000000000 00000000 0200 0100 1820 ffffff 000000")
+        self.error("unsupported_image", data=tga)
+        with tempfile.TemporaryDirectory() as tmp:
+            for suffix in (".tga", ".TGA"):
+                path = Path(tmp) / ("pair" + suffix)
+                path.write_bytes(tga)
+                self.assertEqual(self.render(path, "--width", "2", "--ramp", ".#"), b"#.\n")
+                path.write_bytes(tga[:-1])
+                self.error("invalid_image", path)
+
+    def test_scriptable_fixtures_and_output_sizes(self):
+        image = RIDGE.read_bytes()
+        for width in (40, 80, 160):
+            args = ("--width", str(width))
+            art = self.render(*args, RIDGE)
+            self.assertEqual(art, self.render(*args, "--ascii", "--input", RIDGE))
+            self.assertEqual(art, self.render(*args, "-", data=image))
+            self.assertEqual(art, self.render(*args, data=image))
+            self.assertNotRegex(art, rb"[^\n\x20-\x7e]| \n")
+            self.assertEqual(len(art.splitlines()), width // 4)
+            self.assertEqual(max(map(len, art.splitlines())), width)
+        self.assertEqual(self.render(data=image), Path("benchmarks/image.txt").read_bytes())
+        for args, w, h in [(("--height", "5"), 10, 5), (("--width", "18", "--height", "7"), 14, 7),
+                           (("--height", "2", "--cell-aspect", "3:2"), 1, 2),
+                           (("--width", "18", "--height", "7", "--stretch"), 18, 7)]:
+            self.assertEqual(self.render(*args, data=WHITE), (b"@" * w + b"\n") * h)
+
+    def test_ramps_adjustments_braille_and_half_blocks(self):
+        for args, expected in [((), " +@"), (("--invert",), "@="), (("--flip-x",), "@+"),
+                               (("--contrast", "0"), "+++"), (("--brightness", "-255"), ""),
+                               (("--symbols", "blocks"), " ▒█"), (("--ramp", "-+#"), "-+#"),
+                               (("--ramp", ".é▓"), ".é▓")]:
+            self.assertEqual(self.render("--width", "3", *args, data=GREY), (expected + "\n").encode())
+        half = ("--symbols", "half", "--width", "2")
+        self.assertEqual(self.render(*half, data=CHECKS), "▀▄\n".encode())
+        self.assertEqual(self.render(*half, "--flip-y", data=CHECKS), "▄▀\n".encode())
+        dots = ("--symbols", "braille", "--width", "1")
+        self.assertEqual(self.render(*dots, data=CHECKS), "⢣\n".encode())
+        self.assertEqual(self.render(*dots, "--threshold", "0", data=CHECKS), "⣿\n".encode())
+        self.assertEqual(self.render(*dots, "--threshold", "129", data=b"P3\n1 1\n255\n128 128 128"), b"\n")
+
+    def test_alpha_matte_palette_and_hidden_colours(self):
+        red = b"\xff\0\0\xff"
+        blue = b"\0\0\xff\xff"
+        pair = rgba(1, 2, red + blue)
+        rgb = ("--width", "1", "--colour", "rgb")
+        self.assertEqual(self.render(*rgb, data=pair), "\x1b[38;2;255;0;0;48;2;0;0;255m▀\x1b[0m\n".encode())
+        self.assertEqual(self.render("--width", "1", "--colour", "256", data=pair),
+                         "\x1b[38;5;196;48;5;21m▀\x1b[0m\n".encode())
+        self.assertEqual(self.render(*rgb, "--palette", "greyscale", data=pair),
+                         "\x1b[38;2;54;54;54;48;2;19;19;19m▀\x1b[0m\n".encode())
+        for hidden in (b"\0\xff\0\0", b"\xff\0\xff\0"):
+            sample = rgba(2, 1, red + hidden)
+            self.assertEqual(self.render(*rgb, "--matte", "#0000ff", data=sample),
+                             "\x1b[38;2;128;0;128m█\x1b[0m\n".encode())
+            self.assertEqual(self.render(*rgb, "--alpha-threshold", "129", data=sample), b"\n")
+            self.assertEqual(self.render(*rgb, "--alpha-threshold", "0", data=rgba(1, 1, hidden)), b"\n")
+        self.assertNotRegex(self.render(*rgb, "--ascii", data=pair), rb"[\x80-\xff]")
+
+    def test_protected_plain_and_ansi_saves(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "image with spaces"
+            src.write_bytes(RIDGE.read_bytes())
+            alias = src.with_name("link")
+            os.link(src, alias)
+            for opts in ((), ("--colour", "256"), ("--colour", "rgb")):
+                dest = Path(tmp) / (opts[-1] if opts else "plain")
+                expected = self.render(src, *opts)
+                self.assertEqual(self.render(*opts, src, "--output", dest, "--overwrite"), b"")
+                self.assertEqual(dest.read_bytes(), expected)
+                self.error("output_exists", src, "--output", dest, status=1)
+                self.error("invalid_image", "--output", dest, "--overwrite", data=b"\x89PNG")
+                self.assertEqual(dest.read_bytes(), expected)
+            for target in (src, alias):
+                self.error("output_error", src, "--output", target, "--overwrite", status=1)
+            with src.open("rb") as stream:
+                p = run("./gbolt", "image", "--output", alias, "--overwrite", data=None, stdin=stream)
+                self.assertEqual((p.returncode, p.stdout), (1, b""))
+            self.assertEqual(src.read_bytes(), RIDGE.read_bytes())
+
+    def test_errors_and_limits(self):
+        self.error("invalid_arguments")
+        self.error("input_error", "missing\x1b[2J", status=1)
+        self.error("unsupported_image", data=b"<svg></svg>")
+        self.error("invalid_image", data=RIDGE.read_bytes()[:-1])
+        self.error("invalid_input", data=b"x" * (16 * 1024 * 1024 + 1))
+        for dims in (b"16385 1", b"4097 4096"):
+            self.error("image_limit", data=b"P6\n" + dims + b"\n255\n")
+        self.error("image_layout", "--width", "4096", "--height", "257", "--stretch", data=WHITE)
+        for ramp in ("a界", "a\x1b[31m", "x", "\u0301x", "a" * 65):
+            self.error("image_layout", "--ramp", ramp, data=WHITE)
+        for args in (("--formats", RIDGE), ("--input", RIDGE, RIDGE), ("--width", "0"),
+                     ("--symbols", "braille", "--ascii"), ("--ramp", " a", "--symbols", "dense"),
+                     ("--ramp", ".▓", "--ascii"), ("--alpha-threshold", "256"), ("--matte", "red"),
+                     ("--stretch", "--width", "5"), ("--filter", "crop"), ("--threshold", "8"),
+                     ("--cell-aspect", "1:0"), ("--brightness", "-256"), ("--contrast", "401")):
+            self.error("invalid_arguments", *args, data=WHITE)
+
+    def test_terminal_sizing_colour_and_closed_streams(self):
+        for name in NAMES:
+            master, slave = pty.openpty()
+            try:
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 3, 10, 0, 0))
+                for term, no_color, expected in [
+                    ("xterm-256color", "1", b"@@@@\r\n"),
+                    ("dumb", "", b"@@@@\r\n"),
+                    ("xterm-256color", "", "\x1b[38;2;255;255;255m████\x1b[0m\r\n".encode()),
+                ]:
+                    env = dict(os.environ, TERM=term, NO_COLOR=no_color, COLORTERM="truecolor")
+                    p = run(name, "image", data=WHITE, stdout=slave, env=env)
+                    self.assertEqual((p.returncode, p.stderr), (0, b""))
+                    os.set_blocking(master, False)
+                    self.assertEqual(os.read(master, 1024), expected * 2)
+                p = run(name, "image", data=None, stdin=slave)
+                self.assertEqual((p.returncode, p.stdout), (2, b""))
+            finally:
+                os.close(master)
+                os.close(slave)
+            reader, writer = os.pipe()
+            os.close(reader)
+            with os.fdopen(writer, "wb") as pipe:
+                p = run(name, "image", RIDGE, "--colour", "rgb", stdout=pipe)
+                self.assertEqual((p.returncode, p.stderr), (0, b""))
+            p = run(name, "image", "--json-errors", start_new_session=True,
+                    data=None, preexec_fn=lambda: os.close(0))
+            self.assertIn(p.returncode, (1, 2))
+            self.assertEqual(p.stdout, b"")
+            self.assertIn(json.loads(p.stderr)["code"], ("invalid_arguments", "input_error"))
