@@ -18,6 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Install pinned Blood compiler
@@ -43,13 +44,17 @@ jobs:
           blood build cli.main --release -o ./glyphbolt
           ./glyphbolt </dev/null > "$RUNNER_TEMP/out" 2> "$RUNNER_TEMP/err"
           test ! -s "$RUNNER_TEMP/err"
-          printf 'Glyphbolt (development build)\n' | diff - "$RUNNER_TEMP/out"
+          diff benchmarks/startup.txt "$RUNNER_TEMP/out"
+
+      - name: Identify the tested merge base
+        if: github.event_name == 'pull_request'
+        run: echo "BASE_SHA=$(git rev-parse HEAD^1)" >> "$GITHUB_ENV"
 
       - name: Check out the PR base
         if: github.event_name == 'pull_request'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ env.BASE_SHA }}
           path: baseline
           persist-credentials: false
 
@@ -59,8 +64,7 @@ jobs:
         run: blood build cli.main --release -o ./glyphbolt
 
       - name: Measure release performance
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        id: benchmark
         run: |
           python3 -m unittest discover -s benchmarks
           args=()
@@ -73,7 +77,9 @@ jobs:
         shell: bash
 
       - name: Keep raw samples even on regression
-        if: success() || failure()
+        if: >-
+          !cancelled() && steps.benchmark.outcome != 'skipped' &&
+          hashFiles('performance.json') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: performance

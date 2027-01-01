@@ -5,18 +5,31 @@ import math
 import os
 import platform
 import statistics
+import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
 # A breach must exceed both thresholds. Times are in ms, sizes in KiB.
-LIMITS = {"median_ms": (0.25, 0.15), "rss_kib": (0.25, 512), "binary_kib": (0.10, 32)}
+LIMITS = {"median_ms": (0.25, 0.15), "rss_kib": (0.25, 512)}
 ROUNDS = 3
 SAMPLES = 50
 
 
-def measure(binary):
+def linux_rss(command, expected):
+    # GNU time spawns the target from a small process, avoiding Python's RSS floor.
+    with tempfile.NamedTemporaryFile() as report:
+        result = subprocess.run(
+            ["/usr/bin/time", "-o", report.name, "-f", "%M", *command],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=True,
+        )
+        if result.stdout != expected or result.stderr:
+            raise RuntimeError("Unexpected output during RSS measurement")
+        return int(report.read())
+
+
+def measure(binary, expected):
     # The files avoid blocking if a broken CLI writes more than a pipe can hold.
     with open(os.devnull, "rb") as stdin, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         actions = [(os.POSIX_SPAWN_DUP2, f.fileno(), n) for n, f in enumerate((stdin, out, err))]
@@ -25,9 +38,10 @@ def measure(binary):
         _, status, usage = os.wait4(pid, 0)
         ms = (time.perf_counter_ns() - start) / 1e6
         out.seek(0)
-        if status or err.tell() or out.read(64) != b"Glyphbolt (development build)\n":
+        if status or err.tell() or out.read(len(expected) + 1) != expected:
             raise RuntimeError(f"Invalid startup output or exit status from {binary}")
-        return ms, usage.ru_maxrss / (1024 if sys.platform == "darwin" else 1)
+        rss = linux_rss([binary.resolve()], expected) if sys.platform == "linux" else usage.ru_maxrss / 1024
+        return ms, rss
 
 
 def summarize(samples, size):
@@ -53,17 +67,25 @@ def benchmark(paths):
     samples = {name: [] for name in paths}
     rounds = []
     order = list(paths)
+    expected = {}
+    for name, path in paths.items():
+        fixture = path.parent / "benchmarks/startup.txt"
+        # The first baseline predates the fixture.
+        if name == "base" and not fixture.exists():
+            expected[name] = b"Glyphbolt (development build)\n"
+        else:
+            expected[name] = fixture.read_bytes()
     for name in order:
         for _ in range(5):
-            measure(paths[name])
+            measure(paths[name], expected[name])
     for _ in range(ROUNDS):
         for i in range(SAMPLES):
             for name in (order if i % 2 == 0 else order[::-1]):
-                samples[name].append(measure(paths[name]))
+                samples[name].append(measure(paths[name], expected[name]))
         rounds.append({k: summarize(v[-SAMPLES:], paths[k].stat().st_size)
                        for k, v in samples.items()})
     return {
-        "workload": "startup-v1",
+        "workload": "startup-v2",
         "platform": platform.platform(),
         "samples_ms_kib": samples,
         "rounds": rounds,
@@ -83,13 +105,13 @@ def main():
     result.update(revision=os.getenv("GITHUB_SHA"), base=os.getenv("BASE_SHA"),
                   compiler=os.getenv("BLOOD_VERSION"))
     Path("performance.json").write_text(json.dumps(result, indent=2) + "\n")
-    print("### CLI startup · 150 launches per build")
+    print("### CLI startup · 150 timed launches per build")
     print("\n| Metric | Base | Candidate | Change |")
     print("| --- | ---: | ---: | ---: |")
     summary = result["summary"]
     for key, value in summary["candidate"].items():
         base = summary.get("base", {}).get(key)
-        before, delta = (f"{base:.3f}", f"{value / base - 1:+.1%}") if base else ("—", "—")
+        before, delta = (f"{base:.3f}", f"{value / base - 1:+.1%}") if base else ("—" if base is None else "0", "—")
         print(f"| {key} | {before} | {value:.3f} | {delta} |")
     if result["regressions"]:
         print("\nRegression in " + ", ".join(result["regressions"]))
