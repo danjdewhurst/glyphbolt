@@ -266,6 +266,17 @@ class ImageCLI(unittest.TestCase):
                     self.assertEqual((p.returncode, p.stderr), (0, b""))
                     os.set_blocking(master, False)
                     self.assertEqual(os.read(master, 1024), expected * 2)
+                # Active diffusion or ordered dithering needs a brightness
+                # ramp. Explicit half blocks use a monochrome threshold.
+                env = dict(os.environ, TERM="xterm-256color", NO_COLOR="", COLORTERM="truecolor")
+                for extra, row in [
+                    ((), "\x1b[38;2;255;255;255m@@@@\x1b[0m"),
+                    (("--symbols", "half"), "████"),
+                    (("--intensity", "0"), "\x1b[38;2;255;255;255m████\x1b[0m"),
+                ]:
+                    p = run(name, "image", "--dither", "ordered", *extra, data=WHITE, stdout=slave, env=env)
+                    self.assertEqual((p.returncode, p.stderr), (0, b""))
+                    self.assertEqual(os.read(master, 1024), (row + "\r\n").encode() * 2)
                 p = run(name, "image", data=None, stdin=slave)
                 self.assertEqual((p.returncode, p.stdout), (2, b""))
             finally:

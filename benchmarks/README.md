@@ -94,9 +94,11 @@ Run `glyphbolt image examples/ridge.png --width 80 --ascii --no-colour` to
 convert a 320×160 [PNG](../examples/ridge.png) to the [80×20 result](image.txt).
 The CLI comparison includes startup, file access, decoding, area sampling
 and plain output. It follows the startup sampling protocol. Compare builds
-with identical PNG files. This workload is informational.
+with identical PNG files. The second PNG workload uses the same input and
+dimensions with `--auto-contrast --ramp ' @' --dither diffusion` and checks
+the [two-symbol result](diffusion.txt). Both workloads are informational.
 
-Run `blood bench -k bench_image --samples 31` for the library. Both cases
+Run `blood bench -k bench_image --samples 31` for the library. These cases
 sample a 640×360 RGBA gradient with hard edges and partial transparency.
 The ASCII case writes 80 columns of plain text. The Braille case writes
 160 columns with 256-colour ANSI. Each includes encoding and excludes source
