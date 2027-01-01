@@ -41,7 +41,7 @@ priv fn diffuse(mut band: Vec<ImageSample>, offset: u64, width: u64, y: u64,
         let x = if reverse { width - 1 - i } else { i }
         let incoming = errors[current + x]
         errors[current + x] = 0
-        if !band[offset + x].visible { continue }
+        if band[offset + x].alpha == 0 { continue }
         let v = std.num.clamp(band[offset + x].level.to_i32() * 256 + incoming, 0, 65280)
         let q = if binary {
             if v >= opts.threshold.to_i32() * 256 { 1i32 } else { 0i32 }
@@ -70,7 +70,7 @@ priv fn dither_row(mut band: Vec<ImageSample>, offset: u64, width: u64, y: u64,
     let grain = opts.grain.to_u64()
     let row = y / grain
     for x in 0..width {
-        if !band[offset + x].visible { continue }
+        if band[offset + x].alpha == 0 { continue }
         let column = x / grain
         // Centre each distribution on zero with a full-strength span of
         // one ramp interval. Coordinates keep noise independent of holes.

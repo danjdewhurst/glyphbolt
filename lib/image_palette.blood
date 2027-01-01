@@ -1,0 +1,45 @@
+namespace glyphbolt
+
+/// Fixed paints monochrome marks. The tints map greyscale lightness to
+/// green or amber phosphor, or to a dark brown and cream sepia ramp.
+@derive(Copy, Eq)
+pub enum ImagePalette { Plain, Rgb, Greyscale, Green, Amber, Sepia, Fixed { colour: Colour } }
+
+@derive(Copy, Eq)
+pub enum CellColour { Average, Median }
+
+priv fn tint_colour(col: Colour, palette: ImagePalette) -> Colour {
+    let .Rgb { r, .. } = col else { return col }
+    let level = r.to_u32() // A greyscale mark or outline.
+    match palette {
+        .Green => .Rgb { r: 0, g: r, b: 0 },
+        .Amber => .Rgb { r, g: ((191 * level + 127) / 255).to_u8(), b: 0 },
+        .Sepia => {
+            // Interpolate black to #b08452 at mid-grey, then #fff2cf.
+            if level <= 128 {
+                return .Rgb {
+                    r: ((176 * level + 64) / 128).to_u8(),
+                    g: ((132 * level + 64) / 128).to_u8(),
+                    b: ((82 * level + 64) / 128).to_u8(),
+                }
+            }
+            let high = level - 128
+            .Rgb {
+                r: (176 + (79 * high + 63) / 127).to_u8(),
+                g: (132 + (110 * high + 63) / 127).to_u8(),
+                b: (82 + (125 * high + 63) / 127).to_u8(),
+            }
+        },
+        _ => col,
+    }
+}
+
+priv fn image_style(style: Style, palette: ImagePalette) -> Style {
+    match palette {
+        .Fixed(ink) => Style { fg: ink },
+        .Green | .Amber | .Sepia => Style {
+            fg: tint_colour(style.fg, palette), bg: tint_colour(style.bg, palette),
+        },
+        _ => style,
+    }
+}

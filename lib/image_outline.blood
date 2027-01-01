@@ -25,16 +25,16 @@ priv fn sobel(pixels: [ImageSample], w: u64, h: u64, x: u64, y: u64, invert: boo
     let bottom = std.num.min(y + 1, h - 1) % 3 * w
     let left = if x == 0 { 0u64 } else { x - 1 }
     let right = std.num.min(x + 1, w - 1)
-    if !pixels[centre + x].visible { return .{} }
-    if !pixels[centre + left].visible || !pixels[centre + right].visible ||
-       !pixels[top + x].visible || !pixels[bottom + x].visible {
+    if pixels[centre + x].alpha == 0 { return .{} }
+    if pixels[centre + left].alpha == 0 || pixels[centre + right].alpha == 0 ||
+       pixels[top + x].alpha == 0 || pixels[bottom + x].alpha == 0 {
         return EdgeGradient { strength: 1020 * 1020 }
     }
     let middle = pixels[centre + x].level
-    let a = if pixels[top + left].visible { pixels[top + left].level } else { middle }
-    let b = if pixels[top + right].visible { pixels[top + right].level } else { middle }
-    let c = if pixels[bottom + left].visible { pixels[bottom + left].level } else { middle }
-    let d = if pixels[bottom + right].visible { pixels[bottom + right].level } else { middle }
+    let a = if pixels[top + left].alpha != 0 { pixels[top + left].level } else { middle }
+    let b = if pixels[top + right].alpha != 0 { pixels[top + right].level } else { middle }
+    let c = if pixels[bottom + left].alpha != 0 { pixels[bottom + left].level } else { middle }
+    let d = if pixels[bottom + right].alpha != 0 { pixels[bottom + right].level } else { middle }
     let diagonal = d.to_i32() - a.to_i32()
     let other = b.to_i32() - c.to_i32()
     let gx = diagonal + other + 2 * (pixels[centre + right].level.to_i32() - pixels[centre + left].level.to_i32())
@@ -131,6 +131,8 @@ priv fn outline_row(edges: [u8], shape: ImageShape, y: u64, invert: bool, mut ba
         }
         let ink = std.num.min(255, (count * 255 + scale_x / 2) / scale_x).to_u8()
         let shade = if invert { 255 - ink } else { ink }
-        band[offset + x] = ImageSample { visible: count > 0, level: ink, r: shade, g: shade, b: shade }
+        band[offset + x] = ImageSample {
+            alpha: if count > 0 { 255 } else { 0 }, level: ink, r: shade, g: shade, b: shade,
+        }
     }
 }

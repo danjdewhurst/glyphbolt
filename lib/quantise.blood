@@ -1,0 +1,129 @@
+namespace glyphbolt
+
+/// Select a distance metric for RGB colours on ANSI and indexed terminals.
+/// Existing ANSI colour names keep their index, including on themed terminals.
+@derive(Copy, Eq)
+pub enum Quantisation { Rgb, Din99d }
+
+// ANSI specifies colour slots, not the terminal's actual theme. Use a
+// reproducible dark/bright palette when assigning RGB colours to those slots.
+priv const ANSI_RGB: [u32; 16] = [
+    0x000000, 0x800000, 0x008000, 0x808000, 0x000080, 0x800080, 0x008080, 0xc0c0c0,
+    0x808080, 0xff0000, 0x00ff00, 0xffff00, 0x0000ff, 0xff00ff, 0x00ffff, 0xffffff,
+]
+
+priv fn terminal_rgb(index: u8) -> u32 {
+    if index < 16 { return ANSI_RGB[index] }
+    if index >= 232 { return (8 + (index.to_u32() - 232) * 10) * 0x010101 }
+    let value = index.to_i32() - 16
+    (cube_value(value / 36).to_u32() << 16) | (cube_value(value / 6 % 6).to_u32() << 8) |
+        cube_value(value % 6).to_u32()
+}
+
+priv fn ansi_rgb(rgb: u32) -> u8 {
+    let best = 0u8
+    let nearest = 3i32 * 255 * 255 + 1
+    for i in 0u8..16 {
+        let p = ANSI_RGB[i]
+        let distance = square((rgb >> 16).to_i32() - (p >> 16).to_i32()) +
+            square(((rgb >> 8) & 255).to_i32() - ((p >> 8) & 255).to_i32()) +
+            square((rgb & 255).to_i32() - (p & 255).to_i32())
+        if distance < nearest { nearest = distance; best = i }
+    }
+    best
+}
+
+priv const SRGB_LINEAR: [f64; 256] = {
+    let table = [0.0; 256]
+    for i in 0u64..256 {
+        let v = i.to_f64() / 255.0
+        table[i] = if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).pow(2.4) }
+    }
+    table
+}
+
+@derive(Copy)
+priv struct DinPoint { l: f64 = 0.0, a: f64 = 0.0, b: f64 = 0.0 }
+
+priv fn lab_curve(v: f64) -> f64 {
+    if v > 216.0 / 24389.0 { v.cbrt() } else { (841.0 / 108.0) * v + 4.0 / 29.0 }
+}
+
+// sRGB to XYZ D65 (CSS Color 4), followed by DIN99d (Cui et al., 2002,
+// doi.org/10.1002/col.10066). Correct X for the sample AND reference white.
+// Rotate the scaled chroma vector back by 50 degrees without evaluating hue.
+priv fn din99d(rgb: u32) -> DinPoint {
+    let r = SRGB_LINEAR[rgb >> 16]
+    let g = SRGB_LINEAR[(rgb >> 8) & 255]
+    let b = SRGB_LINEAR[rgb & 255]
+    let x = 0.4123907992659595 * r + 0.3575843393838780 * g + 0.1804807884018343 * b
+    let y = 0.2126390058715104 * r + 0.7151686787677559 * g + 0.0721923153607337 * b
+    let z = 0.0193308187155919 * r + 0.1191947797946260 * g + 0.9505321522496606 * b
+    let xn = 0.3127 / 0.3290
+    let zn = 0.3583 / 0.3290
+    let fx = lab_curve((1.12 * x - 0.12 * z) / (1.12 * xn - 0.12 * zn))
+    let fy = lab_curve(y)
+    let fz = lab_curve(z / zn)
+    let a_star = 500.0 * (fx - fy)
+    let b_star = 200.0 * (fy - fz)
+    let cos50 = 0.6427876096865394
+    let sin50 = 0.7660444431189780
+    let e = a_star * cos50 + b_star * sin50
+    let f = 1.14 * (b_star * cos50 - a_star * sin50)
+    let chroma = (e * e + f * f).sqrt()
+    let scale = if chroma > 0.0 { 22.5 * (0.06 * chroma).log1p() / chroma } else { 0.0 }
+    DinPoint {
+        l: 325.22 * (0.0036 * (116.0 * fy - 16.0)).log1p(),
+        a: scale * (e * cos50 - f * sin50), b: scale * (e * sin50 + f * cos50),
+    }
+}
+
+priv const DIN_TERMINAL: [DinPoint; 256] = {
+    let table = [DinPoint {}; 256]
+    for i in 0u64..256 { table[i] = din99d(terminal_rgb(i.to_u8())) }
+    table
+}
+
+priv fn nearest_din(rgb: u32, ansi: bool) -> u8 {
+    let point = din99d(rgb)
+    let first = if ansi { 0u64 } else { 16u64 }
+    let end = if ansi { 16u64 } else { 256u64 }
+    let best = first
+    let nearest = std.f64.MAX
+    for i in first..end {
+        let p = DIN_TERMINAL[i]
+        let l = point.l - p.l
+        let a = point.a - p.a
+        let b = point.b - p.b
+        let distance = l * l + a * a + b * b
+        if distance < nearest { nearest = distance; best = i }
+    }
+    best.to_u8()
+}
+
+// Called only for the 16-colour palette or perceptual indexed output.
+// RGB indexed output keeps the existing constant-time cube and grey mapping.
+priv fn reduced_colour(col: Colour, ansi: bool, metric: Quantisation) -> Colour {
+    let rgb = match col {
+        .Default => return col,
+        .Indexed(index) => {
+            if !ansi || index < 16 { return col }
+            terminal_rgb(index)
+        },
+        .Rgb { r, g, b } => (r.to_u32() << 16) | (g.to_u32() << 8) | b.to_u32(),
+    }
+    .Indexed(if metric is .Din99d { nearest_din(rgb, ansi) } else { ansi_rgb(rgb) })
+}
+
+// Reduce each run only once. The encoder carries the displayed style over
+// to the next run, even when the source used a different RGB value.
+priv fn terminal_style(style: Style, mode: ColourMode, metric: Quantisation) -> Style {
+    if mode is .Plain | .Truecolour { return style }
+    if mode is .Indexed && metric is .Rgb {
+        return Style { fg: indexed(style.fg), bg: indexed(style.bg) }
+    }
+    Style {
+        fg: reduced_colour(style.fg, mode is .Ansi, metric),
+        bg: reduced_colour(style.bg, mode is .Ansi, metric),
+    }
+}

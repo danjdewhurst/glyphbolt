@@ -176,21 +176,21 @@ priv fn match_shape(band: [ImageSample], x: u64, width: u64, set: ImageShapes, t
     let target = 0u32
     for i in 0u64..32 {
         let sample = band[i / 4 * width + x * 4 + i % 4]
-        if sample.visible && sample.level >= threshold { target |= 1u32 << i.to_u32() }
+        if sample.alpha != 0 && sample.level >= threshold { target |= 1u32 << i.to_u32() }
     }
     let best = nearest_shape(set, target)
     if best.mask & target == 0 { .None } else { .Some(best) }
 }
 
 priv fn shape_cell(band: [ImageSample], x: u64, width: u64, set: ImageShapes,
-                   fill: [str], palette: ImagePalette) -> Run {
+                   fill: [str], palette: ImagePalette, cell_colour: CellColour) -> Run {
     let low = 255u8
     let high = 0u8
     let total = 0u64
     let all = ImageInk {}
     for i in 0u64..32 {
         let sample = band[i / 4 * width + x * 4 + i % 4]
-        if !sample.visible { low = 0; continue }
+        if sample.alpha == 0 { low = 0; continue }
         low = std.num.min(low, sample.level)
         high = std.num.max(high, sample.level)
         total += sample.level.to_u64()
@@ -206,15 +206,21 @@ priv fn shape_cell(band: [ImageSample], x: u64, width: u64, set: ImageShapes,
         // Avoid painting a glyph outside a partial silhouette.
         if !flat && all.count < 32 { return Run { text: " ", style: .{} } }
         let index = (total * (fill.len() - 1) + 4080) / 8160
-        return Run { text: fill[index].clone(), style: Style { fg: ink_colour(all, palette) } }
+        let fg = if cell_colour is .Median && !(palette is .Plain) {
+            median_group(band, x, width, 4, 0xffffffff)
+        } else { ink_colour(all, palette) }
+        return Run { text: fill[index].clone(), style: Style { fg } }
     }
     let style = Style {}
-    if !(palette is .Plain) {
+    if !(palette is .Plain) && cell_colour is .Median {
+        style.fg = median_group(band, x, width, 4, best.mask)
+        if all.count == 32 { style.bg = median_group(band, x, width, 4, best.mask ^ 0xffffffff) }
+    } else if !(palette is .Plain) {
         let foreground = ImageInk {}
         let background = ImageInk {}
         for i in 0u64..32 {
             let sample = band[i / 4 * width + x * 4 + i % 4]
-            if !sample.visible { continue }
+            if sample.alpha == 0 { continue }
             if (best.mask >> i.to_u32()) & 1 != 0 { add_ink(mut foreground, sample) }
             else { add_ink(mut background, sample) }
         }

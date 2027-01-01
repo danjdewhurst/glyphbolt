@@ -74,8 +74,9 @@ test "emit only changed colours, merging equal xterm approximations" {
     let near = Style { fg: .Rgb { r: 254, g: 1, b: 1 }, bg: .Indexed(12) }
     change_style(mut out, .{}, red, .Plain)
     assert out == ""
-    change_style(mut out, .{}, red, .Indexed)
-    change_style(mut out, red, near, .Indexed)
+    let first = terminal_style(red, .Indexed, .Rgb)
+    change_style(mut out, .{}, first, .Indexed)
+    change_style(mut out, first, terminal_style(near, .Indexed, .Rgb), .Indexed)
     assert out == "\x1b[38;5;196;48;5;12m"
     out = ""
     change_style(mut out, .{}, red, .Truecolour)

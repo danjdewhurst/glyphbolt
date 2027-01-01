@@ -124,7 +124,9 @@ priv fn visible_end(row: Row, mode: ColourMode) -> (u64, u64) {
 }
 
 /// A viewport positions the canvas without clipping it or filling the rest of the screen.
-pub fn Grid.to_text(grid: Grid, mode: ColourMode) -> str {
+/// ANSI uses 16 theme colours. Indexed RGB keeps the xterm cube and grey
+/// ramp. DIN99d selects the nearest fixed colour by perceptual distance.
+pub fn Grid.to_text(grid: Grid, mode: ColourMode, quantisation: Quantisation = .Rgb) -> str {
     let out = ""
     for _ in 0..grid.above + grid.top { out.push("\n") }
     for row in grid.rows {
@@ -134,9 +136,10 @@ pub fn Grid.to_text(grid: Grid, mode: ColourMode) -> str {
             std.text.push_pad_start(mut out, "", grid.left + row.left, std.text.Char(32))
             for i in 0..count {
                 let run: view Run = row.runs[i]
-                if active != run.style {
-                    change_style(mut out, active, run.style, mode)
-                    active = run.style
+                let next = terminal_style(run.style, mode, quantisation)
+                if active != next {
+                    change_style(mut out, active, next, mode)
+                    active = next
                 }
                 if i + 1 == count { out.push(run.text[..end]) }
                 else { out.push(run.text) }

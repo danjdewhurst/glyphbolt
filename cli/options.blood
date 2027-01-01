@@ -12,6 +12,7 @@ priv struct Request {
     repl: bool = false
     formats: bool = false
     auto_symbols: bool = false
+    quantisation: glyphbolt.Quantisation = .Rgb
     auto_orient: bool = true
     shapes: ShapeOptions = ShapeOptions {}
     seed: u64 = 0
@@ -151,14 +152,20 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
         "--colour" => {
             req.auto_colour = value == "auto"
             req.options.colour = match value {
-                "auto" | "none" => .Plain, "256" => .Indexed, "rgb" => .Truecolour,
-                _ => fail Usage { message: "Expected --colour auto, none, 256 or rgb." },
+                "auto" | "none" => .Plain, "16" => .Ansi, "256" => .Indexed, "rgb" => .Truecolour,
+                _ => fail Usage { message: "Expected --colour auto, none, 16, 256 or rgb." },
             }
         },
         _ => {
             if !(req.command is .Image) { fail Usage { message: "Unknown render option." } }
             match key {
                 "--symbols" if value == "match" => { req.shapes.matching = true },
+                "--quantise" => {
+                    req.quantisation = match value {
+                        "rgb" => .Rgb, "din99d" => .Din99d,
+                        _ => fail Usage { message: "Use --quantise rgb or din99d." },
+                    }
+                },
                 "--classes" => { req.shapes.include = image_classes(value)? },
                 "--exclude" => { req.shapes.exclude = image_classes(value)? },
                 "--glyphs" => { req.shapes.glyphs = value.clone() },

@@ -1,0 +1,52 @@
+namespace glyphbolt
+
+test "image palette median uses only selected sextants and octants" {
+    for h in [3u64, 4] {
+        let src = PixelImage { width: 2, height: h, rgba: Vec.filled<u8>(h * 8, 0) }
+        src.rgba.put_u32_le(0, 0xff0000ff)
+        src.rgba.put_u32_le(4, 0x5000ff00)
+        src.rgba.put_u32_le(8, 0x5000ff00)
+        let opts = ImageOptions {
+            width: 1, height: 1, stretch: true, threshold: 0,
+            symbols: if h == 3 { .Sextants } else { .Octants },
+            palette: .Rgb, cell_colour: .Median,
+        }
+        let .Some(dot) = src.to_grid(opts)?.cell(0, 0) else { assert false; return }
+        assert dot.style.fg == .Rgb { r: 255, g: 0, b: 0 } && dot.style.bg is .Default
+        opts.palette = .Fixed(.Indexed(9))
+        let .Some(fixed) = src.to_grid(opts)?.cell(0, 0) else { assert false; return }
+        assert fixed.text == dot.text && fixed.style.fg == .Indexed(9)
+    }
+}
+
+test "image palette median handles independent matched colours, holes and a 32-sample fill" {
+    let src = PixelImage { width: 4, height: 8, rgba: [] }
+    for y in 0u64..8 {
+        let left = if y == 0 { 0xff00ffffu32 } else { 0xff00ff00u32 }
+        let right = if y == 0 { 0xffff0000u32 } else { 0xff0000ffu32 }
+        for colour in [left, left, right, right] { src.rgba.push_u32_le(colour) }
+    }
+    let shapes = ImageShapes.from_classes([.Blocks])?
+    let opts = ImageOptions { width: 1, symbols: .Match(move shapes), palette: .Rgb, cell_colour: .Median }
+    let .Some(split) = src.to_grid(opts)?.cell(0, 0) else { assert false; return }
+    assert split.text == "▌"
+    assert split.style.fg == .Rgb { r: 0, g: 255, b: 0 }
+    assert split.style.bg == .Rgb { r: 255, g: 0, b: 0 }
+    src.rgba[11] = 0
+    let .Some(cutout) = src.to_grid(opts)?.cell(0, 0) else { assert false; return }
+    assert cutout.style.fg == split.style.fg && cutout.style.bg is .Default
+    opts.palette = .Fixed(.Indexed(1))
+    assert src.to_grid(opts)?.to_text(.Ansi) == "\x1b[31m▌\x1b[0m\n"
+    opts.palette = .Rgb
+    let values = Vec.filled<u8>(32, 128)
+    values[31] = 150
+    let .Some(fill) = still(4, 8, values).to_grid(opts)?.cell(0, 0) else { assert false; return }
+    assert fill.style.fg == .Rgb { r: 128, g: 128, b: 128 } && fill.style.bg is .Default
+}
+
+test "image palette fixed repeated text does not paint transparent gaps" {
+    let src = still(3, 1, [255, 255, 255])
+    src.rgba[7] = 0
+    let grid = src.to_grid(width: 3, symbols: .Repeat("ABC"), palette: .Fixed(.Indexed(3)))?
+    assert grid.to_text(.Ansi) == "\x1b[33mA\x1b[0m \x1b[33mC\x1b[0m\n"
+}

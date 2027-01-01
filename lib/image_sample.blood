@@ -40,7 +40,7 @@ priv fn add_coverage(mut sum: Coverage, part: Coverage, weight: u64) {
 
 @derive(Copy)
 priv struct ImageSample {
-    visible: bool = false
+    alpha: u8 = 0 // Zero also represents samples below the visibility threshold.
     level: u8 = 0
     r: u8 = 0
     g: u8 = 0
@@ -54,6 +54,14 @@ priv fn adjust_channel(value: u64, opts: ImageOptions) -> u8 {
     std.num.clamp(adjusted, 0, 255).to_u8()
 }
 
+@inline
+priv fn image_luminance(r: u8, g: u8, b: u8) -> u8 {
+    ((54 * r.to_u32() + 183 * g.to_u32() + 19 * b.to_u32() + 128) >> 8).to_u8()
+}
+
+// Keep the matte and adjustment settings in the sampling loop even when
+// the opt-in median pass also calls this conversion.
+@inline(always)
 priv fn image_sample(sum: Coverage, area: u64, opts: ImageOptions) -> ImageSample {
     let alpha = (sum.a + area / 2) / area
     if alpha == 0 || alpha < opts.alpha_threshold.to_u64() { return .{} }
@@ -63,9 +71,9 @@ priv fn image_sample(sum: Coverage, area: u64, opts: ImageOptions) -> ImageSampl
     let r = adjust_channel((sum.r + (matte >> 16) * gap + full / 2) / full, opts)
     let g = adjust_channel((sum.g + ((matte >> 8) & 255) * gap + full / 2) / full, opts)
     let b = adjust_channel((sum.b + (matte & 255) * gap + full / 2) / full, opts)
-    let light = ((54 * r.to_u32() + 183 * g.to_u32() + 19 * b.to_u32() + 128) >> 8).to_u8()
+    let light = image_luminance(r, g, b)
     if opts.palette is .Greyscale { r = light; g = light; b = light }
-    ImageSample { visible: true, level: if opts.invert { 255 - light } else { light }, r, g, b }
+    ImageSample { alpha: alpha.to_u8(), level: if opts.invert { 255 - light } else { light }, r, g, b }
 }
 
 priv struct ImageSampler {
@@ -75,6 +83,9 @@ priv struct ImageSampler {
     sums: Vec<Coverage>
     cache: Vec<Coverage> = []
     cached_y: u64 = MAX_IMAGE_SIDE
+    median_bins: Vec<u32> = []
+    median_cache: Vec<ImageSample> = []
+    median_y: u64 = MAX_IMAGE_SIDE
 }
 
 priv fn image_sampler(src: view PixelImage, shape: ImageShape, opts: ImageOptions) -> ImageSampler {
@@ -88,6 +99,12 @@ priv fn image_sampler(src: view PixelImage, shape: ImageShape, opts: ImageOption
     let count = if horizontal_first { width } else { src.width }
     let plan = ImageSampler { width, height, sums: Vec.filled<Coverage>(count, .{}) }
     if horizontal_first { plan.cache = Vec.filled<Coverage>(width, .{}) }
+    // Exact pixel replication never mixes source colours.
+    if opts.cell_colour is .Median && !(opts.palette is .Plain) && opts.outline is .None &&
+       (width % src.width != 0 || height % src.height != 0) {
+        plan.median_bins = Vec.filled<u32>(768, 0)
+        if horizontal_first { plan.median_cache = Vec.filled<ImageSample>(width, .{}) }
+    }
     for x in 0..width { plan.spans.push(sample_span(x, src.width, width, opts.flip_x)) }
     move plan
 }

@@ -1,0 +1,51 @@
+namespace glyphbolt
+
+test "ANSI uses only standard and bright SGR codes, including extended source colours" {
+    let grid = layout("\x1b[38;5;196;48;5;21mX\x1b[38;2;254;0;0mY\x1b[39;49mZ",
+                      width: 3, preserve_colour: true)?
+    for metric in [Quantisation.Rgb, Quantisation.Din99d] {
+        assert grid.to_text(.Ansi, metric) == "\x1b[91;104mXY\x1b[0mZ\n"
+    }
+    for i in 0u8..16 {
+        let name = Style { fg: .Indexed(i), bg: .Indexed(15 - i) }
+        let tagged = layout("A", width: 1, style: name)?
+        assert tagged.to_text(.Ansi) == tagged.to_text(.Truecolour)
+        assert tagged.to_text(.Ansi, .Din99d) == tagged.to_text(.Truecolour)
+    }
+}
+
+test "DIN99d uses D65 white correction, the blue-axis adjustment and the full hue rotation" {
+    // Independent polar calculations using the rational sRGB matrix.
+    let cases: [(u32, f64, f64, f64); 6] = [
+        (0x000000u32, 0.0, 0.0, 0.0),
+        (0xffffff, 100.00017405, 0.0, 0.0),
+        (0xff0000, 57.02470440, 39.55747054, 25.59734342),
+        (0x00ff00, 89.26678399, -32.98833602, 35.52930811),
+        (0x0000ff, 35.77567769, 11.27850185, -45.78962823),
+        (0x090807, 2.60265488, 0.39393670, 0.63312790),
+    ]
+    for (rgb, l, a, b) in cases {
+        let point = din99d(rgb)
+        assert (point.l - l).abs() < 0.000001
+        assert (point.a - a).abs() < 0.000001
+        assert (point.b - b).abs() < 0.000001
+    }
+    for i in 0u64..256 {
+        let colour = terminal_rgb(i.to_u8())
+        assert nearest_din(colour, i < 16) == i.to_u8()
+        if i < 16 { assert ansi_rgb(colour) == i.to_u8() }
+    }
+}
+
+test "quantisation preserves the original RGB mapping and never changes truecolour or plain text" {
+    let fg = Colour.Rgb { r: 18, g: 52, b: 86 }
+    let bg = Colour.Rgb { r: 254, g: 152, b: 7 }
+    let grid = layout("A", width: 1, style: Style { fg, bg })?
+    assert grid.to_text(.Indexed) == "\x1b[38;5;23;48;5;208mA\x1b[0m\n"
+    assert grid.to_text(.Indexed, .Rgb) == grid.to_text(.Indexed)
+    assert grid.to_text(.Indexed, .Din99d) == "\x1b[38;5;24;48;5;208mA\x1b[0m\n"
+    assert grid.to_text(.Ansi) == "\x1b[34;103mA\x1b[0m\n"
+    assert grid.to_text(.Ansi, .Din99d) == "\x1b[34;101mA\x1b[0m\n"
+    assert grid.to_text(.Truecolour, .Din99d) == grid.to_text(.Truecolour)
+    assert grid.to_text(.Plain, .Din99d) == "A\n"
+}

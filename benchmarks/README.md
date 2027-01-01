@@ -116,6 +116,12 @@ matching silhouettes and filling smooth areas. It prepares the 128 built-in
 shapes before the timer starts. Compare each case with the same workload
 in another build.
 
+Three additional cases use the Braille source and size. `bench_image_median`
+changes only the sampling method. `bench_image_din99d` changes only the
+distance metric for indexed output. `bench_image_ansi_amber` applies an
+amber tint and uses 16-colour ANSI. Compare both time and encoded bytes
+as the number and length of colour changes can differ.
+
 Run `blood bench -k bench_exif --samples 31` for the [JPEG decoder](../lib/image_decode_bench.blood).
 The stored and rotated cases decode the same 1280×720 JPEG with an EXIF
 quarter turn. The square case exercises in-place rotation at 1024×1024.
