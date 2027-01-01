@@ -50,7 +50,7 @@ Run `./glyphbolt --help` to explore the commands. The examples use `./gbolt`, a 
 
 The [Glyphbolt skill](skills/glyphbolt/SKILL.md) helps agents choose a rendering mode, check legibility and refine the result. Build the CLI first and put `glyphbolt` on your agent’s `PATH`, or run it from the checkout as `./glyphbolt`.
 
-Copy the [glyphbolt folder](skills/glyphbolt) into your agent’s skills directory. For example, you can put the skill in `~/.agents/skills/glyphbolt/SKILL.md`. Start a new session and try this prompt.
+Copy the [glyphbolt folder](skills/glyphbolt) into your agent’s skills directory. For example, you can put the skill in `~/.agents/skills/glyphbolt/SKILL.md`. Start a new session in the checkout and try this prompt using your agent’s skill syntax.
 
 > Use $glyphbolt to turn examples/ridge.png into 60-column ASCII art for a README. Compare two contrast settings and show me the clearer version.
 

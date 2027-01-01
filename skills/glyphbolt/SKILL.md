@@ -9,12 +9,12 @@ Run `glyphbolt --help` and check the relevant command's `--help` for the install
 
 ## Choose a starting point
 
-Use the requested width in terminal columns. If the destination is unknown, start at 80 columns with plain output. Substitute the user's text or local image for the examples below. Pass user input as data, keeping file paths quoted.
+Use the requested width in terminal columns. If the destination is unknown, start at 80 columns with plain output. Substitute the user's text or local image for the examples below. Quote text and paths for the shell. Keep the `--` before a banner title so a leading dash stays literal. For arbitrary text, omit the title argument and pipe the text to stdin.
 
 **README heading.** Keep the title on one line of banner text. With wrapping disabled, overflow produces an error you can act on. If the text won't fit, try a narrower font or use plain text. The built-in font substitutes `?` for non-ASCII characters. Check the spelling before accepting the result.
 
 ```sh
-glyphbolt banner Glyphbolt --width 80 --wrap none --no-colour
+glyphbolt banner --width 80 --wrap none --no-colour -- 'Glyphbolt'
 ```
 
 **Portable image.** For a plain text file or Markdown code block, start with an ASCII brightness ramp. Supply just the width to preserve proportions. Add a height limit to fit a box.
@@ -41,7 +41,7 @@ For a badge with exact text and borders, use `glyphbolt draw --help` and pass a 
 
 Inspect the result in a monospaced view at the destination width. Compare a second render at the same size if detail is lost. Change one setting at a time.
 
-- If dark lettering disappears on a transparent background, try `--invert` with plain output. Check holes in letters and the outer silhouette. For partially transparent edges, match the destination background with `--matte '#ffffff'` on white or `--matte '#000000'` on black.
+- Plain output uses more ink for brighter pixels. Try `--invert` for a light page or dark lettering on a white or transparent background. Check holes in letters and the outer silhouette. For partially transparent edges, match the destination background with `--matte '#ffffff'` on white or `--matte '#000000'` on black.
 - If tones merge, try `--auto-contrast`. For banding in an ASCII gradient, try `--dither diffusion`. Remove dithering if it breaks up small lettering.
 - If a logo is only recognisable at a larger width, keep the requested limit and report which details were lost. Preserve important words as readable text alongside the art when appropriate.
 
