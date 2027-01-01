@@ -2,7 +2,7 @@
 
 Glyphbolt is an [MIT-licensed](LICENSE) terminal art toolkit planned for [Blood](https://github.com/anomalyco/blood). The aim is to render text, images, animation and diagrams with high visual quality, fast startup and low memory use.
 
-Start with the [feature comparison](README.md#feature-comparison). The project is in planning. There is no Blood package or executable yet. Update this paragraph and the local commands when the first package lands.
+Start with the [feature comparison](README.md#feature-comparison). Follow the [roadmap](ROADMAP.md). Keep host access in the CLI and the library independent of the terminal.
 
 ## What makes Glyphbolt special?
 
@@ -42,14 +42,14 @@ Keep the renderer usable from a Blood program without starting a subprocess or t
 
 Use `blood --version` to identify the compiler. Respect the project's toolchain pin once one exists. Use `blood guide` and `blood <verb> --help` to check syntax against that version. Avoid changing the user's global toolchain.
 
-Once a Blood package exists, run the relevant commands from its root.
+Run these commands from the workspace root. When changing the compiler pin in `workspace.blood`, update the Linux archive checksum in [CI](.github/workflows/ci.yml) in the same commit.
 
 | Command | Purpose |
 | --- | --- |
 | `blood check` | Check types and ownership |
 | `blood lint` | Check for implementation issues and dead code |
 | `blood test` | Run the tests |
-| `blood build --release` | Build the executable for performance checks |
+| `blood build cli.main --release -o ./glyphbolt` | Build the executable for performance checks |
 | `blood bench` | Run the project benchmarks when available |
 
 For documentation changes, check local links, headings and table rendering. Keep setup instructions usable from a fresh checkout.
