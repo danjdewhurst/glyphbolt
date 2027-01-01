@@ -401,7 +401,10 @@ priv fn seq_statement(mut parser: SeqParser, src: str, line: u64) fails { Diagra
 
 // A heading starts after its keyword and optional tint. Unlike a
 // participant declaration, it does not need an arrow or a colon.
-priv fn seq_label_start(raw: str, start: u64, line: u64) -> u64 fails { DiagramError } {
+priv fn seq_label_start(raw: str, start: u64, line: u64, pending: bool) -> u64 fails { DiagramError } {
+    // The statement after create or destroy must be a message, even
+    // when its sender has the same name as a declaration keyword.
+    if pending { return raw.len() }
     let at = start
     diagram_gap(raw, mut at)
     let word = at
@@ -431,7 +434,7 @@ priv fn seq_statements(mut parser: SeqParser, raw: str, line: u64) fails { Diagr
     diagram_check(raw, line)?
     let at = 0u64
     let start = 0u64
-    let label = seq_label_start(raw, start, line)?
+    let label = seq_label_start(raw, start, line, parser.pending.is_some())?
     while at < raw.len() {
         let b = raw.byte(at)
         if b == '\\' && at + 1 < raw.len() && raw.byte(at + 1) is '\\' | '"' {
@@ -465,7 +468,7 @@ priv fn seq_statements(mut parser: SeqParser, raw: str, line: u64) fails { Diagr
         if b == ';' {
             seq_statement(mut parser, std.text.trim_view(raw[start..at]), line)?
             start = at + 1
-            label = seq_label_start(raw, start, line)?
+            label = seq_label_start(raw, start, line, parser.pending.is_some())?
         }
         at += 1
     }

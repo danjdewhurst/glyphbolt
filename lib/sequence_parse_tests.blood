@@ -118,6 +118,14 @@ test "sequence heading punctuation cannot swallow a later message" {
     }
 }
 
+test "sequence lifetimes require a message even from a keyword sender" {
+    for name in ["Actor", "participant", "Create", "Loop", "box"] {
+        let started = "sequenceDiagram; create participant B; $name ->> B: 5 \" screen"
+        let chart = parse_sequence("$started\ndestroy B\n$name ->> B: done")?
+        assert chart.message_count() == 2 && chart.events[0].text.lines[0] == "5 \" screen"
+    }
+}
+
 test "sequence alias quotes preserve statement and comment boundaries" {
     for kind in ["participant", "actor"] {
         let src = "sequenceDiagram; $kind A as Max\" size"
