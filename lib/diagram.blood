@@ -39,7 +39,7 @@ pub fn DiagramError.message(error: DiagramError) -> str {
         .Subgraph => "Give each subgraph a title and close it with end.",
         .Empty => "Add at least one node to the flowchart.",
         .Options => "Use width 1-4096, spacing 1-64 and padding 0-16.",
-        .Route => "Could not route this edge. Increase spacing or simplify the diagram.",
+        .Route => "Could not route this edge. Increase padding or spacing, or simplify the diagram.",
         .Limit => "Diagram exceeds an input, graph, layout or work limit.",
     }
 }

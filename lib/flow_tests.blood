@@ -98,6 +98,29 @@ test "flowchart isolated routes stay separate from adjacent forks in a narrow ga
     assert crossing.render(opts)?.grid.to_text(.Plain).contains("+-----#--+")
 }
 
+test "flowchart open and bidirectional edges never form ambiguous junctions" {
+    let cases: Vec<(str, u64)> = [
+        ("A<-->T; B-->T", 3), ("A---X; A-->Y", 1), ("A<-->X; A<-->Y", 4),
+        ("A & B <--> C", 4), ("A & B --- C", 0),
+    ]
+    for direction in ["LR", "TD"] {
+        for (body, expected) in cases {
+            let chart = parse_flowchart("graph $direction; $body")?
+            let opts = FlowOptions { padding: 0 }
+            let plan = flow_plan(chart, opts)?
+            let board = flow_routes(chart, mut plan, 0)?
+            let heads = 0u64
+            for p in board.cells {
+                if p.head == .Arrow { heads += 1 }
+                if p.wall == .Free && !p.crossing {
+                    assert !(p.arms is 7 | 11 | 13 | 14 | 15)
+                }
+            }
+            assert heads == expected
+        }
+    }
+}
+
 test "flowchart frames enclose edge-less nodes and protect titles from incoming paths" {
     let src = "graph TD; subgraph Work; subgraph Task; A; end; D; end; A-->B"
     let text = flow_example(src)?

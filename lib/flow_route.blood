@@ -35,7 +35,8 @@ priv struct FlowStep { priority: u32, cost: u32, index: u32 }
 // connected line would also imply a link from B to Y.
 @derive(Copy, Eq)
 priv enum FlowTrunk {
-    Fork { source: u64, both: bool }
+    Single(u64)
+    Fork(u64)
     Join { target: u64, head: FlowHead }
     Bundle(u64)
 }
@@ -121,10 +122,13 @@ priv fn flow_board(chart: Flowchart, mut plan: FlowPlan) -> FlowBoard {
         let edge = chart.edges[i]
         let sources = incoming[edge.target]
         let targets = outgoing[edge.source]
+        // Only a one-way link has a distinct source and destination on
+        // the shared line. Open and double-headed links need their own path.
         let trunk: FlowTrunk =
-            if edge.bundle < i || (i + 1 < chart.edges.len() && chart.edges[i + 1].bundle == i) {
+            if edge.arrow.both || edge.arrow.head == .Open { .Single(i) }
+            else if edge.bundle < i || (i + 1 < chart.edges.len() && chart.edges[i + 1].bundle == i) {
                 .Bundle(edge.bundle)
-            } else if targets >= sources { .Fork { source: edge.source, both: edge.arrow.both } }
+            } else if targets >= sources { .Fork(edge.source) }
             else { .Join { target: edge.target, head: edge.arrow.head } }
         links.push(FlowLink {
             trunk, label_source: sources > targets, label_target: targets > sources
