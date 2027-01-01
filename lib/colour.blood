@@ -52,6 +52,27 @@ priv fn sgr_parameter(s: str, mut at: u64) -> Option<u8> {
 
 // Commit a style only after validating the whole SGR. Never replay raw bytes.
 priv fn apply_sgr(s: str, mut style: Style) {
+    if !s.contains(":") { return apply_parameters(s, mut style) }
+    // Colon syntax groups a colour and its components into one parameter.
+    // Accept an omitted or zero RGB colour space. Reject unrelated subfields.
+    if s.len() > 256 { return }
+    let parts = s.split(";")
+    for part in mut parts {
+        if !part.contains(":") { continue }
+        let fields = part.split(":")
+        if !(fields[0] is "38" | "48" | "58") { return }
+        if fields[1] == "5" && fields.len() == 3 {
+            part = std.text.join(fields, ";")
+        } else if fields[1] == "2" && fields.len() == 5 {
+            part = std.text.join(fields, ";")
+        } else if fields[1] == "2" && fields.len() == 6 && (fields[2].is_empty() || fields[2] == "0") {
+            part = "${fields[0]};2;${fields[3]};${fields[4]};${fields[5]}"
+        } else { return }
+    }
+    apply_parameters(std.text.join(parts, ";"), mut style)
+}
+
+priv fn apply_parameters(s: str, mut style: Style) {
     let next = style
     let at = 0u64
     while at <= s.len() {

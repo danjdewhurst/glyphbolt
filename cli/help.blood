@@ -4,7 +4,7 @@ priv fn help_text(command: Command) -> str {
     if command is .Completions {
         return "Usage: glyphbolt completions bash|zsh
 Write completions for glyphbolt and gbolt to stdout. Load after compinit in zsh.
-Example: source <(gbolt completions bash)
+Example: eval \"$$(gbolt completions bash)\"
 "
     }
     if command is .Text | .Banner {
@@ -71,33 +71,53 @@ priv fn completions(shell: str) -> str fails { Usage } {
     let flags = "--input --output --overwrite --width --height --wrap --tab-width --text-anchor --canvas-anchor --viewport --ignore-terminal --ascii --colour --no-colour --preserve-colour --fg --bg --json-errors --help"
     let commands = "text banner completions --help --version --json-errors"
     let positions = "nw n ne w c e sw s se"
+    let colours = "default black red green yellow blue magenta cyan white bright-black bright-red bright-green bright-yellow bright-blue bright-magenta bright-cyan bright-white"
     if shell == "bash" {
         return "_glyphbolt() {
-    local words='$commands'
+    local words='$commands' i file cur=\"$${COMP_WORDS[COMP_CWORD]}\"
+    COMPREPLY=()
+    for ((i=1; i<COMP_CWORD; i++)); do
+        case \"$${COMP_WORDS[i]}\" in
+            text|banner) words='$flags'; break ;;
+            completions) words='bash zsh'; break ;;
+            --help|-h|--version|--) return ;;
+        esac
+    done
     case \"$${COMP_WORDS[COMP_CWORD-1]}\" in
-        --input|--output) COMPREPLY=(); return ;;
+        --input|--output)
+            while IFS= read -r file; do COMPREPLY+=(\"$$file\"); done < <(compgen -f -- \"$$cur\")
+            return ;;
+        --width|--height|--tab-width|--viewport|--|bash|zsh) return ;;
         --wrap) words='word char none' ;;
         --colour) words='auto none 256 rgb' ;;
+        --fg|--bg) words='$colours' ;;
         --text-anchor|--canvas-anchor) words='$positions' ;;
-        completions) words='bash zsh' ;;
-        *) if [[ $$COMP_CWORD -gt 1 ]]; then words='$flags'; fi ;;
     esac
-    COMPREPLY=( $$(compgen -W \"$$words\" -- \"$${COMP_WORDS[COMP_CWORD]}\") )
+    COMPREPLY=( $$(compgen -W \"$$words\" -- \"$$cur\") )
 }
-complete -o default -F _glyphbolt glyphbolt gbolt
+complete -F _glyphbolt glyphbolt gbolt
 "
     }
     if shell == "zsh" {
         return "#compdef glyphbolt gbolt
 _glyphbolt() {
     local -a choices
+    local i
+    choices=($commands)
+    for ((i=2; i<CURRENT; i++)); do
+        case $$words[i] in
+            text|banner) choices=($flags); break ;;
+            completions) choices=(bash zsh); break ;;
+            --help|-h|--version|--) return ;;
+        esac
+    done
     case $$words[CURRENT-1] in
         --input|--output) _files; return ;;
+        --width|--height|--tab-width|--viewport|--|bash|zsh) return ;;
         --wrap) choices=(word char none) ;;
         --colour) choices=(auto none 256 rgb) ;;
+        --fg|--bg) choices=($colours) ;;
         --text-anchor|--canvas-anchor) choices=($positions) ;;
-        completions) choices=(bash zsh) ;;
-        *) if (( CURRENT == 2 )); then choices=($commands); else choices=($flags); fi ;;
     esac
     compadd -- $$choices
 }

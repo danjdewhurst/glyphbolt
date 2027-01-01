@@ -60,9 +60,9 @@ Run either name with no arguments or `--version` to print the build description.
 - **Layout.** Width follows the output terminal or defaults to 80 columns. Set `--width` explicitly or use `--ignore-terminal` for stable dimensions. Height grows to fit unless you set `--height`. Tabs use input display columns before wrapping. The default `--wrap word` splits long words between graphemes. Use `char` to wrap at each character or `none` to reject overflow. Output omits trailing spaces.
 - **Position.** `--text-anchor` places lines inside the canvas. `--canvas-anchor` positions the canvas inside the output terminal or an explicit `--viewport 80x24`. Both accept `nw`, `n`, `ne`, `w`, `c`, `e`, `sw`, `s` and `se`. The default is top left (`nw`). The viewport adds leading space without clipping or filling the rest of the terminal.
 - **Limits.** Use UTF-8 input up to 1 MiB. Use 1–4096 columns, 1–16384 rows, up to 1,048,576 cells and tab stops every 1–32 columns (default 4). The original [MIT](LICENSE) [banner font](lib/font.blood) covers printable ASCII. Banners and `text --ascii` replace other visible graphemes with `?`.
-- **Colour.** Redirected and saved output defaults to plain text. `--no-colour` forces plain output. `--colour 256` and `--colour rgb` force indexed and truecolour ANSI output. Automatic colour respects `NO_COLOR` and `TERM=dumb`. Set `--fg` or `--bg` to a named ANSI colour or a quoted `#RRGGBB` value. Input controls are removed. `--preserve-colour` reads the foreground and background from semicolon-form ANSI SGR sequences. It never passes through raw escapes.
-- **Files.** `--output FILE` saves instead of writing to stdout. A new file requires a filesystem with hard links for atomic creation. `--overwrite` can replace a regular file, including its permissions. New and replacement files use mode 0600 subject to umask. Input aliases and symbolic destinations are protected.
-- **Completions.** Use `source <(gbolt completions bash)` in Bash or `source <(gbolt completions zsh)` in Zsh after `compinit`. Each script registers both names.
+- **Colour.** Redirected and saved output defaults to plain text. `--no-colour` forces plain output. `--colour 256` and `--colour rgb` force indexed and truecolour ANSI output. Automatic colour respects `NO_COLOR` and `TERM=dumb`. Set `--fg` or `--bg` to a named ANSI colour or a quoted `#RRGGBB` value. Input controls are removed. `--preserve-colour` reads the foreground and background from ANSI SGR sequences. An SGR reset restores the terminal default, including when the initial foreground or background was set with an option. Raw escapes never pass through.
+- **Files.** `--output FILE` saves instead of writing to stdout. A new file requires a filesystem with hard links for atomic creation. `--overwrite` can replace a regular file and preserves its POSIX permission bits. New files use mode 0666 subject to umask. Input aliases and symbolic destinations are protected.
+- **Completions.** Use `eval "$(gbolt completions bash)"` in Bash or `source <(gbolt completions zsh)` in Zsh after `compinit`. Each script registers both names.
 
 Errors go to stderr. Add `--json-errors` for one object with a stable `code` and a human-readable `message`. For example, `./gbolt --json-errors --unknown` leaves stdout empty and exits with 2.
 
@@ -123,7 +123,7 @@ AIC = ascii-image-converter. TTE = TerminalTextEffects. Mermaid = mermaid-ascii.
 
 | Feature | Glyphbolt | FIGlet.js | pyfiglet | FIGlet | TOIlet | Charcoal |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Render arbitrary text as large banners | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| Render arbitrary text as large banners | ◐ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Load external FIGlet (.flf) fonts | ✗ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Load TOIlet (.tlf) fonts | ✗ | ◐ | ✓ | ✓ | ✓ | ✗ |
 | Read ZIP-compressed font files directly | ✗ | ✗ | ✓ | ✓ | ✓ | ✗ |
@@ -352,7 +352,7 @@ AIC supports background alpha for PNG and RGB backgrounds for GIF. When stdout i
 | Declare the terminal background colour for fades | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Choose gradient stops, step counts and direction | ✗ | ✓ | ✗ | ✗ | ✗ |
 
-Glyphbolt exposes these controls for static text and banners. Input colour support covers standard, bright, indexed and RGB foreground and background SGR with semicolon separators.
+Glyphbolt exposes these controls for static text and banners. Input colour support covers standard, bright, indexed and RGB foreground and background SGR with semicolon or colon separators.
 
 #### Playback and effects
 

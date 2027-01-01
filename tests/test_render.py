@@ -157,3 +157,86 @@ class RenderTests(unittest.TestCase):
             self.assertLessEqual(flags, set(re.findall(rb"--[a-z-]+", script)))
             if shutil.which(shell):
                 subprocess.run([shell, "-n"], input=script, timeout=3, check=True)
+
+    def test_no_controlling_terminal_and_closed_stdin(self):
+        for name in NAMES:
+            for args in (("banner", "Glyphbolt"), ("text", "--json-errors")):
+                proc = run(name, *args, data=None, start_new_session=True, preexec_fn=lambda: os.close(0))
+                if args[0] == "banner":
+                    self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, BANNER, b""))
+                else:
+                    self.assertIn(proc.returncode, (1, 2))
+                    self.assertIn(json.loads(proc.stderr)["code"], ("input_error", "invalid_arguments"))
+                    self.assertEqual(proc.stdout, b"")
+            self.assertEqual(run(name, "banner", data=b"Glyphbolt", start_new_session=True).stdout, BANNER)
+
+    def test_early_pipe_close_and_input_file_limit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "large"
+            source.write_bytes(b"x" * 1048576)
+            for name in NAMES:
+                with subprocess.Popen([name, "text", "--input", source, "--width", "128"],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                    try:
+                        self.assertEqual(proc.stdout.read(8), b"xxxxxxxx")
+                        proc.stdout.close()
+                        self.assertEqual(proc.wait(timeout=4), 0)
+                        self.assertEqual(proc.stderr.read(), b"")
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+            with source.open("ab") as dest:
+                dest.write(b"x")
+            self.error(2, "invalid_input", "text", "--input", source)
+
+    def test_file_permissions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "art"
+            proc = run("./glyphbolt", "banner", "test", "--output", target, umask=0o027)
+            self.assertEqual(proc.returncode, 0)
+            self.assertEqual(target.stat().st_mode & 0o777, 0o640)
+            target.chmod(0o644)
+            proc = run("./gbolt", "banner", "replace", "--output", target, "--overwrite", umask=0o077)
+            self.assertEqual(proc.returncode, 0)
+            self.assertEqual(target.stat().st_mode & 0o777, 0o644)
+
+    def test_banner_position_and_colour_subparameters(self):
+        rows = BANNER.splitlines(keepends=True)
+        centred = b"".join(b" " * 20 + row for row in rows)
+        self.assertEqual(self.both("banner", "Glyphbolt", "--width", "80", "--text-anchor", "n"), centred)
+        self.assertEqual(self.both("text", "--colour", "rgb", "--preserve-colour",
+                                   data=b"\x1b[38:2::7:128:98mRGB\x1b[m"),
+                         b"\x1b[38;2;7;128;98mRGB\x1b[0m\n")
+
+    def test_completion_registration_and_candidates(self):
+        bash = r'''
+            eval "$(./gbolt completions bash)" || exit 1
+            complete -p glyphbolt gbolt > /dev/null || exit 2
+            suggestions() {
+                COMP_WORDS=(gbolt "$@" "")
+                COMP_CWORD=$(( $# + 1 ))
+                _glyphbolt
+                echo " ${COMPREPLY[*]} "
+            }
+            [[ $(suggestions --json-errors) == *" banner "* ]] || exit 3
+            [[ $(suggestions banner --fg) == *" red "* ]] || exit 4
+            [[ $(suggestions text --width) != *"--"* ]] || exit 5
+            [[ $(suggestions completions bash) != *"--"* ]] || exit 6
+        '''
+        for path in {shutil.which("bash"), "/bin/bash"}:
+            if path and Path(path).is_file():
+                subprocess.run([path, "--noprofile", "--norc", "-c", bash], check=True, timeout=5)
+        if shutil.which("zsh"):
+            zsh = r'''
+                autoload -Uz compinit
+                compinit -D -i
+                source <(./gbolt completions zsh)
+                [[ $_comps[gbolt] == _glyphbolt && $_comps[glyphbolt] == _glyphbolt ]] || exit 1
+                compadd() { shift; print -r -- " $* " }
+                suggestions() { words=(gbolt "$@" ""); CURRENT=$#words; _glyphbolt; }
+                [[ $(suggestions --json-errors) == *" banner "* ]] || exit 2
+                [[ $(suggestions banner --bg) == *" blue "* ]] || exit 3
+                [[ $(suggestions text --width) != *"--"* ]] || exit 4
+                [[ $(suggestions completions zsh) != *"--"* ]] || exit 5
+            '''
+            subprocess.run(["zsh", "-f", "-c", zsh], check=True, timeout=5)
