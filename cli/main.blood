@@ -140,6 +140,7 @@ priv fn render_request(req: Request, json: bool) -> u8
     fails { Usage, FontFailure, std.sys.IoError, glyphbolt.RenderError, glyphbolt.DrawError } {
     let opts = resolve_options(req)?
     if req.command is .Fonts { return stdout(font_command(req, opts)?, json) }
+    if req.command is .Image { return image_command(req, opts, json)? }
     if req.repl { return draw_repl(opts, json)? }
     let font: Option<glyphbolt.FigFont> = if req.font.is_empty() { .None } else { .Some(load_font(req.font, req.entry)?) }
     let control = if req.control.is_empty() { std.bytes.Bytes.new() } else {
@@ -211,7 +212,10 @@ priv fn render_request(req: Request, json: bool) -> u8
         }
         grid = grid.in_viewport(opts.viewport_width, opts.viewport_height, anchor)?
     }
-    let output = grid.to_text(opts.colour)
+    publish(req, grid.to_text(opts.colour), json)
+}
+
+priv fn publish(req: Request, output: str, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
     if req.output.is_empty() { return stdout(output, json) }
     try {
         if req.overwrite && !req.font.is_empty() { let _ = can_replace(req.output, req.font)? }

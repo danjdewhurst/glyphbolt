@@ -87,3 +87,17 @@ workload is informational and uses the startup sampling protocol.
 Run `blood bench -k bench_canvas --samples 31` for an 80×24 drawing with a
 tile fill, a diagonal, a reflected copy and text. It includes plain output
 encoding and excludes script parsing, process startup and terminal I/O.
+
+## Image v1
+
+Run `glyphbolt image examples/ridge.png --width 80 --ascii --no-colour` to
+convert a 320×160 [PNG](../examples/ridge.png) to the [80×20 result](image.txt).
+The CLI comparison includes startup, file access, decoding, area sampling
+and plain output. It follows the startup sampling protocol. Compare builds
+with identical PNG files. This workload is informational.
+
+Run `blood bench -k bench_image --samples 31` for the library. Both cases
+sample a 640×360 RGBA gradient with hard edges and partial transparency.
+The ASCII case writes 80 columns of plain text. The Braille case writes
+160 columns with 256-colour ANSI. Each includes encoding and excludes source
+generation, file decoding and terminal I/O. Compare each case across builds.

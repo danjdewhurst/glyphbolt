@@ -134,6 +134,8 @@ def main():
                     (*banner, "--font", "examples/keycaps.tlf", "Glyphbolt")),
         "drawing": ("Drawing script (38 × 11)", "examples/bolt.draw",
                     ("draw", "--input", "examples/bolt.draw", "--ascii", "--no-colour")),
+        "image": ("PNG to ASCII (80 × 20)", "examples/ridge.png",
+                  ("image", "examples/ridge.png", "--width", "80", "--ascii", "--no-colour")),
     }
     for name, (_, source, arguments) in workloads.items():
         fixture = f"{name}.txt"

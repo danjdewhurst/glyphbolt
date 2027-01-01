@@ -1,0 +1,118 @@
+namespace cli
+
+// The version-one TGA header has no signature. Try it only when the
+// filename identifies a TGA and no other format matched the data.
+priv fn read_image(path: str) -> glyphbolt.PixelImage needs { std.sys.Fs, std.sys.Stdio }
+    fails { Usage, std.sys.IoError, glyphbolt.ImageError } {
+    let data = if !path.is_empty() {
+        std.sys.Fs.read_regular_bounded(path, glyphbolt.MAX_IMAGE_BYTES)?
+    } else if std.sys.Stdio.is_tty(0) {
+        fail Usage { message: "Supply an image path or pipe an image to glyphbolt image." }
+    } else {
+        std.sys.Stdio.read_all_bytes(glyphbolt.MAX_IMAGE_BYTES)?
+    }
+    if data.is_empty() { fail Usage { message: "Expected a non-empty image file or pipe." } }
+    glyphbolt.decode_image(data.view_of()) catch {
+        glyphbolt.ImageError.Unsupported => {
+            if std.text.ascii_lower_str(path).ends_with(".tga") {
+                return glyphbolt.decode_tga(data.view_of())?
+            }
+            fail glyphbolt.ImageError.Unsupported
+        },
+        _ => ?
+    }
+}
+
+priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio } fails { Usage } {
+    if req.formats {
+        return stdout("bmp\ngif\njpeg\npng\nppm\nqoi\ntga\ntiff\nwebp\n", json)
+    }
+    let options = req.image.clone()
+    options.width = req.options.width
+    options.height = req.options.height
+    if options.width == 0 && options.height == 0 {
+        options.width = opts.width
+        // Leave a line for the shell prompt on an automatically sized TTY.
+        if opts.viewport_height > 0 { options.height = std.num.max(1, opts.viewport_height - 1) }
+    }
+    if opts.colour is .Plain { options.palette = .Plain }
+    else if req.auto_symbols { options.symbols = .Half }
+    let src = try { read_image(req.input)? } catch {
+        std.sys.IoError { kind: .Invalid, .. } => {
+            report(json, "invalid_input", "Use a regular image file or pipe up to 16 MiB.")
+            return 2
+        },
+        std.sys.IoError { .. } => {
+            report(json, "input_error", "Cannot read image. Check the path, permissions or stdin.")
+            return 1
+        },
+        glyphbolt.ImageError.Unsupported => {
+            report(json, "unsupported_image", "Unsupported image format or encoding. See glyphbolt image --formats.")
+            return 2
+        },
+        glyphbolt.ImageError.Invalid => {
+            report(json, "invalid_image", glyphbolt.ImageError.Invalid.message())
+            return 2
+        },
+        glyphbolt.ImageError.Limit => {
+            report(json, "image_limit", glyphbolt.ImageError.Limit.message())
+            return 2
+        },
+        _ => ?
+    }
+    let grid = src.to_grid(options) catch { e => {
+        report(json, "image_layout", e.message())
+        return 2
+    } }
+    publish(req, grid.to_text(opts.colour), json)
+}
+
+priv fn image_help() -> str {
+    "Usage: glyphbolt image [OPTIONS] [--] [FILE]
+       gbolt image --formats
+
+Convert a still image. Supply a file, --input FILE or a pipe (also -).
+Read BMP, GIF, JPEG, PNG, PPM, QOI, TGA, TIFF and WebP. Use a .tga filename
+for footerless TGA. Take the first frame or page. Ignore EXIF orientation.
+
+  --formats           List input formats built into this version, one per line.
+  --width N           Set columns (1-4096). Derive height if omitted.
+  --height N          Set rows (1-16384). Derive width if omitted.
+  --stretch           Fill both dimensions. Otherwise fit within the box.
+  --cell-aspect W:H   Cell width to height, 1-1024 each (default 1:2).
+  --ignore-terminal   Use 80 columns unless dimensions are set.
+                      Without dimensions, fit the terminal or use 80 columns.
+
+  --symbols NAME      ascii, dense, blocks, half or braille. Default: half
+                      with colour and ascii without. Half samples twice per row.
+  --ascii             Require ASCII symbols, also in a custom ramp.
+  --ramp TEXT         Replace --symbols with 2-64 single-column glyphs,
+                      from least to most ink. Quote leading spaces.
+  --threshold N       Braille or plain half block cut-off (0-255, default 128).
+                      A threshold makes half blocks monochrome.
+  --alpha-threshold N Hide samples below this opacity (0-255, default 1).
+                      Fully transparent samples are always blank.
+  --matte '#RRGGBB'   Blend partial alpha over black or white with --invert.
+  --brightness N      Add -255 to 255 after contrast (default 0).
+  --contrast N        Scale contrast around mid-grey (0-400%, default 100).
+  --invert            Reverse the brightness ramp for light backgrounds.
+  --flip-x / --flip-y Mirror left to right or top to bottom.
+  --palette NAME      rgb (default) or greyscale for colour output.
+  --colour MODE       auto (plain when redirected), none, 256 or rgb.
+  --no-colour         Same as --colour none.
+
+  --output FILE       Save plain text or forced ANSI instead of printing.
+  --overwrite         Allow replacing a different regular file.
+  --json-errors       Write code and message to stderr as JSON.
+  -h, --help          Print this help.
+
+Limits: 16 MiB input, 16384 pixels per side, 16777216 pixels, 1048576 cells.
+Exit: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout error.
+
+Examples:
+  gbolt image examples/ridge.png --width 40 --ascii --no-colour
+  glyphbolt image --width 80 --symbols half --colour rgb < examples/ridge.png
+  gbolt image examples/ridge.png --symbols braille --threshold 96
+"
+}

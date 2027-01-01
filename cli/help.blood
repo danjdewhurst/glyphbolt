@@ -1,6 +1,7 @@
 namespace cli
 
 priv fn help_text(command: Command) -> str {
+    if command is .Image { return image_help() }
     if command is .Draw {
         return "Usage: glyphbolt draw [OPTIONS] [--] [SCRIPT]
        gbolt draw --repl [--ascii] [--colour MODE] [--json-errors]
@@ -154,6 +155,7 @@ Examples:
   banner [TEXT]        Render a built-in or external font.
   draw [SCRIPT]        Draw on a canvas from a script or use --repl.
   fonts ACTION         List, inspect, preview, validate or install fonts.
+  image [FILE]         Convert a local image or pipe to terminal art.
   text [TEXT]          Wrap and position Unicode or ASCII text.
   completions SHELL    Generate bash or zsh completions for both names.
 
@@ -176,7 +178,8 @@ priv fn completions(shell: str) -> str fails { Usage } {
     let banner = "$flags --font --font-entry --direction --horizontal --vertical --show-hardblank"
     let actions = "list inspect preview validate install"
     let drawing = "--repl --input --output --overwrite --ascii --colour --no-colour --json-errors --help"
-    let commands = "text banner draw fonts completions --help --version --json-errors"
+    let images = "--formats --input --output --overwrite --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --palette --threshold --alpha-threshold --matte --brightness --contrast --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
+    let commands = "text banner draw fonts image completions --help --version --json-errors"
     let filters = "rainbow metallic mirror flip crop border rotate-0 rotate-45 rotate-90 rotate-135 rotate-180 rotate-225 rotate-270 rotate-315"
     let positions = "nw n ne w c e sw s se"
     let colours = "default black red green yellow blue magenta cyan white bright-black bright-red bright-green bright-yellow bright-blue bright-magenta bright-cyan bright-white"
@@ -189,6 +192,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
             text) words='$flags'; break ;;
             banner) words='$banner'; break ;;
             draw) words='$drawing'; break ;;
+            image) words='$images'; break ;;
             fonts) words='$actions' ;;
             preview) words='--width --sample --help --json-errors'; break ;;
             install) words='--to --help --json-errors'; break ;;
@@ -203,6 +207,9 @@ priv fn completions(shell: str) -> str fails { Usage } {
             return ;;
         --width|--height|--tab-width|--viewport|--font-entry|--sample|--|bash|zsh) return ;;
         --filter) words='$filters' ;;
+        --symbols) words='ascii dense blocks half braille' ;;
+        --palette) words='rgb greyscale' ;;
+        --cell-aspect|--brightness|--contrast|--threshold|--alpha-threshold|--matte|--ramp) return ;;
         --direction) words='font ltr rtl' ;;
         --horizontal|--vertical) words='font full fit smush' ;;
         --encoding) words='utf8 latin1 cp437' ;;
@@ -228,6 +235,7 @@ _glyphbolt() {
             text) choices=($flags); break ;;
             banner) choices=($banner); break ;;
             draw) choices=($drawing); break ;;
+            image) choices=($images); break ;;
             fonts) choices=($actions) ;;
             preview) choices=(--width --sample --help --json-errors); break ;;
             install) choices=(--to --help --json-errors); break ;;
@@ -240,6 +248,9 @@ _glyphbolt() {
         --input|--control|--output|--font|--to|install|list|inspect|validate|preview) _files; return ;;
         --width|--height|--tab-width|--viewport|--font-entry|--sample|--|bash|zsh) return ;;
         --filter) choices=($filters) ;;
+        --symbols) choices=(ascii dense blocks half braille) ;;
+        --palette) choices=(rgb greyscale) ;;
+        --cell-aspect|--brightness|--contrast|--threshold|--alpha-threshold|--matte|--ramp) return ;;
         --direction) choices=(font ltr rtl) ;;
         --horizontal|--vertical) choices=(font full fit smush) ;;
         --encoding) choices=(utf8 latin1 cp437) ;;

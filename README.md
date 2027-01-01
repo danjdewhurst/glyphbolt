@@ -1,6 +1,6 @@
 # Glyphbolt
 
-Glyphbolt renders UTF-8 text, banners and scripted drawings. Use the built-in ASCII font, FIGlet fonts or TOIlet fonts for banners. It is written in [Blood](https://github.com/anomalyco/blood). Use `glyphbolt` or its shorthand `gbolt`. Both commands work without a terminal.
+Glyphbolt renders UTF-8 text, banners, scripted drawings and still images. Use the built-in ASCII font, FIGlet fonts or TOIlet fonts for banners. It is written in [Blood](https://github.com/anomalyco/blood). Use `glyphbolt` or its shorthand `gbolt`. Both commands work without a terminal.
 
 ```sh
 printf 'Glyphbolt\n' | gbolt banner --width 80 --no-colour
@@ -71,7 +71,7 @@ Errors go to stderr. Add `--json-errors` for one object with a stable `code` and
 | ---: | --- | --- |
 | 0 | Success or a closed output pipe | None |
 | 1 | Cannot read input, fonts or control files, install, save or write output | `input_error`, `font_error`, `control_error`, `output_exists`, `output_error` |
-| 2 | Bad arguments, invalid input or drawing, unsupported fonts or text that cannot fit | `invalid_arguments`, `invalid_input`, `invalid_drawing`, `invalid_control`, `invalid_font`, `invalid_archive`, `font_selection`, `layout_error` |
+| 2 | Bad arguments, invalid input or drawing, unsupported fonts or images, or a layout that cannot fit | `invalid_arguments`, `invalid_input`, `invalid_drawing`, `unsupported_image`, `invalid_image`, `image_limit`, `image_layout`, `invalid_control`, `invalid_font`, `invalid_archive`, `font_selection`, `layout_error` |
 
 ### External fonts
 
@@ -164,6 +164,29 @@ printf 'rect 0 0 9 3\ntext 2 1 e Hello\nshow\nquit\n' | ./gbolt draw --repl
 - **Live input.** Start `gbolt draw --repl` to use the same instructions interactively. `show` prints the current canvas. `quit` or end of input prints any pending changes once. Changing pen colours alone does not repeat a snapshot. With a terminal on stdin and stderr, a prompt follows syntax and coordinate errors. A pipe or `--json-errors` disables prompts and stops at the first error. Use a script without `--repl` for file input or output.
 - **Limits.** A session accepts 1 MiB and 65,536 lines. Each grapheme can use up to 256 bytes. The [grid limits](#cli-behaviour) apply. Drawing has a budget of 8,388,608 units, including input bytes, stroke lengths, copied areas and the full canvas area per flood fill. `clear` resets artwork and colours and keeps the budget already spent. Live display is limited separately to 8,388,608 cells and 64 MiB of output across all snapshots.
 
+### Converting images
+
+Run `gbolt image FILE` or pipe an image to `gbolt image`. Try the original [Ridge landscape](examples/ridge.png), distributed under the [MIT licence](LICENSE).
+
+```sh
+./gbolt image --formats
+./gbolt image examples/ridge.png --width 40 --ascii --no-colour
+./glyphbolt image --width 80 --symbols half --colour rgb < examples/ridge.png
+./gbolt image examples/ridge.png --width 80 --symbols braille --threshold 96
+./gbolt image examples/ridge.png --width 80 --ramp ' .:+#@' --contrast 130
+tmp=$(mktemp -d)
+./gbolt image examples/ridge.png --width 80 --output "$tmp/ridge.txt"
+cmp "$tmp/ridge.txt" benchmarks/image.txt
+./gbolt image examples/ridge.png --width 80 --colour 256 --output "$tmp/ridge.ansi"
+```
+
+- **Formats.** Read BMP, GIF, JPEG, PNG, PPM, QOI, TGA, TIFF and WebP. The decoder uses file signatures. Footerless TGA 1.0 has no signature and requires a `.tga` filename. Take the first frame of a GIF or WebP and the first page of a TIFF. Later frames and pages are not validated. This version ignores EXIF orientation and colour profiles.
+- **Size.** Without dimensions, fit the output terminal and leave a row for the prompt. Redirected, saved and `--ignore-terminal` output defaults to 80 columns. Set `--width` or `--height` to derive the other dimension. Set both to fit inside a box. Add `--stretch` to fill it exactly. `--cell-aspect 1:2` means a cell twice as tall as it is wide. Trailing blanks are omitted.
+- **Symbols.** Plain output defaults to the `ascii` ramp. Use `--symbols dense` for more levels, `blocks` for shades, `half` for two samples per row or `braille` for eight dots per cell. `--threshold` sets the inclusive dot or monochrome half-block threshold (0–255, default 128). A custom `--ramp` has 2–64 printable single-column glyphs from least to most ink. Each can contain up to 16 bytes, including combining accents. `--ascii` rejects non-ASCII symbol choices.
+- **Colour.** With colour enabled, the default `half` uses two colours per cell. `blocks` uses a solid block per sample. Force `--colour rgb` or `--colour 256` to save ANSI. Use `--palette greyscale` for grey tones. `--invert` reverses brightness for character and dot selection. It preserves RGB colours. Use `--flip-x` and `--flip-y` to mirror the image.
+- **Sampling.** Each sample averages its source area with alpha weighting, using the encoded channel values. Fully transparent pixels contribute no colour. `--alpha-threshold` skips samples below a specified opacity (0–255, default 1). Zero opacity always stays blank. `--matte '#RRGGBB'` sets the background for partial opacity. It defaults to black or white with `--invert`. Set `--contrast` from 0 to 400 percent around mid-grey (default 100), then add `--brightness` from −255 to 255 (default 0).
+- **Limits.** Read up to 16 MiB of encoded data. Allow 16,384 pixels per side and 16,777,216 pixels in total. Off-spec, truncated and excessively complex files can fail. The [grid limits](#cli-behaviour) apply to the output. Use a smaller bounding box for an extreme aspect ratio. Run `gbolt image --help` for the full command.
+
 ### Blood library
 
 Use `glyphbolt.decode_text(bytes, .Utf8, rules)?` before layout to apply a control file. For repeated calls, compile it once with `glyphbolt.TextDecoder.new(.Utf8, rules)?`. Each `decoder.decode(bytes)?` starts with a fresh shift state. Use the renderer to filter terminal sequences before display. Set `paragraphs: true` or `blank_lines: .Trim` or `.Squeeze` in the render options.
@@ -188,6 +211,14 @@ let drawing = glyphbolt.Drawing.new()
 let _ = drawing.execute("rect 0 0 9 3")?
 let _ = drawing.execute("text 2 1 e Hello")?
 assert drawing.grid(true)?.to_text(.Plain) == "+-------+\n| Hello |\n+-------+\n"
+```
+
+Decode image bytes with [`decode_image`](lib/image_decode.blood) or use `decode_tga` for a known footerless TGA. You can also supply a `PixelImage` with width and height in pixels and a row-major vector of straight RGBA8 bytes. The [sampler](lib/image_grid.blood) checks the buffer before use and returns a grid. The library defaults to 80 columns, an ASCII ramp and no colour. Set the palette before generating a coloured grid.
+
+```blood
+let pixels = glyphbolt.decode_image(bytes)?
+let plain = pixels.to_grid(width: 80)?.to_text(.Plain)
+let colour = pixels.to_grid(width: 80, symbols: .Half, palette: .Rgb)?.to_text(.Indexed)
 ```
 
 #### Reusing fonts and rendering asynchronously
@@ -227,7 +258,7 @@ The overview compares shared features. The tables below compare tools within eac
 
 | Project | Main use | Standard input | Auto width | RGB | Animation | HTML export | Animated GIF export |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Glyphbolt** | Text and banners | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| **Glyphbolt** | Text, banners, drawings and images | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
 | FIGlet.js | Text banners | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | pyfiglet | Text banners | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
 | FIGlet | Text banners | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
@@ -337,17 +368,17 @@ TOIlet can crop all four margins and apply a border. The pyfiglet option strips 
 
 | Feature | Glyphbolt | Chafa | AIC | Artem | bloodscii | bloodascii |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Raster images to ASCII | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Documented image conversion library API | ✗ | ✓ | ✓ | ✓ | ✗ | ✗ |
+| Raster images to ASCII | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Documented image conversion library API | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
 | Multiple input files per invocation | ✗ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Fetch HTTP or HTTPS images | ✗ | ✗ | ✓ | ✓ | ✗ | ✗ |
 | Read file lists with newline or NUL separators | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| PNG and JPEG input | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| GIF input | ✗ | ✓ | ◐ | ✓ | ✓ | ✓ |
-| WebP and TIFF input | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| BMP input | ✗ | ◐ | ✓ | ✓ | ✓ | ✓ |
-| QOI input | ✗ | ✓ | ✗ | ✓ | ✓ | ✓ |
-| PPM input | ✗ | ◐ | ✗ | ✓ | ✓ | ✓ |
+| PNG and JPEG input | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| GIF input | ✓ | ✓ | ◐ | ✓ | ✓ | ✓ |
+| WebP and TIFF input | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| BMP input | ✓ | ◐ | ✓ | ✓ | ✓ | ✓ |
+| QOI input | ✓ | ✓ | ✗ | ✓ | ✓ | ✓ |
+| PPM input | ✓ | ◐ | ✗ | ✓ | ✓ | ✓ |
 | PGM input with 16-bit samples | ✗ | ◐ | ✗ | ✓ | ✗ | ✓ |
 | SVG input | ✗ | ✓ | ✗ | ✗ | ◐ | ✗ |
 | AVIF and HEIF input | ✗ | ✓ | ✗ | ✗ | ◐ | ✗ |
@@ -355,11 +386,12 @@ TOIlet can crop all four margins and apply a border. The pyfiglet option strips 
 | X Window Dump input | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Apply JPEG EXIF orientation to local files | ✗ | ✓ | ✗ | ✓ | ✓ | ✗ |
 | Live refresh when input file changes | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| TGA input | ✗ | ◐ | ✗ | ✓ | ◐ | ◐ |
+| TGA input | ✓ | ◐ | ✗ | ✓ | ◐ | ◐ |
 | OpenEXR and Radiance HDR input | ✗ | ◐ | ✗ | ✓ | ✗ | ✗ |
 | Farbfeld input | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | DDS and ICO input | ✗ | ◐ | ✗ | ✓ | ✗ | ✗ |
 
+- Glyphbolt uses the Blood 0.0.30 image package. See [formats and limits](#converting-images) for the supported still-image profiles.
 - Chafa can use optional codecs. Its macOS ImageIO fallback accounts for the ◐ marks above. ImageIO decoded sample files for each of those formats on macOS 26.7.3, including 16-bit PGM. Other system versions may differ.
 - Both Blood tools use a decoder that detects TGA 2.0 files with a footer. Bloodscii can also fall back to the browser for formats such as SVG and AVIF. HEIF support depends on the browser.
 - GIF input can mean reading only the first frame. AIC needs `--only-save` to mix GIFs with stills or process several GIFs together.
@@ -369,26 +401,28 @@ TOIlet can crop all four margins and apply a border. The pyfiglet option strips 
 | Feature | Glyphbolt | Chafa | AIC | Artem | bloodscii | bloodascii |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
 | Match cell shapes to glyphs | ✗ | ✓ | ✗ | ✗ | ✓ | ✗ |
-| Map brightness directly to a user-defined character ramp | ✗ | ✗ | ✓ | ✓ | ✗ | ✓ |
-| Choose a custom set of characters | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Built-in character set presets | ✗ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| Map brightness directly to a user-defined character ramp | ✓ | ✗ | ✓ | ✓ | ✗ | ✓ |
+| Choose a custom set of characters | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Built-in character set presets | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Combine or subtract symbol classes | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Independent fill symbols for gradients | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Import glyph shapes from fonts at runtime | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Repeat supplied text across the image | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
-| Braille dot rendering | ✗ | ✓ | ✓ | ✗ | ✓ | ✗ |
-| Adjustable Braille dot threshold | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Block, sextant and octant symbol sets | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Braille dot rendering | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
+| Adjustable Braille dot threshold | ✓ | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Block, sextant and octant symbol sets | ◐ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Ordered dithering | ✗ | ✓ | ✗ | ✗ | ✓ | ✗ |
 | Error diffusion dithering | ✗ | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Noise dithering | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Dither grain size and intensity controls | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Outline extraction | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | Hysteresis filter for outlines | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
-| Adjust brightness and contrast independently | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
+| Adjust brightness and contrast independently | ✓ | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Stretch contrast automatically using a histogram | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
-| Reverse brightness or adapt to a light background | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Flip horizontally or vertically | ✗ | ✗ | ✓ | ✓ | ✗ | ✗ |
+| Reverse brightness or adapt to a light background | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Flip horizontally or vertically | ✓ | ✗ | ✓ | ✓ | ✗ | ✗ |
+
+Glyphbolt supports shaded and half blocks. Sextants and octants are pending.
 
 For custom character sets, bloodscii reduces text to printable ASCII. Bloodascii indexes bytes and AIC uses byte offsets, so use ASCII for reliable results in both.
 
@@ -398,21 +432,21 @@ Bloodscii uses ordered dithering for Braille. AIC offers Floyd–Steinberg dithe
 
 | Feature | Glyphbolt | Chafa | AIC | Artem | bloodscii | bloodascii |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| 256-colour terminal output | ✗ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| 256-colour terminal output | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Basic ANSI palette (8 or 16 colours) | ✗ | ✓ | ✗ | ✓ | ✓ | ✗ |
-| Colour the cell background from the image | ✗ | ✓ | ✓ | ✓ | ✗ | ✗ |
+| Colour the cell background from the image | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
 | Fixed foreground colour | ✗ | ◐ | ✓ | ✗ | ✗ | ✗ |
-| Render without colour | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Greyscale RGB output | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Render without colour | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Greyscale RGB output | ✓ | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Green, amber and sepia palettes | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Choose average or median cell colour | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | RGB or DIN99d quantisation | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Adjustable transparency threshold | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Set width or maximum output columns | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Set height and derive width from the aspect ratio | ✗ | ✓ | ✓ | ◐ | ✗ | ✗ |
-| Set both width and height in cells | ✗ | ✓ | ✓ | ✗ | ✗ | ✗ |
-| Stretch without preserving aspect ratio | ✗ | ✓ | ✓ | ✗ | ✗ | ✗ |
-| Set character cell aspect ratio | ✗ | ✓ | ✗ | ✓ | ✗ | ✗ |
+| Adjustable transparency threshold | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Set width or maximum output columns | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Set height and derive width from the aspect ratio | ✓ | ✓ | ✓ | ◐ | ✗ | ✗ |
+| Set both width and height in cells | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Stretch without preserving aspect ratio | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Set character cell aspect ratio | ✓ | ✓ | ✗ | ✓ | ✗ | ✗ |
 | Centre horizontally and vertically | ✗ | ✓ | ✗ | ✓ | ✗ | ✗ |
 | Grid of images | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Filename labels with optional links | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
@@ -433,8 +467,8 @@ Chafa’s `--fg` describes the display palette in two-colour and uncoloured mode
 | Choose still output for an animation | ✗ | ✓ | ✗ | ✗ | ✓ | ✗ |
 | Playback speed or frame rate override | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Timed slideshow | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Save plain text without shell redirection | ✗ | ✗ | ✓ | ✓ | ◐ | ✗ |
-| Export ANSI file without shell redirection | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| Save plain text without shell redirection | ✓ | ✗ | ✓ | ✓ | ◐ | ✗ |
+| Export ANSI file without shell redirection | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | Export SVG | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | Export PNG | ✗ | ✗ | ✓ | ✗ | ◐ | ✗ |
 | Choose font and background colour for raster exports | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
@@ -458,7 +492,7 @@ AIC supports background alpha for PNG and RGB backgrounds for GIF. When stdout i
 | Clear the screen before each file | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Set viewport dimensions separately from image dimensions | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Toggle image preprocessing | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Provide shell completion scripts | ✗ | ✓ | ✗ | ✓ | ✗ | ✗ |
+| Provide shell completion scripts | ✓ | ✓ | ✗ | ✓ | ✗ | ✗ |
 
 #### Browser tools
 

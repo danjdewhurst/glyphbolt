@@ -355,6 +355,8 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions text --blank-lines) == *" squeeze "* ]] || exit 13
             [[ $(suggestions text --filter) == *" rotate-45 "* ]] || exit 14
             [[ $(suggestions draw) == *" --repl "* ]] || exit 15
+            [[ $(suggestions image --symbols) == *" braille "* ]] || exit 16
+            [[ $(suggestions image --palette) == *" greyscale "* ]] || exit 17
         '''
         for path in {shutil.which("bash"), "/bin/bash"}:
             if path and Path(path).is_file():
@@ -379,5 +381,7 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions text --blank-lines) == *" trim "* ]] || exit 11
                 [[ $(suggestions banner --filter) == *" metallic "* ]] || exit 12
                 [[ $(suggestions draw) == *" --repl "* ]] || exit 13
+                [[ $(suggestions image --symbols) == *" half "* ]] || exit 14
+                [[ $(suggestions image --palette) == *" rgb "* ]] || exit 15
             '''
             subprocess.run(["zsh", "-f", "-c", zsh], check=True, timeout=5)

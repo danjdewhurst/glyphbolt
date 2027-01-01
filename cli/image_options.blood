@@ -1,0 +1,100 @@
+namespace cli
+
+// Negative adjustments, a dash for stdin and ramps like "-+#" are values.
+priv fn image_dash_value(flag: str, value: str) -> bool {
+    flag == "--brightness" || (flag == "--input" && value == "-") ||
+    (flag == "--ramp" && !value.starts_with("--"))
+}
+
+priv fn image_amount(value: str, maximum: u64) -> u64 fails { Usage } {
+    let n = std.num.parse_u64(value) ?? fail Usage { message: "Expected an unsigned image setting." }
+    if n > maximum { fail Usage { message: "Expected a value from 0 to $maximum." } }
+    n
+}
+
+priv fn set_image_value(mut opts: glyphbolt.ImageOptions, key: str, value: str)
+    fails { Usage } {
+    match key {
+        "--symbols" => {
+            opts.symbols = match value {
+                "ascii" => .Ascii, "dense" => .Dense, "blocks" => .Blocks,
+                "half" => .Half, "braille" => .Braille,
+                _ => fail Usage { message: "Use --symbols ascii, dense, blocks, half or braille." },
+            }
+        },
+        "--ramp" => { opts.symbols = .Custom(value.clone()) },
+        "--palette" => {
+            opts.palette = match value {
+                "rgb" => .Rgb, "greyscale" => .Greyscale,
+                _ => fail Usage { message: "Use --palette rgb or greyscale." },
+            }
+        },
+        "--threshold" => { opts.threshold = image_amount(value, 255)?.to_u8() },
+        "--alpha-threshold" => { opts.alpha_threshold = image_amount(value, 255)?.to_u8() },
+        "--brightness" => {
+            let level = std.num.parse_i32(value) ?? 256
+            if level < -255 || level > 255 { fail Usage { message: "Use --brightness -255 to 255." } }
+            opts.brightness = level
+        },
+        "--contrast" => { opts.contrast = image_amount(value, 400)? },
+        "--matte" => {
+            let .Rgb { r, g, b } = colour(value)? else {
+                fail Usage { message: "Use --matte '#RRGGBB'." }
+            }
+            opts.background = .Some(r.to_u32() * 65536 + g.to_u32() * 256 + b.to_u32())
+        },
+        "--cell-aspect" => {
+            let parts = value.split(":")
+            if parts.len() != 2 { fail Usage { message: "Use --cell-aspect W:H, for example 1:2." } }
+            opts.cell_width = number(parts[0], 1024)?
+            opts.cell_height = number(parts[1], 1024)?
+        },
+        _ => fail Usage { message: "Unknown image option. See glyphbolt image --help." },
+    }
+}
+
+priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
+    if req.formats {
+        if seen.len() != 1 || req.operand.is_some() {
+            fail Usage { message: "Use image --formats on its own." }
+        }
+        return
+    }
+    for flag in seen.items_view() {
+        if flag is "--input" | "--output" | "--overwrite" | "--ignore-terminal" |
+                   "--width" | "--height" | "--ascii" | "--colour" | "--stretch" |
+                   "--invert" | "--flip-x" | "--flip-y" | "--symbols" | "--ramp" |
+                   "--palette" | "--threshold" | "--alpha-threshold" | "--brightness" |
+                   "--contrast" | "--matte" | "--cell-aspect" { continue }
+        fail Usage { message: "Unsupported image option. See glyphbolt image --help." }
+    }
+    if req.operand is .Some(path) {
+        if !req.input.is_empty() || path.is_empty() {
+            fail Usage { message: "Supply one image path or --input FILE." }
+        }
+        req.input = path.clone()
+    }
+    if req.input == "-" { req.input = "" }
+    if req.overwrite && req.output.is_empty() { fail Usage { message: "--overwrite requires --output FILE." } }
+    if req.image.stretch && (req.options.width == 0 || req.options.height == 0) {
+        fail Usage { message: "--stretch requires both --width and --height." }
+    }
+    if seen.contains("--symbols") && seen.contains("--ramp") {
+        fail Usage { message: "Choose --symbols or --ramp." }
+    }
+    req.auto_symbols = !req.options.ascii && !seen.contains("--symbols") && !seen.contains("--ramp")
+    if seen.contains("--threshold") && !(req.image.symbols is .Braille) {
+        if !(req.image.symbols is .Half) || !(req.options.colour is .Plain) {
+            fail Usage { message: "Use --threshold with braille or monochrome half blocks." }
+        }
+        req.auto_colour = false
+    }
+    if req.options.ascii {
+        let ascii = match req.image.symbols {
+            .Ascii | .Dense => true,
+            .Custom(text) => std.text.is_ascii(text),
+            _ => false,
+        }
+        if !ascii { fail Usage { message: "--ascii requires ASCII symbols or a printable ASCII ramp." } }
+    }
+}

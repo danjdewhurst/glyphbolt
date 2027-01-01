@@ -1,7 +1,7 @@
 namespace cli
 
 @derive(Copy, Eq)
-priv enum Command { Default, Version, Text, Banner, Draw, Fonts, Completions }
+priv enum Command { Default, Version, Text, Banner, Draw, Fonts, Image, Completions }
 
 @derive(Copy, Eq)
 priv enum FontAction { List, Inspect, Preview, Validate, Install }
@@ -10,6 +10,9 @@ priv struct Request {
     command: Command = .Default
     help: bool = false
     repl: bool = false
+    formats: bool = false
+    auto_symbols: bool = false
+    image: glyphbolt.ImageOptions = glyphbolt.ImageOptions { palette: .Rgb }
     operand: Option<str> = .None
     input: str = ""
     control: str = ""
@@ -145,7 +148,10 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
                 _ => fail Usage { message: "Expected --colour auto, none, 256 or rgb." },
             }
         },
-        _ => fail Usage { message: "Unknown render option." },
+        _ => {
+            if !(req.command is .Image) { fail Usage { message: "Unknown render option." } }
+            set_image_value(mut req.image, key, value)?
+        },
     }
 }
 
@@ -167,7 +173,7 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
     while i < args.len() {
         let arg: view str = args[i]
         i += 1
-        if !literal && arg.starts_with("-") {
+        if !literal && arg.starts_with("-") && !(req.command is .Image && arg == "-") {
             match arg {
                 "--" => { literal = true; continue },
                 "--json-errors" => { continue },
@@ -194,8 +200,19 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
                 "--preserve-colour" => { req.options.preserve_colour = true },
                 "--show-hardblank" => { req.fig.show_hardblank = true },
                 "--overwrite" => { req.overwrite = true },
+                "--formats" | "--stretch" | "--invert" | "--flip-x" | "--flip-y" => {
+                    if !(req.command is .Image) { fail Usage { message: "Use this option with image." } }
+                    match arg {
+                        "--formats" => { req.formats = true },
+                        "--stretch" => { req.image.stretch = true },
+                        "--invert" => { req.image.invert = true },
+                        "--flip-x" => { req.image.flip_x = true },
+                        _ => { req.image.flip_y = true },
+                    }
+                },
                 _ => {
-                    if i == args.len() || args[i].is_empty() || args[i].starts_with("-") {
+                    if i == args.len() || args[i].is_empty() ||
+                       (args[i].starts_with("-") && !(req.command is .Image && image_dash_value(arg, args[i]))) {
                         fail Usage { message: "Unknown option or missing value." }
                     }
                     set_value(mut req, arg, args[i])?
@@ -205,8 +222,8 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
         } else if req.command is .Default {
             req.command = match arg {
                 "text" => .Text, "banner" => .Banner, "draw" => .Draw, "fonts" => .Fonts,
-                "completions" => .Completions,
-                _ => fail Usage { message: "Expected text, banner, draw, fonts or completions." },
+                "image" => .Image, "completions" => .Completions,
+                _ => fail Usage { message: "Expected text, banner, draw, fonts, image or completions." },
             }
         } else if req.command is .Fonts && req.action.is_none() {
             req.action = .Some(match arg {
@@ -223,6 +240,10 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
     }
     if req.command is .Version && req.help {
         fail Usage { message: "Use --help or --version separately." }
+    }
+    if req.command is .Image {
+        if !req.help { check_image_options(mut req, seen)? }
+        return req
     }
     if req.command is .Fonts {
         if req.help { return req }
