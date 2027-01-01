@@ -172,6 +172,16 @@ priv fn nearest_shape(set: ImageShapes, target: u32) -> ShapeGlyph {
     best
 }
 
+priv fn match_shape(band: [ImageSample], x: u64, width: u64, set: ImageShapes, threshold: u8) -> Option<ShapeGlyph> {
+    let target = 0u32
+    for i in 0u64..32 {
+        let sample = band[i / 4 * width + x * 4 + i % 4]
+        if sample.visible && sample.level >= threshold { target |= 1u32 << i.to_u32() }
+    }
+    let best = nearest_shape(set, target)
+    if best.mask & target == 0 { .None } else { .Some(best) }
+}
+
 priv fn shape_cell(band: [ImageSample], x: u64, width: u64, set: ImageShapes,
                    fill: [str], palette: ImagePalette) -> Run {
     let low = 255u8
@@ -187,22 +197,17 @@ priv fn shape_cell(band: [ImageSample], x: u64, width: u64, set: ImageShapes,
         add_ink(mut all, sample)
     }
     if all.count == 0 { return Run { text: " ", style: .{} } }
-    // A gentle gradient has no stable silhouette. Map its mean to the
-    // caller's fill ramp. Missing samples contribute zero ink.
-    if high - low < 32 {
+    let flat = high - low < 32
+    let shape: Option<ShapeGlyph> = if flat { .None } else {
+        match_shape(band, x, width, set, high - (high - low) / 2)
+    }
+    let .Some(best) = shape else {
+        // Unmatched highlights should not punch holes in a solid surface.
+        // Avoid painting a glyph outside a partial silhouette.
+        if !flat && all.count < 32 { return Run { text: " ", style: .{} } }
         let index = (total * (fill.len() - 1) + 4080) / 8160
         return Run { text: fill[index].clone(), style: Style { fg: ink_colour(all, palette) } }
     }
-    let threshold = high - (high - low) / 2
-    let target = 0u32
-    for i in 0u64..32 {
-        let sample = band[i / 4 * width + x * 4 + i % 4]
-        if sample.visible && sample.level >= threshold { target |= 1u32 << i.to_u32() }
-    }
-    let best = nearest_shape(set, target)
-    // A sparse target can be closer to unrelated punctuation than to
-    // a large glyph. Never put ink entirely outside the silhouette.
-    if best.mask & target == 0 { return Run { text: " ", style: .{} } }
     let style = Style {}
     if !(palette is .Plain) {
         let foreground = ImageInk {}

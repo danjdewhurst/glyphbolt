@@ -107,6 +107,20 @@ test "image symbols distinguish equal-brightness silhouettes and use separate gr
     assert (try src.to_grid(symbols: .Match(move invalid))) is .Err(.InvalidRamp)
 }
 
+test "image matching keeps solid highlights even with no overlapping glyph" {
+    let levels = Vec.filled<u8>(32, 200)
+    levels[0] = 255
+    let src = still(4, 8, levels)
+    for blocks in [true, false] {
+        let set = if blocks { ImageShapes.from_classes([.Ascii, .Blocks])? }
+                  else { ImageShapes.from_classes([.Ascii])? }
+        let opts = ImageOptions { width: 1, symbols: .Match(move set) }
+        assert src.to_grid(opts)?.to_text(.Plain) == "#\n"
+        opts.palette = .Rgb
+        assert src.to_grid(opts)?.to_text(.Truecolour) == "\x1b[38;2;202;202;202m#\x1b[0m\n"
+    }
+}
+
 test "image symbols preserve colour pairs without painting a transparent background" {
     let src = PixelImage { width: 2, height: 1, rgba: [0,255,0,255, 255,0,0,255] }
     let blocks = ImageShapes.from_classes([.Blocks])?

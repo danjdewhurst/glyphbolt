@@ -290,6 +290,9 @@ class ImageCLI(unittest.TestCase):
         self.assertEqual(actual, self.render(*opts, "--classes", "letters,digits,punctuation"))
         self.assertEqual(self.render(*opts, "--exclude", "letters,punctuation"),
                          self.render(*opts, "--classes", "digits"))
+        highlight = b"P5\n4 8\n255\n" + bytes([255] + [200] * 31)
+        self.assertEqual(self.render("--symbols", "match", "--width", "1", "--fill", " .X",
+                                     data=highlight), b"X\n")
         self.error("image_layout", "--fill", "\x1b[31m", data=image)
 
     def test_matching_packed_fonts_and_source_protection(self):
