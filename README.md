@@ -15,9 +15,24 @@ Our design goals are to make that workflow predictable.
 
 See the [agent-friendly CLI guidelines](AGENTS.md#agent-friendly-cli) for how we plan to test these behaviours.
 
+## Development setup
+
+The [Blood workspace](workspace.blood) contains a host-independent [library](lib) and a [CLI](cli). The executable currently prints `Glyphbolt (development build)`. Rendering and the `gbolt` shorthand are [planned](ROADMAP.md).
+
+Install [Blood](https://github.com/anomalyco/blood) and a compatible Clang compiler. Run these commands from the repository root. The workspace selects Blood 0.0.30 without changing your global default.
+
+```sh
+blood toolchain install 0.0.30
+blood check
+blood lint
+blood test
+blood build cli.main --release -o ./glyphbolt
+./glyphbolt
+```
+
 ## Feature comparison
 
-**Planning stage.** Glyphbolt has no implemented features yet. The first goal is to establish what existing tools can do. Speed, memory use and rendering quality still need benchmarks.
+Glyphbolt has no rendering features yet. Speed, memory use and rendering quality still need benchmarks.
 
 [Banners and drawing](#banners-and-drawing) · [Images](#images) · [Animation](#animation) · [Diagrams](#diagrams) · [Sources](#sources)
 

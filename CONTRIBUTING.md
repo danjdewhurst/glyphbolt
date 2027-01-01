@@ -1,6 +1,6 @@
 # Contributing to Glyphbolt
 
-Glyphbolt is planning its first release. You can help now by checking a feature comparison, proposing a terminal use case or improving the documentation. There is no executable to build yet.
+Glyphbolt is planning its first release. You can help now by checking a feature comparison, proposing a terminal use case or improving the documentation. Follow the [development setup](README.md#development-setup) to build the CLI.
 
 Please follow the [code of conduct](CODE_OF_CONDUCT.md). Use the [security policy](SECURITY.md) for vulnerabilities.
 
