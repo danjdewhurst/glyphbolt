@@ -1,0 +1,152 @@
+namespace glyphbolt
+
+priv fn seq_example(src: str, ascii: bool = false) -> str fails { DiagramError } {
+    render_sequence(src, .{ padding: 0, ascii })?.grid.to_text(.Plain)
+}
+
+test "sequence layout keeps names and wires aligned for each encoding and repeated render" {
+    let chart = parse_sequence("sequenceDiagram; A->>B: hi; B-->>A: ok")?
+    let output = chart.render(.{ padding: 0 })?
+    let text = output.grid.to_text(.Plain)
+    assert output.grid.width() == 10 && !output.compacted && output.warnings.is_empty()
+    assert text.contains("│A│    │B│") && text.contains(" ├─────▶│") && text.contains(" │◀┈┈┈┈┈┤")
+    let ascii = chart.render(.{ padding: 0, ascii: true })?.grid.to_text(.Plain)
+    assert ascii.contains("|A|    |B|") && ascii.contains(" +----->|") && ascii.contains(" |<.....+")
+    assert chart.render(.{ padding: 0 })?.grid.to_text(.Plain) == text
+    let small = chart.render(.{ padding: 0, width: 8 })?
+    assert small.grid.width() == 8 && small.compacted && small.warnings.is_empty()
+    let narrow = chart.render(.{ padding: 0, width: 7 })?
+    assert narrow.warnings.len() == 1 && narrow.compacted
+    assert narrow.warnings[0] == (DiagramWarning.Width { actual: 8, target: 7 })
+    assert narrow.grid.to_text(.Plain) == small.grid.to_text(.Plain)
+}
+
+test "sequence nested activations stay heavy through an inner return and stop on the outer return" {
+    let source = "sequenceDiagram; A->>+B: one; activate B; B-->>-A: two; A->>B: three; B-->>-A: four; A->>B: five"
+    let unicode = seq_example(source)?
+    let plain = seq_example(source, true)?
+    assert unicode.contains("▶┃") && unicode.contains("▶│")
+    assert unicode.split("┨").len() == 3 && unicode.split("▶┃").len() == 3
+    assert plain.split(">!").len() == 3 && plain.split(">|").len() == 2
+    let across = seq_example("sequenceDiagram; participant A; participant B; participant C; activate B; A->>C: a; deactivate B; C->>A: b")?
+    assert across.contains("─╂─") && across.contains("─┼─")
+}
+
+test "sequence creation starts at the incoming message and destruction removes the footer and lane" {
+    let src = "sequenceDiagram; A->>B: before; create participant W as Worker; B->>+W: create; W->>W: work; destroy W; W-->>-A: result; A->>B: after"
+    let text = seq_example(src)?
+    let worker = text.find("Worker") ?? 0
+    let death = text.find("╳") ?? 0
+    assert worker > (text.find("before") ?? text.len()) && death > worker
+    assert death < (text.find("after") ?? 0)
+    assert text.split("Worker").len() == 2 && text.split("╳").len() == 2
+    assert !text[death + 3..].contains("┃")
+    let chart = parse_sequence(src)?
+    let scene = seq_scene(chart, .{ padding: 0 }, false)?
+    let lane = scene.layout.columns[2]
+    let grid = chart.render(.{ padding: 0 })?.grid
+    assert grid.cell(lane.x, scene.layout.rows[0].wire) is .Some(c) && c.text == " "
+    assert grid.cell(lane.x, lane.stop) is .Some(c) && c.text == "╳"
+    assert grid.cell(lane.x, scene.layout.rows[4].wire) is .Some(c) && c.text == " "
+}
+
+test "sequence message marks include central endpoints, open lines, asynchronous and self arrows" {
+    let src = "sequenceDiagram; A()-->>()B: sent; B-xA: drop; A-)B: start; B--)A: later; A<<->>B: both; B->B: again"
+    let text = seq_example(src)?
+    for token in ["○┈", "▶○", "✕", "▷", "◁", "◀─", "─▶", "┐", "┘", "again"] {
+        assert text.contains(token)
+    }
+    let ascii = seq_example(src, true)?
+    for token in ["o.", ">o", "x", ")", "(", "<-", "->", "again"] { assert ascii.contains(token) }
+    for i in 0..ascii.len() { assert ascii.byte(i) < 128 }
+}
+
+test "sequence notes, actor aliases, fragments and box colours survive both encodings" {
+    let source = "sequenceDiagram; actor D as Dev; box #059 Tools; participant A; participant B; end; Note left of D: left; Note right of B: right; Note over A,B: over"
+    let fragments = "par one; critical save; A->>B: hi; option retry; break stop; end; end; and two; rect rgb(1, 2, 3); opt check; B->>D: bye; end; end; end"
+    let src = "$source; $fragments"
+    let chart = parse_sequence(src)?
+    let grid = chart.render(.{})?.grid
+    let unicode = grid.to_text(.Plain)
+    let ascii = chart.render(.{ ascii: true })?.grid.to_text(.Plain)
+    for label in ["Dev", "Tools", "left", "right", "over", "par one", "critical save", "option retry", "break stop", "and two", "rect", "opt check", "hi", "bye"] {
+        assert unicode.contains(label) && ascii.contains(label)
+    }
+    assert unicode.contains("╱│╲") && ascii.contains("/|\\")
+    let rgb = grid.to_text(.Truecolour)
+    assert rgb.contains("\x1b[38;2;0;85;153m") && rgb.contains("\x1b[38;2;1;2;3m")
+    assert !unicode.contains("\x1b") && !ascii.contains(" \n") && !unicode.contains(" \n")
+}
+
+test "sequence wrapping respects graphemes, title, rulers and explicit line breaks" {
+    let src = "---\ntitle: Guide\n---\nsequenceDiagram; actor A as 界; participant B as é; A->>B: send é 界 now<br>ok"
+    let chart = parse_sequence(src)?
+    let art = chart.render(.{ width: 16, padding: 0, coordinates: true })?
+    let text = art.grid.to_text(.Plain)
+    assert art.compacted && text.contains("Guide") && text.contains("0123456789")
+    for label in ["send", "é", "界", "now", "ok"] { assert text.contains(label) }
+    for row in text.split("\n") { assert std.text.str_width(row) <= art.grid.width() }
+    let ascii = chart.render(.{ width: 16, padding: 0, coordinates: true, ascii: true })?
+    assert ascii.grid.width() == art.grid.width() && ascii.grid.height() == art.grid.height()
+    assert ascii.grid.to_text(.Plain).contains("??")
+}
+
+test "sequence limits cover participants, events, activation depth, fragments, dimensions and options" {
+    let many = "sequenceDiagram\n"
+    for i in 0..MAX_SEQUENCE_PARTICIPANTS + 1 { many.push("participant P$i\n") }
+    assert (try parse_sequence(many)) is .Err(e) && e.kind == .Limit && e.line == MAX_SEQUENCE_PARTICIPANTS + 2
+    let events = std.text.repeat("A->>B: hi\n", MAX_SEQUENCE_EVENTS + 1)
+    assert (try parse_sequence("sequenceDiagram\n$events")) is .Err(e) && e.kind == .Limit && e.line == MAX_SEQUENCE_EVENTS + 2
+    for instruction in ["activate A\n", "opt more\n"] {
+        let deep = std.text.repeat(instruction, MAX_SEQUENCE_DEPTH + 1)
+        assert (try parse_sequence("sequenceDiagram\n$deep")) is .Err(e) && e.kind == .Limit && e.line == MAX_SEQUENCE_DEPTH + 2
+    }
+    let chart = parse_sequence("sequenceDiagram; A->>B: hi")?
+    let invalid: Vec<SequenceOptions> = [
+        .{ width: 0 }, .{ width: MAX_WIDTH + 1 }, .{ padding: 17 },
+        .{ spacing_x: 0 }, .{ spacing_y: 65 },
+    ]
+    for opts in invalid {
+        assert (try chart.render(opts)) is .Err(e) && e.kind == .Options && e.line == 1
+    }
+    let tall = std.text.repeat("A->>B: hi\n", 260)
+    assert (try render_sequence("sequenceDiagram\n$tall", .{ spacing_y: 64 })) is .Err(e) && e.kind == .Limit
+}
+
+test "sequence benchmark preserves every message and note across colour modes" {
+    let chart = parse_sequence(SEQUENCE_BUILD)?
+    assert chart.participant_count() == 3 && chart.message_count() == 5
+    let grid = chart.render(.{})?.grid
+    let text = grid.to_text(.Plain)
+    assert text == render_sequence(SEQUENCE_BUILD, .{})?.grid.to_text(.Plain)
+    let ascii = chart.render(.{ ascii: true })?.grid.to_text(.Plain)
+    for word in ["Build report", "Build service", "1. Commit", "2. Run checks", "3. OK", "4. Retry", "5. Result", "Report saved", "else Failed"] {
+        assert text.contains(word) && ascii.contains(word)
+    }
+    assert grid.width() <= 80 && grid.to_text(.Indexed).contains("\x1b[")
+}
+
+test "sequence creation keeps a multiline actor next to its message in either direction" {
+    for first in ["participant A; ", ""] {
+        let source = "sequenceDiagram; $first create actor W as Long title<br>X; A->>W: enter; destroy W; W-->>A: bye"
+        let chart = parse_sequence(source)?
+        let scene = seq_scene(chart, .{ padding: 0 }, false)?
+        let birth = scene.layout.rows[0]
+        assert birth.y + 1 == birth.wire
+        let text = chart.render(.{ padding: 0 })?.grid.to_text(.Plain)
+        assert text.contains("Long title") && text.contains("enter")
+        assert text.contains("X") && text.contains("╳")
+    }
+}
+
+test "sequence dead actors do not reserve blank space for a missing footer" {
+    let src = "sequenceDiagram; actor A; actor B; A->>B: hi; destroy B; B-->>A: ok"
+    let chart = parse_sequence(src)?
+    let exact = chart.render(.{ width: 9, ascii: true })?
+    assert exact.grid.width() == 9 && exact.warnings.is_empty()
+    let narrow = chart.render(.{ width: 5, ascii: true })?
+    let widest = 0u64
+    for line in narrow.grid.to_text(.Plain).split("\n") { widest = std.num.max(widest, line.len()) }
+    assert widest == narrow.grid.width()
+    assert narrow.warnings[0] == (DiagramWarning.Width { actual: widest, target: 5 })
+}

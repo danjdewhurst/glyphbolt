@@ -31,13 +31,46 @@ printf 'flowchart TD\nA[Check] --> B{Ready?}\nB -->|yes| C(Ship)\nB -->|no| A\n'
 - Use `subgraph Jobs` or `subgraph id [Jobs]` followed by nodes and `end`. Set a local `direction LR` inside a group. Connect individual nodes across frames. A nested frame can claim a node named earlier in an outer frame. Among siblings the first frame keeps the node. Give frames and nodes distinct IDs. A link to a frame ID reports `frame_node`.
 - Apply `classDef hot color:#f30` with `A:::hot` or `class A,B hot`. The `default` class supplies a fallback. Label colours accept `#RGB`, `#RRGGBB` and [named terminal colours](cli.md). Other CSS properties are ignored.
 
+## Sequence diagrams
+
+Try the [Build report](../examples/build.mmd) with an actor, a labelled box, a loop, alternative branches and a note. The first example below shows a request that activates B and a reply that ends that activation.
+
+```sh
+./gbolt diagram 'sequenceDiagram; A->>+B: Request; B-->>-A: Reply' --padding 0
+./glyphbolt diagram --input examples/build.mmd --width 80 --colour rgb
+```
+
+Start with `sequenceDiagram`. Keywords ignore case. Names are case-sensitive. Declare participants in display order with `participant A as Client` or `actor U as User`. Undeclared names appear in first-use order. Group declarations between `box #529fea Services` and `end`. The tint and title are optional.
+
+| Syntax | Result |
+| --- | --- |
+| `A->B: Send`, `A-->B: Reply` | Solid or dotted line with open ends |
+| `A->>B: Send`, `A-->>B: Reply` | Solid or dotted arrow |
+| `A-xB: Stop`, `A--xB: Stop` | Solid or dotted cross |
+| `A-)B: Send`, `A--)B: Send` | Solid or dotted asynchronous arrow |
+| `A<<->>B: Sync`, `A<<-->>B: Sync` | Arrowheads at both ends |
+| `A()->>()B: Link` | Central connections with circles at one or both ends |
+| `A->>A: Check` | Self-message returning to the same lifeline |
+| `Note left of A: First`, `Note right of B: Last` | A note beside one lifeline |
+| `Note over A: Check`, `Note over A,B: Shared` | A note across one or more lifelines |
+
+Quote an ID that contains an operator, a comma or a colon, as in `"Input->Output" ->> "Build: CI": Start`. An ID can contain `-x`, as in `client-x->>worker-x: Run`. Put spaces around a cross arrow (`client-x -x worker-x: Stop`) to disambiguate names. The parser also uses known participant names to distinguish possible splits. An unresolved tie reports a message error.
+
+- Start numbering with `autonumber` or `autonumber 5 2` for a start of 5 and step of 2. Both default to 1. The start can be 0–999999 and the step 1–999999. Use `autonumber off` to stop.
+- Use `activate B` and `deactivate B` to change a lifeline. A `+` after a message arrow activates the receiver. A `-` deactivates the sender. Nested activations share a heavy line (`!` in ASCII) until the outermost return. An unmatched deactivation fails.
+- Put `create participant W as Worker` or `create actor W` immediately before the first message to a new participant. Put `destroy W` immediately before its final incoming or outgoing message. A cross ends the lifeline. Later references fail.
+- Open a fragment with `loop`, `opt`, `alt`, `par`, `critical`, `break` or `rect` and close it with `end`. Nest fragments as needed. Use `else` inside `alt`, `and` inside `par` or `option` inside `critical`. The branch must match the innermost fragment.
+- Use a named terminal colour, `#RGB`, `#RRGGBB`, `rgb(20, 90, 180)` or `rgba(20, 90, 180, 0.5)` before the title of a `box` or `rect`. The border takes the foreground colour. Alpha is ignored.
+
 ## Output and limits
 
-Use `--width N` for a target of 1–4096 display columns. The default is the output terminal width or 80 when saved, redirected or run with `--ignore-terminal`. Set `--spacing-x` and `--spacing-y` to 1–64 cells (defaults 4 and 2). Larger labels and bends can need more space. Use `--padding 0` for tight nodes or up to 16 cells (default 1). The router can use up to 33 connection points per side, excluding corners. A compact retry can reduce spacing to one cell. It preserves padding, labels and links.
+Use `--width N` for a target of 1–4096 display columns. The default is the output terminal width or 80 when saved, redirected or run with `--ignore-terminal`. Set `--spacing-x` and `--spacing-y` to 1–64 cells. Horizontal spacing defaults to 4. Vertical spacing defaults to 2 for flowcharts and 1 for sequences. Labels and bends can need more space. Use `--padding 0` for a tight fit or up to 16 cells (default 1). This sets padding on all sides of flowchart nodes and beside names and notes in sequences. A flowchart can use up to 33 connection points per side, excluding corners.
+
+A compact retry can reduce node or participant spacing to one cell. It preserves flowchart labels and padding. Sequence text can wrap between words or graphemes. Short words can still force a width warning. `--direction` only applies to flowcharts.
 
 `--coordinates` adds zero-based row and column rulers for the body. The title and rulers count towards the width. `--ascii` keeps display widths with ASCII borders and substitutions for Unicode. Redirected output is plain by default. Use `--no-colour` for a plain terminal or force `--colour 16`, `--colour 256` or `--colour rgb` for ANSI. [File protection](cli.md) also applies to diagrams.
 
-The source limit is 1 MiB, 65,536 lines and 16,384 bytes per line. Each label can use up to 1,024 bytes and 32 rows. IDs allow 128 bytes. A flowchart can contain 128 nodes, 256 expanded links and 32 subgraphs nested up to eight levels. There are limits on routing work and canvas size (4096 columns, 16,384 rows and 1,048,576 cells). A diagram that exceeds these limits can fail even when it fits the target width.
+The source limit is 1 MiB, 65,536 lines and 16,384 bytes per line. Each label can use up to 1,024 bytes and 32 rows. IDs allow 128 bytes. A flowchart can contain 128 nodes, 256 expanded links and 32 subgraphs nested up to eight levels. A sequence allows 64 participants, 2,048 events and 16 levels of fragments or activations. There are limits on routing work and canvas size (4096 columns, 16,384 rows and 1,048,576 cells). A diagram that exceeds these limits can fail even when it fits the target width.
 
 ## Diagnostics
 

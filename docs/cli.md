@@ -28,4 +28,4 @@ Errors go to stderr. Add `--json-errors` for one object with a stable `code` and
 | ---: | --- | --- |
 | 0 | Success or a closed output pipe | Optional `diagram_width` warning |
 | 1 | Cannot read input, fonts or control files, install, save or write output | `input_error`, `font_error`, `control_error`, `output_exists`, `output_error` |
-| 2 | Bad arguments, invalid input or drawing, unsupported fonts or images, or a layout that cannot fit | `invalid_arguments`, `invalid_input`, `invalid_drawing`, `invalid_diagram`, `unsupported_image`, `invalid_image`, `image_limit`, `image_layout`, `invalid_control`, `invalid_font`, `invalid_archive`, `font_selection`, `layout_error` |
+| 2 | Bad arguments, invalid input, drawing or diagram, unsupported fonts or images, or a layout that cannot fit | `invalid_arguments`, `invalid_input`, `invalid_drawing`, `invalid_diagram`, `unsupported_image`, `invalid_image`, `image_limit`, `image_layout`, `invalid_control`, `invalid_font`, `invalid_archive`, `font_selection`, `layout_error` |

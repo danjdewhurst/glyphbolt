@@ -1,21 +1,12 @@
 namespace glyphbolt
 
-priv struct FlowView {
-    bounds: FlowBox
-    width: u64
-    height: u64
-    left: u64
-    top: u64
-    ruler: u64
-}
-
 priv struct FlowScene {
     plan: FlowPlan
     board: FlowBoard
-    view: FlowView
+    view: DiagramView
 }
 
-priv fn flow_boxes(plan: FlowPlan) -> FlowBox {
+priv fn flow_boxes(plan: FlowPlan) -> DiagramBox {
     let left = MAX_WIDTH
     let top = MAX_HEIGHT
     let right = 0u64
@@ -27,7 +18,7 @@ priv fn flow_boxes(plan: FlowPlan) -> FlowBox {
         right = std.num.max(right, box.x + box.width)
         bottom = std.num.max(bottom, box.y + box.height)
     }
-    FlowBox { x: left, y: top, width: right - left, height: bottom - top }
+    DiagramBox { x: left, y: top, width: right - left, height: bottom - top }
 }
 
 priv fn flow_scene(chart: Flowchart, opts: FlowOptions, move plan: FlowPlan, first_line: u64 = 0)
@@ -48,52 +39,16 @@ priv fn flow_scene(chart: Flowchart, opts: FlowOptions, move plan: FlowPlan, fir
         right = std.num.max(right, x + 1)
         bottom = std.num.max(bottom, y + 1)
     }
-    let bounds = FlowBox { x: left, y: top, width: right - left, height: bottom - top }
+    let bounds = DiagramBox { x: left, y: top, width: right - left, height: bottom - top }
     let view = diagram_view(bounds, chart.caption, opts.coordinates, chart.items[0].line)?
     FlowScene { plan: move plan, board: move board, view }
 }
 
-priv fn diagram_view(bounds: FlowBox, caption: str, coordinates: bool, line: u64) -> FlowView fails { DiagramError } {
-    let x = bounds.width - 1
-    let y = bounds.height - 1
-    let gutter = if coordinates { "$y".len() + 1 } else { 0u64 }
-    let ruler = if coordinates { "$x".len() } else { 0u64 }
-    let title = if caption.is_empty() { 0u64 } else { 2u64 }
-    let width = std.num.max(bounds.width + gutter, std.text.str_width(caption))
-    let height = bounds.height + title + ruler
-    if width > MAX_WIDTH || height > MAX_HEIGHT || width * height > MAX_CELLS {
-        fail diagram_error(line, .Limit)
-    }
-    FlowView { bounds, width, height, ruler,
-        left: (width - bounds.width - gutter) / 2 + gutter, top: title + ruler }
-}
-
-priv fn flow_point(view: FlowView, x: u64, y: u64) -> Point {
+priv fn flow_point(view: DiagramView, x: u64, y: u64) -> Point {
     Point { x: (x - view.bounds.x + view.left).to_i64(), y: (y - view.bounds.y + view.top).to_i64() }
 }
 
-priv fn flow_rulers(mut c: Canvas, view: FlowView) fails { CanvasError } {
-    let unit = 1u64
-    for row in 0..view.ruler {
-        let text = ""
-        for x in 0..view.bounds.width {
-            if x % unit == 0 && (x >= unit || row == 0) {
-                let digit = (x / unit) % 10
-                text.push("$digit")
-            } else { text.push(" ") }
-        }
-        let at = Point { x: view.left.to_i64(), y: (view.top - row - 1).to_i64() }
-        c.write(at, .E, text, .{})?
-        unit *= 10
-    }
-    for y in 0..view.bounds.height {
-        let label = "$y"
-        let at = Point { x: (view.left - label.len() - 1).to_i64(), y: (view.top + y).to_i64() }
-        c.write(at, .E, label, .{})?
-    }
-}
-
-priv fn flow_draw_item(mut c: Canvas, view: FlowView, item: FlowItem, box: FlowBox, ascii: bool)
+priv fn flow_draw_item(mut c: Canvas, view: DiagramView, item: FlowItem, box: DiagramBox, ascii: bool)
     fails { CanvasError } {
     let p = flow_point(view, box.x, box.y)
     let q = flow_point(view, box.x + box.width - 1, box.y + box.height - 1)
@@ -165,17 +120,6 @@ priv fn flow_ink(p: FlowPixel, ascii: bool) -> str {
     symbols[offset..offset + 3].clone()
 }
 
-priv fn diagram_canvas(view: FlowView, caption: str) -> Canvas fails { CanvasError } {
-    let c = Canvas.new()
-    c.grow(Rect { x: 0, y: 0, width: view.width, height: view.height })?
-    if !caption.is_empty() {
-        let x = (view.width - std.text.str_width(caption)) / 2
-        c.write(Point { x: x.to_i64(), y: 0 }, .E, caption, .{})?
-    }
-    if view.ruler != 0 { flow_rulers(mut c, view)? }
-    c
-}
-
 priv fn flow_paint(chart: Flowchart, scene: FlowScene, opts: FlowOptions) -> Grid fails { CanvasError } {
     let view = scene.view
     let c = diagram_canvas(view, chart.caption)?
@@ -242,11 +186,7 @@ priv fn flow_fit(chart: Flowchart, opts: FlowOptions) -> (FlowScene, bool) fails
 /// shorten a label or silently drop an edge to meet the requested width.
 pub fn Flowchart.render(chart: Flowchart, opts: FlowOptions) -> DiagramOutput fails { DiagramError } {
     let line = chart.items[0].line
-    if opts.width == 0 || opts.width > MAX_WIDTH || opts.padding > MAX_FLOW_PADDING ||
-        opts.spacing_x == 0 || opts.spacing_x > MAX_FLOW_SPACING ||
-        opts.spacing_y == 0 || opts.spacing_y > MAX_FLOW_SPACING {
-        fail diagram_error(line, .Options)
-    }
+    diagram_options(opts.width, opts.spacing_x, opts.spacing_y, opts.padding, line)?
     let (scene, compacted) = flow_fit(chart, opts) catch { e => {
         // A label or a loop can block the last usable approach to a node.
         // Try one roomier layout before returning the original edge's line.
@@ -259,11 +199,7 @@ pub fn Flowchart.render(chart: Flowchart, opts: FlowOptions) -> DiagramOutput fa
         (move retry, false)
     } }
     let grid = flow_paint(chart, scene, opts) ?? fail diagram_error(line, .Limit)
-    let result = DiagramOutput { grid: move grid, compacted }
-    if scene.view.width > opts.width {
-        result.warnings.push(.Width { actual: scene.view.width, target: opts.width })
-    }
-    result
+    diagram_output(move grid, opts.width, compacted)
 }
 
 /// Parse and render one complete local Mermaid flowchart.

@@ -1,0 +1,131 @@
+namespace glyphbolt
+
+test "sequence aliases, boxes and spaced names share a stable participant order" {
+    let src = "---\ntitle: Night run\n---\nsequenceDiagram\nbox rgb(30, 50, 70) Input\nactor a team as Operators\nparticipant x=y as Queue\nend"
+    let chart = parse_sequence("$src\na team->>x=y: Send\nx=y-->>edge-service: OK\nNote over a team,x=y: queued")?
+    assert chart.title() == "Night run" && chart.participant_count() == 3 && chart.message_count() == 2
+    assert chart.people[0].actor && chart.people[0].name.lines[0] == "Operators"
+    assert chart.people[1].name.lines[0] == "Queue" && chart.people[2].name.lines[0] == "edge-service"
+    assert chart.boxes.len() == 1 && chart.boxes[0].first == 0 && chart.boxes[0].last == 1
+    assert chart.boxes[0].label.lines[0] == "Input"
+    assert chart.boxes[0].colour == (Colour.Rgb { r: 30, g: 50, b: 70 })
+    assert chart.events[2].action is .Note { first, last, side } && first == 0 && last == 1 && side == .Over
+}
+
+test "sequence parsing keeps arrow directions, circles and activation shorthands" {
+    let symbols = ["->", "-->", "->>", "-->>", "-x", "--x", "-)", "--)", "<<->>", "<<-->>"]
+    let heads = [SeqHead.Open, .Open, .Arrow, .Arrow, .Cross, .Cross, .Async, .Async, .Arrow, .Arrow]
+    for i in 0..symbols.len() {
+        let symbol = symbols[i]
+        let src = "sequenceDiagram; A ()$symbol() B: all; B$symbol A: reply; A$symbol A: self"
+        let chart = parse_sequence(src)?
+        assert chart.message_count() == 3
+        assert chart.events[0].action is .Message { arrow, .. } &&
+            arrow.circle_from && arrow.circle_to && arrow.dotted == (i % 2 == 1) && arrow.head == heads[i] &&
+            arrow.both == (i >= 8)
+        assert chart.events[1].action is .Message { source, target, .. } && source == 1 && target == 0
+        assert chart.events[2].action is .Message { source, target, .. } && source == target
+    }
+    let chart = parse_sequence("sequenceDiagram; A->>+B: enter; activate B; deactivate B; B-->>-A: reply")?
+    assert chart.events[0].action is .Message { arrow, .. } && arrow.change == .Enter
+    assert chart.events[3].action is .Message { arrow, .. } && arrow.change == .Leave
+}
+
+test "sequence lifecycle metadata brackets the correct creation and destruction messages" {
+    let src = "sequenceDiagram\nA->>B: 1\ncreate actor W as Worker\n%% before birth\nB->>W: 2\ndestroy W\nW--)A: 3\ndestroy B\nA-xB: 4"
+    let chart = parse_sequence(src)?
+    assert chart.people[0].born.is_none() && chart.people[0].died.is_none()
+    assert chart.people[1].born.is_none() && chart.people[1].died == .Some(3)
+    assert chart.people[2].actor && chart.people[2].born == .Some(1) && chart.people[2].died == .Some(2)
+    assert chart.events[1].line == 5 && chart.events[2].line == 7
+}
+
+test "sequence numbering counts messages only and keeps punctuation inside notes" {
+    let source = "sequenceDiagram; autonumber 5 3; A->>B: \"a;b: %% ok\"; Note right of B: A->B at 05:30\n"
+    let chart = parse_sequence("$source B--)B: check<br/>again; autonumber off; B->A: done %% note")?
+    assert chart.events[0].text.lines[0] == "5. a;b: %% ok"
+    assert chart.events[1].text.lines[0] == "A->B at 05:30"
+    assert chart.events[2].text.lines[0] == "8. check" && chart.events[2].text.lines[1] == "again"
+    assert chart.events[3].text.lines[0] == "done"
+}
+
+test "sequence control branches match only the innermost open fragment" {
+    let src = "sequenceDiagram; participant A; loop 2; opt check; alt yes; par first; and next; end; else no; end; end; end"
+    let chart = parse_sequence("$src; critical save; option failed; break abort; end; end; rect #cef; end")?
+    assert chart.depth == 4 && chart.events.len() == 17
+    assert chart.events[5].action is .End { depth, start } && depth == 3 && start == 3
+    assert chart.events[6].text.lines[0] == "else no"
+}
+
+test "sequence rejects invalid lifetimes, malformed messages, unmatched fragments and controls" {
+    let cases: Vec<(str, u64, DiagramProblem)> = [
+        ("graph LR; A-->B", 1, .Sequence), ("sequenceDiagram; %% blank", 1, .Sequence),
+        ("sequenceDiagram\nactor", 2, .Participant), ("sequenceDiagram\nparticipant A as", 2, .Participant),
+        ("sequenceDiagram\nbox Group\nparticipant A", 2, .ParticipantBox),
+        ("sequenceDiagram\nbox X\nA->>B: test\nend", 3, .ParticipantBox),
+        ("sequenceDiagram\nA-->B", 2, .Message), ("sequenceDiagram\nA=>B: bad", 2, .Message),
+        ("sequenceDiagram\ndeactivate A", 2, .Activation), ("sequenceDiagram\nA-->>-B: early", 2, .Activation),
+        ("sequenceDiagram\ncreate participant A\nA->>B: wrong", 2, .Lifetime),
+        ("sequenceDiagram\ncreate actor A", 2, .Lifetime), ("sequenceDiagram\ndestroy A", 2, .Lifetime),
+        ("sequenceDiagram\nparticipant A\ndestroy A\nB->>C: unrelated", 3, .Lifetime),
+        ("sequenceDiagram\nA->>B: hi\ndestroy B\nA-xB: done\nB->A: late", 5, .Lifetime),
+        ("sequenceDiagram\nNote under A: no", 2, .Note), ("sequenceDiagram\nautonumber 2 0", 2, .Numbering),
+        ("sequenceDiagram\nopt step\nelse impossible", 3, .Fragment), ("sequenceDiagram\ncritical", 2, .Fragment),
+        ("---\ntitle: ok\n---\nsequenceDiagram\nA->>B: ok; end", 5, .Fragment),
+        ("sequenceDiagram\nA->B: ok\n%%\x1b[31m", 3, .Control),
+    ]
+    for (s, line, problem) in cases {
+        let .Err(error) = try parse_sequence(s) else {
+            std.test.fail_msg("Malformed sequence accepted.")
+            return
+        }
+        assert error.line == line && error.kind == problem
+        let message = error.message()
+        assert std.json.encode(message) == "\"$message\""
+    }
+}
+
+test "sequence keywords ignore case without folding names or label text" {
+    let src = "SEQUENCEDIAGRAM; ACTOR A AS Author; PARTICIPANT a as Reader; AUTONUMBER; LOOP Repeat"
+    let chart = parse_sequence("$src; A () -->> () a: Hi; NOTE Left Of a: OK; END")?
+    assert chart.participant_count() == 2 && chart.message_count() == 1
+    assert chart.people[0].name.lines[0] == "Author" && chart.people[1].name.lines[0] == "Reader"
+    assert chart.events[1].text.lines[0] == "1. Hi" && chart.events[2].text.lines[0] == "OK"
+}
+
+test "quoted sequence IDs protect operators and note delimiters" {
+    let src = "sequenceDiagram; participant \"Stage as X\" as Prep; \"Input->Output\" ->> \"Stage as X\": Ready"
+    let chart = parse_sequence("$src; \"Stage as X\" ->> \"D, E: F\": Go; Note over \"Input->Output\",\"D, E: F\": Shared")?
+    assert chart.participant_count() == 3 && chart.message_count() == 2
+    assert chart.people[0].name.lines[0] == "Prep"
+    assert chart.people[1].name.lines[0] == "Input->Output"
+    assert chart.people[2].name.lines[0] == "D, E: F"
+    assert chart.events[2].action is .Note { first, last, .. } && first == 1 && last == 2
+    let bad = try parse_sequence("sequenceDiagram\n\"unclosed ->> C: test")
+    assert bad is .Err(e) && e.line == 2 && e.kind == .Participant
+}
+
+test "sequence cross arrows respect names containing -x on either side" {
+    let source = "sequenceDiagram; participant api-x as API; participant db-x as DB"
+    let chart = parse_sequence("$source; api-x->>+db-x: start; db-x-->>-api-x: ok; api-x-xdb-x: close; db-x--xapi-x: abort")?
+    assert chart.participant_count() == 2 && chart.message_count() == 4
+    for i in 0..4 {
+        assert chart.events[i].action is .Message { source, target, arrow } &&
+            source == i % 2 && target == 1 - i % 2 && (arrow.head == .Cross) == (i >= 2)
+    }
+    let implicit = parse_sequence("sequenceDiagram; a-x -x b-x: stop; b-x->>a-x: reply")?
+    assert implicit.participant_count() == 2
+    assert implicit.people[0].name.lines[0] == "a-x"
+    assert implicit.people[1].name.lines[0] == "b-x"
+    assert (try parse_sequence("sequenceDiagram\na-xb-xc: unknown")) is .Err(e) && e.kind == .Message && e.line == 2
+    let single = "sequenceDiagram\nparticipant client-xray"
+    assert (try parse_sequence("$single\nclient-xray: missing arrow")) is .Err(e) && e.kind == .Message && e.line == 3
+    assert parse_sequence("$single\nclient -x ray: stop")?.participant_count() == 3
+}
+
+test "diagram parsing selects each local renderer and rejects recognised unsupported input" {
+    let src = "---\ntitle: Request\n---\n"
+    assert parse_diagram("${src}graph LR; A --> B")? is .Flowchart(c) && c.title() == "Request"
+    assert parse_diagram("${src}sequenceDiagram; A->>B: hi")? is .Sequence(c) && c.message_count() == 1
+    assert (try parse_diagram("${src}erDiagram")) is .Err(e) && e.kind == .Unsupported && e.line == 4
+}

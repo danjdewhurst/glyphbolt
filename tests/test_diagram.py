@@ -189,3 +189,115 @@ class DiagramCLI(unittest.TestCase):
         os.close(reader)
         with os.fdopen(writer, "wb") as pipe:
             self.render("graph LR; A --> B", stdout=pipe)
+
+    def test_sequence_benchmark_and_aliases(self):
+        source = Path("examples/build.mmd")
+        art = self.render("--input", source, "--ascii", "--no-colour", "--width", "80")
+        self.assertEqual(art, Path("benchmarks/sequence.txt").read_bytes())
+        self.assertEqual(art, self.render("--ascii", data=source.read_bytes()))
+        self.assertEqual(art, self.render("--ascii", "--", source.read_text()))
+        self.assertNotRegex(art, rb"[^\x20-\x7e\n]")
+        unicode_art = self.render(data=source.read_bytes())
+        self.assertEqual(len(art.splitlines()), len(unicode_art.splitlines()))
+        for label in (b"Build report", b"Build service", b"Dev", b"Builder", b"Tests",
+                      b"1. Commit", b"2. Run checks", b"3. OK", b"4. Retry", b"5. Result",
+                      b"loop Up to two attempts", b"alt All pass", b"else Failed", b"Report saved"):
+            self.assertIn(label, art)
+            self.assertIn(label, unicode_art)
+        self.assertNotIn(b"test-x", art)
+        self.assertNotIn(b" \n", art)
+        self.assertIn("╱│╲".encode(), unicode_art)
+        self.assertIn("╂".encode(), unicode_art)
+        for mode, prefix in (("rgb", b"\x1b[38;2;82;159;234m"), ("256", b"\x1b[38;5;")):
+            coloured = self.render("--input", source, "--colour", mode)
+            self.assertIn(prefix, coloured)
+            self.assertEqual(re.sub(rb"\x1b\[[0-9;]*m", b"", coloured), unicode_art)
+
+    def test_sequence_quoted_participants(self):
+        src = 'sequenceDiagram; "Input->Output" ->> "Build: CI": Start; Note over "Build: CI": Ready'
+        art = self.render(src, "--width", "72")
+        for name in (b"Input->Output", b"Build: CI"):
+            self.assertEqual(art.count(name), 2)
+        self.assertIn(b"Ready", art)
+
+    def test_sequence_exact_fit_wrap_and_lifetime_warnings(self):
+        src = "sequenceDiagram; A->>B: hi; B-->>A: ok"
+        args = ("--padding", "0", "--ascii")
+        plain = self.render(src, *args, "--width", "10")
+        self.assertIn(b" +----->|\n", plain)
+        compact = self.render(src, *args, "--width", "8")
+        self.assertIn(b" +--->|\n", compact)
+        self.assertEqual(len(plain.splitlines()), 13)
+        spaced = self.render(src, *args, "--spacing-x", "7", "--spacing-y", "3")
+        self.assertEqual((max(map(len, spaced.splitlines())), len(spaced.splitlines())), (13, 15))
+        ruled = self.render(src, *args, "--coordinates")
+        self.assertIn(b"   0123456789\n 0 +-+    +-+\n", ruled)
+        for name in NAMES:
+            p = run(name, "diagram", src, *args, "--json-errors", "--width", "7")
+            self.assertEqual((p.returncode, p.stdout), (0, compact))
+            warning = json.loads(p.stderr)
+            self.assertEqual((warning["code"], warning["actual"], warning["target"]),
+                             ("diagram_width", 8, 7))
+        long = "sequenceDiagram; A->>B: abcde fghij klmno"
+        wrapped = self.render(long, *args, "--width", "12")
+        self.assertLessEqual(max(map(len, wrapped.splitlines())), 12)
+        for word in (b"abcde", b"fghij", b"klmno"):
+            self.assertIn(word, wrapped)
+        dead = "sequenceDiagram; actor A; actor B; A->>B: hi; destroy B; B-->>A: ok"
+        ended = self.render(dead, "--width", "9", "--ascii")
+        self.assertEqual(max(map(len, ended.splitlines())), 9)
+        self.assertIn(b"X", ended)
+        self.assertNotIn(b"B", ended.split(b"X")[1])
+
+    def test_sequence_activation_cross_arrows_and_participant_lifetime(self):
+        src = """sequenceDiagram
+participant client-x as Client
+participant box-x as Server
+client-x->>+box-x: request
+activate box-x
+box-x-->>-client-x: partial
+client-x-xbox-x: retry
+box-x-->>-client-x: return
+create actor Temp as Worker
+client-x->>Temp: start
+Temp-)Temp: self
+destroy Temp
+Temp--xclient-x: stop
+client-x->>box-x: after
+"""
+        art = self.render(src, "--padding", "0").decode()
+        self.assertEqual(art.count("Client"), 2)
+        self.assertEqual(art.count("Server"), 2)
+        self.assertEqual(art.count("Worker"), 1)
+        self.assertIn("▶┃", art)
+        self.assertIn("✕┃", art)
+        self.assertEqual(art.count("┨"), 2)
+        self.assertIn("◁─────┘", art)
+        self.assertIn("╳", art)
+        self.assertIn("▶│", art.split("╳")[1])
+        self.assertNotIn("┃", art.split("╳")[1])
+        self.assertIn("start", art.split("Worker")[0].splitlines()[-2])
+        self.assertIn("✕┈", art)
+        self.assertNotIn("client-x", art)
+        self.assertIn("▶┃", self.render("sequenceDiagram; A->>+B: Request; B-->>-A: Reply").decode())
+
+    def test_invalid_sequence_has_one_safe_line_specific_diagnostic(self):
+        for body, line, kind in (
+            ("", 1, "sequence"), ("participant A as", 2, "participant"),
+            ("box Group\nactor A", 2, "participant_box"),
+            ("A->>B: start\ndeactivate B", 3, "activation"),
+            ("A-->>-B: too early", 2, "activation"),
+            ("A-xB-xC: ambiguous", 2, "message"), ("A->>B", 2, "message"),
+            ("participant client-xray\nclient-xray: missing arrow", 3, "message"),
+            ("create participant A\nB->>C: wrong", 2, "lifetime"),
+            ("A->>B: hello\ndestroy B\nB-->>A: exit\nA->>B: late", 5, "lifetime"),
+            ("autonumber 1 0", 2, "numbering"), ("Note under A: test", 2, "note"),
+            ("alt example\nA->>B: ok\nand bad", 4, "fragment"),
+            ("loop example\nA->>B: ok", 2, "fragment"),
+            ("A->>B: ok\n%% \x1b[2J", 3, "control"), ("A->>B: \u202e", 2, "control"),
+            ("Note over A: \x1b]52;c;secret\x07", 2, "control"),
+            ("activate A\n" * 17, 18, "limit"),
+        ):
+            self.error("invalid_diagram", data=("sequenceDiagram\n" + body).encode(),
+                       line=line, kind=kind)
+        self.error("invalid_arguments", "--direction", "LR", "sequenceDiagram; participant A")

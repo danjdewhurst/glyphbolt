@@ -10,7 +10,7 @@ priv struct Request {
     command: Command = .Default
     help: bool = false
     repl: bool = false
-    diagram: glyphbolt.FlowOptions = glyphbolt.FlowOptions {}
+    diagram: DiagramArgs = DiagramArgs {}
     formats: bool = false
     auto_symbols: bool = false
     quantisation: glyphbolt.Quantisation = .Rgb

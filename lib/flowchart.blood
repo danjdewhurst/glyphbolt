@@ -33,15 +33,10 @@ priv enum FlowStroke { Solid, Dotted, Thick }
 @derive(Copy, Eq)
 priv enum FlowHead { Arrow, Open, Circle, Cross }
 
-priv struct FlowText {
-    lines: Vec<str> = []
-    width: u64 = 0
-}
-
 priv struct FlowItem {
     parent: u64
     line: u64
-    label: FlowText
+    label: DiagramText
     shape: FlowShape = .Box
     direction: Option<FlowDirection> = .None
     class_name: str = ""

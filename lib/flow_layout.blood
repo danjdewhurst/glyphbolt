@@ -1,15 +1,7 @@
 namespace glyphbolt
 
-@derive(Copy)
-priv struct FlowBox {
-    x: u64 = 0
-    y: u64 = 0
-    width: u64 = 0
-    height: u64 = 0
-}
-
 priv struct FlowPlan {
-    boxes: Vec<FlowBox>
+    boxes: Vec<DiagramBox>
     axes: Vec<FlowDirection>
     spans: Vec<u64>
 }
@@ -159,7 +151,7 @@ priv fn flow_container(chart: Flowchart, mut plan: FlowPlan, group: u64,
     if width > MAX_WIDTH || height > MAX_HEIGHT || width * height > MAX_CELLS {
         fail diagram_error(chart.items[group].line, .Limit)
     }
-    plan.boxes[group] = FlowBox { width, height }
+    plan.boxes[group] = DiagramBox { width, height }
     for k in 0..depth {
         let ordered = flow_order(plan, children, arcs, rank, k, horizontal)
         for (_, id) in ordered {
@@ -184,7 +176,7 @@ priv fn flow_plan(chart: Flowchart, opts: FlowOptions) -> FlowPlan fails { Diagr
     let count = chart.items.len()
     let axes = Vec.filled<FlowDirection>(count, primary)
     let plan = FlowPlan {
-        boxes: Vec.filled<FlowBox>(count, FlowBox {}),
+        boxes: Vec.filled<DiagramBox>(count, DiagramBox {}),
         axes: Vec.filled<FlowDirection>(chart.edges.len(), primary),
         spans: Vec.filled<u64>(chart.edges.len(), MAX_FLOW_NODES + 1)
     }
@@ -194,7 +186,7 @@ priv fn flow_plan(chart: Flowchart, opts: FlowOptions) -> FlowPlan fails { Diagr
         if item.shape is .Group {
             axes[i] = item.direction ?? axes[item.parent]
         } else {
-            plan.boxes[i] = FlowBox {
+            plan.boxes[i] = DiagramBox {
                 width: item.label.width + borders, height: item.label.lines.len() + borders
             }
         }

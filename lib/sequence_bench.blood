@@ -1,0 +1,35 @@
+namespace glyphbolt
+
+priv const SEQUENCE_BUILD: str = "---
+title: Build report
+---
+sequenceDiagram
+    actor D as Dev
+    box #529fea Build service
+        participant CI as Builder
+        participant test-x as Tests
+    end
+    autonumber
+    D->>+CI: Commit
+    loop Up to two attempts
+        CI->>+test-x: Run checks
+        alt All pass
+            test-x-->>CI: OK
+        else Failed
+            test-x-->>CI: Retry
+        end
+        deactivate test-x
+    end
+    Note over CI,test-x: Report saved
+    CI-->>-D: Result
+"
+
+/// Include parsing, participant and fragment layout, drawing and plain encoding.
+pub fn bench_sequence(mut b: std.perf.Bencher) -> u64 {
+    let total = 0u64
+    while b.step() {
+        let output = render_sequence(SEQUENCE_BUILD, .{}) ?? return 0
+        total += output.grid.to_text(.Plain).len().black_box()
+    }
+    total
+}
