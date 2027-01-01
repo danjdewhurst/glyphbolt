@@ -13,6 +13,7 @@ priv struct Request {
     formats: bool = false
     auto_symbols: bool = false
     auto_orient: bool = true
+    shapes: ShapeOptions = ShapeOptions {}
     seed: u64 = 0
     image: glyphbolt.ImageOptions = glyphbolt.ImageOptions { palette: .Rgb }
     operand: Option<str> = .None
@@ -156,7 +157,14 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
         },
         _ => {
             if !(req.command is .Image) { fail Usage { message: "Unknown render option." } }
-            set_image_value(mut req.image, key, value)?
+            match key {
+                "--symbols" if value == "match" => { req.shapes.matching = true },
+                "--classes" => { req.shapes.include = image_classes(value)? },
+                "--exclude" => { req.shapes.exclude = image_classes(value)? },
+                "--glyphs" => { req.shapes.glyphs = value.clone() },
+                "--fill" => { req.shapes.fill = value.clone() },
+                _ => { set_image_value(mut req.image, key, value)? },
+            }
         },
     }
 }

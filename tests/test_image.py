@@ -10,6 +10,7 @@ import struct
 import tempfile
 import termios
 import unittest
+import zipfile
 import zlib
 
 from test_render import NAMES, run
@@ -249,6 +250,89 @@ class ImageCLI(unittest.TestCase):
                      ("--ramp", ".▓", "--ascii"), ("--alpha-threshold", "256"), ("--matte", "red"),
                      ("--stretch", "--width", "5"), ("--filter", "crop"), ("--threshold", "8"),
                      ("--cell-aspect", "1:0"), ("--brightness", "-256"), ("--contrast", "401")):
+            self.error("invalid_arguments", *args, data=WHITE)
+
+    def test_sextants_and_octants_render_exact_subcell_positions(self):
+        # Top left, the entire left side, the right side and a full cell.
+        for mode, rows, first in [("sextants", 3, "\U0001fb00"), ("octants", 4, "\U0001cea8")]:
+            pixels = [int(y == 0 and x == 0 or x in (2, 5, 6, 7))
+                      for y in range(rows) for x in range(8)]
+            image = f"P5\n8 {rows}\n255\n".encode() + bytes(p * 255 for p in pixels)
+            args = ("--width", "4", "--height", "1", "--stretch", "--symbols", mode)
+            self.assertEqual(self.render(*args, data=image).decode(), first + "▌▐█\n")
+            self.assertEqual(self.render(*args, "--threshold", "0", data=image).decode(), "████\n")
+            self.assertEqual(self.render(*args, "--flip-x", data=image).decode()[:3], "█▌▐")
+            self.assertIn(b"\x1b[38;2;", self.render(*args, "--colour", "rgb", data=image))
+            self.error("invalid_arguments", *args, "--ascii", data=image)
+
+    def test_repeat_keeps_positions_across_rows_transparency_and_threshold(self):
+        data = rgba(4, 2, b"".join(bytes([v, v, v, a]) for v, a in
+                    [(255, 255), (0, 255), (255, 255), (255, 255), (255, 0)] + [(255, 255)] * 3))
+        args = ("--width", "4", "--height", "2", "--stretch")
+        self.assertEqual(self.render(*args, "--repeat", "éB*", data=data).decode(), "é *é\n *éB\n")
+        self.assertEqual(self.render(*args, "--repeat", "-#", "--threshold", "0", "--ascii",
+                                     data=data), b"-#-#\n #-#\n")
+        self.assertIn(b"\x1b[", self.render(*args, "--repeat", "A", "--colour", "256", data=data))
+        for text in ["👋", "a\nb", "X" * 65, "\x1b[31m", "界"]:
+            self.error("image_layout", "--repeat", text, data=data)
+
+    def test_shape_classes_fill_and_ascii_output(self):
+        image = b"P5\n10 2\n255\n" + bytes([255, 255, 0, 0, 255, 0, 0, 255, 120, 136,
+                                            0, 0, 255, 255, 255, 0, 0, 255, 120, 136])
+        args = ("--width", "5", "--height", "1", "--stretch", "--fill", "-.#")
+        expected = "▀▄▌▐.\n".encode()
+        self.assertEqual(self.render(*args, "--classes", "blocks", data=image), expected)
+        self.assertEqual(self.render(*args, "--symbols", "match", "--exclude", "ascii,lines",
+                                     data=image), expected)
+        opts = (RIDGE, "--symbols", "match", "--ascii", "--fill", " .#")
+        actual = self.render(*opts)
+        self.assertTrue(actual.isascii())
+        self.assertEqual(actual, self.render(*opts, "--classes", "letters,digits,punctuation"))
+        self.assertEqual(self.render(*opts, "--exclude", "letters,punctuation"),
+                         self.render(*opts, "--classes", "digits"))
+        self.error("image_layout", "--fill", "\x1b[31m", data=image)
+
+    def test_matching_packed_fonts_and_source_protection(self):
+        # Three equal-density glyphs. Only their silhouettes differ.
+        glyphs = {0: ("!!", "!!"), 33: ("##", "!!"), 34: ("!!", "##"), 35: ("#!", "#!")}
+        source = "flf2a! 2 2 4 -1 0\n" + "".join(
+            f"{a}@\n{b}@@\n" for a, b in (glyphs.get(i, ("", "")) for i in range(102)))
+        image = b"P5\n6 2\n1\n" + bytes([1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0])
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            font = root / "shapes.flf"
+            font.write_text(source)
+            pack = root / "fonts.zip"
+            with zipfile.ZipFile(pack, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.write(font, font.name)
+                archive.write("examples/keycaps.tlf", "keycaps.tlf")
+            args = ("--width", "3", "--glyphs", "CBBA", "--ascii")
+            self.assertEqual(self.render(*args, "--font", font, data=image), b"ABC\n")
+            self.assertEqual(self.render(*args, "--symbols", "match", "--font", pack,
+                                         "--font-entry", font.name, data=image), b"ABC\n")
+            self.error("font_selection", *args, "--font", pack, data=image)
+            self.error("font_selection", *args, "--font-entry", "other", "--font", font, data=image)
+            self.error("invalid_arguments", "--font", font, "--glyphs", "D", data=image)
+            alias = root / "alias"
+            os.link(font, alias)
+            self.error("output_error", *args, "--font", font, "--output", alias, "--overwrite",
+                       data=image, status=1)
+            self.assertEqual(alias.read_text(), source)
+            for name in NAMES:
+                target = root / (Path(name).name + ".txt")
+                p = run(name, "image", *args, "--font", font, "--output", target, data=image, start_new_session=True)
+                self.assertEqual((p.returncode, p.stderr, p.stdout), (0, b"", b""))
+                self.assertEqual(target.read_bytes(), b"ABC\n")
+
+    def test_incompatible_image_symbol_options(self):
+        for args in [("--repeat", "X", "--ramp", ".#"), ("--symbols", "octants", "--repeat", "A"),
+                     ("--repeat", "é", "--ascii"), ("--symbols", "match", "--threshold", "5"),
+                     ("--symbols", "dense", "--fill", " @"), ("--classes", "digits", "--exclude", "ascii"),
+                     ("--classes", "lines", "--ascii"), ("--classes", ",digits"), ("--classes", "nope"),
+                     ("--classes", "ascii", "--dither", "noise"), ("--symbols", "match", "--outline", "1"),
+                     ("--fill", " ▓", "--ascii"), ("--font", "examples/keycaps.tlf"),
+                     ("--font-entry", "keycaps.tlf"), ("--glyphs", "AB"), ("--font", "unused",
+                      "--glyphs", "AB", "--classes", "digits")]:
             self.error("invalid_arguments", *args, data=WHITE)
 
     def test_terminal_sizing_colour_and_closed_streams(self):

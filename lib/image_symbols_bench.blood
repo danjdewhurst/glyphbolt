@@ -1,0 +1,34 @@
+namespace glyphbolt
+
+// Draw thin diagonal strokes over half the gradient to exercise both
+// matching and fill. Prepare the reusable alphabet outside the timer.
+pub fn bench_image_match(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_image_source()
+    for y in 0..src.height {
+        let x = y % 8
+        while x < src.width / 2 {
+            let start = 4 * (y * src.width + x)
+            for i in 0u64..4 { src.rgba[start + i] = 255 }
+            x += 8
+        }
+    }
+    let set = ImageShapes.from_classes([.Ascii, .Lines, .Blocks]) ?? return 0
+    let opts = ImageOptions { width: 160, palette: .Rgb, symbols: .Match(move set) }
+    let total = 0u64
+    while b.step() {
+        let grid = src.to_grid(opts) ?? return 0
+        total += grid.to_text(.Indexed).len().black_box()
+    }
+    total
+}
+
+// Use the same source, size and indexed output as the Braille benchmark.
+pub fn bench_image_octants(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_image_source()
+    let total = 0u64
+    while b.step() {
+        let grid = src.to_grid(width: 160, symbols: .Octants, palette: .Rgb) ?? return 0
+        total += grid.to_text(.Indexed).len().black_box()
+    }
+    total
+}

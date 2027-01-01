@@ -1,0 +1,220 @@
+namespace glyphbolt
+
+/// Ascii combines Letters, Digits and Punctuation. Lines and Blocks add
+/// box drawing, diagonals and solid subdivisions of a cell.
+@derive(Copy, Eq)
+pub enum ImageClass { Ascii, Letters, Digits, Punctuation, Lines, Blocks }
+
+@derive(Copy)
+priv struct ShapeGlyph { code: u32, mask: u32 }
+
+/// Prepare once, then reuse in ImageSymbols.Match. The fill ramp is
+/// independent of the shape alphabet and runs from least to most ink.
+/// Contrast below 32 levels selects the fill ramp by mean brightness.
+/// Other cells use the closest 4×8 mask by number of differing samples.
+pub struct ImageShapes {
+    priv glyphs: Vec<ShapeGlyph> = []
+    pub fill: str = " .:-=+*#%@"
+}
+
+pub fn ImageShapes.len(set: ImageShapes) -> u64 { set.glyphs.len() }
+
+priv fn class_bits(classes: [ImageClass]) -> u8 {
+    let bits = 0u8
+    for c in classes {
+        bits |= match c {
+            .Ascii => 7, .Letters => 1, .Digits => 2, .Punctuation => 4, .Lines => 8, .Blocks => 16,
+        }
+    }
+    bits
+}
+
+// Project a row of display cells onto a 4×8 lattice. Contributions use
+// integer overlap areas, with the same geometry as source image samples.
+priv fn shape_row(mut areas: [u64], row: str, y: u64, width: u64, height: u64,
+                  pad: u64, blank: str) -> bool {
+    let vertical = sample_span(y, 8, height, false)
+    let x = pad
+    let at = 0u64
+    while at < row.len() {
+        let end = std.text.next_grapheme(row, at)
+        let glyph = row[at..end]
+        let columns = std.text.grapheme_width(glyph)
+        if x + columns > width { return false }
+        if glyph != " " && glyph != blank {
+            for column in x..x + columns {
+                let horizontal = sample_span(column, 4, width, false)
+                for dy in vertical.first..vertical.end {
+                    for dx in horizontal.first..horizontal.end {
+                        areas[dy * 4 + dx] += overlap(horizontal, dx, width) * overlap(vertical, dy, height)
+                    }
+                }
+            }
+        }
+        x += columns
+        at = end
+    }
+    x + pad == width
+}
+
+// Use half of peak coverage so thin strokes survive reduction.
+priv fn shape_mask(areas: [u64]) -> u32 {
+    let peak = 0u64
+    for area in areas { peak = std.num.max(peak, area) }
+    if peak == 0 { return 0 }
+    let mask = 0u32
+    for i in 0..areas.len() {
+        if areas[i] * 2 >= peak { mask |= 1u32 << i.to_u32() }
+    }
+    mask
+}
+
+priv fn ascii_mask(code: u8) -> u32 {
+    let width = glyph_width(code)
+    let pad = if width < 3 { 1u64 } else { 0u64 }
+    let areas = [0u64; 32]
+    for y in 0..FONT_HEIGHT {
+        let _ = shape_row(mut areas, GLYPHS[glyph_index(code)][y], y, width + 2 * pad, FONT_HEIGHT, pad, "")
+    }
+    shape_mask(areas)
+}
+
+// Each hex digit is one row, starting with the least significant digit
+// at the top. Bit 0 is the left edge and bit 3 is the right edge.
+priv fn add_masks(mut set: ImageShapes, text: str, masks: [u32]) {
+    let at = 0u64
+    for mask in masks {
+        let glyph = std.text.decode_char(text, at)
+        set.glyphs.push(ShapeGlyph { code: glyph.c, mask })
+        at += glyph.len
+    }
+}
+
+/// Union the requested classes, then remove exclusions. Repeated or
+/// reordered classes produce the same set of at most 128 candidates.
+/// Ties favour blocks, then lines, then ASCII in code point order.
+pub fn ImageShapes.from_classes(include: [ImageClass], exclude: [ImageClass] = [])
+    -> ImageShapes fails { ImageRenderError } {
+    let bits = class_bits(include) & ~class_bits(exclude)
+    if bits == 0 { fail .InvalidShapes }
+    let set = ImageShapes {}
+    if bits & 16 != 0 {
+        add_masks(mut set, " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█▂▆\u{1fb82}\u{1fb85}", [
+            0x00000000, 0x00003333, 0x0000cccc, 0x0000ffff, 0x33330000, 0x33333333,
+            0x3333cccc, 0x3333ffff, 0xcccc0000, 0xcccc3333, 0xcccccccc, 0xccccffff,
+            0xffff0000, 0xffff3333, 0xffffcccc, 0xffffffff, 0xff000000, 0xffffff00,
+            0x000000ff, 0x00ffffff,
+        ])
+    }
+    if bits & 8 != 0 {
+        add_masks(mut set, "─│┌┐└┘├┤┬┴┼╱╲╳", [
+            0x000ff000, 0x22222222, 0x222ee000, 0x22233000, 0x000ee222, 0x00033222,
+            0x222ee222, 0x22233222, 0x222ff000, 0x000ff222, 0x222ff222, 0x11224488,
+            0x88442211, 0x99666699,
+        ])
+    }
+    if bits & 7 != 0 {
+        for c in 33u8..127 {
+            let group = if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') { 1u8 }
+                        else if c >= '0' && c <= '9' { 2 } else { 4 }
+            if bits & group != 0 { set.glyphs.push(ShapeGlyph { code: c.to_u32(), mask: ascii_mask(c) }) }
+        }
+    }
+    move set
+}
+
+/// Import up to 64 printable, single-column scalar characters from a
+/// parsed FIGlet or TOIlet font. Spaces and hardblanks leave holes.
+/// Only the output character and a 32-bit silhouette are retained.
+/// At least one character must draw ink. The first match wins ties.
+pub fn ImageShapes.from_font(font: view FigFont, characters: str) -> ImageShapes fails { ImageRenderError } {
+    if font.height == 0 || font.height > 128 || font.hardblank.is_empty() || font.hardblank.len() > 4 {
+        fail .InvalidShapes
+    }
+    if std.text.decode_char(font.hardblank, 0).len != font.hardblank.len() { fail .InvalidShapes }
+    let names = image_glyphs(characters, 1) ?? fail .InvalidShapes
+    let set = ImageShapes {}
+    for name in names {
+        let scalar = std.text.decode_char(name, 0)
+        if scalar.len != name.len() { fail .InvalidShapes }
+        let code: u32 = scalar.c
+        let duplicate = for glyph in set.glyphs {
+            if glyph.code == code { break true }
+        } else { false }
+        if duplicate { continue }
+        let .Some(glyph) = font.glyph(code.to_i32()) else { fail .InvalidShapes }
+        if glyph.rows.len() != font.height || glyph.width == 0 { fail .InvalidShapes }
+        let areas = [0u64; 32]
+        for y in 0..font.height {
+            if !shape_row(mut areas, glyph.rows[y], y, glyph.width, font.height, 0, font.hardblank) {
+                fail .InvalidShapes
+            }
+        }
+        let mask = shape_mask(areas)
+        if (mask == 0) != (code == 32) { fail .InvalidShapes }
+        set.glyphs.push(ShapeGlyph { code, mask })
+    }
+    if set.len() == 1 && set.glyphs[0].mask == 0 { fail .InvalidShapes }
+    move set
+}
+
+priv fn nearest_shape(set: ImageShapes, target: u32) -> ShapeGlyph {
+    let best = set.glyphs[0]
+    let distance = 33u32
+    for glyph in set.glyphs {
+        let d = (target ^ glyph.mask).popcount()
+        if d < distance {
+            best = glyph
+            distance = d
+            if d == 0 { break }
+        }
+    }
+    best
+}
+
+priv fn shape_cell(band: [ImageSample], x: u64, width: u64, set: ImageShapes,
+                   fill: [str], palette: ImagePalette) -> Run {
+    let low = 255u8
+    let high = 0u8
+    let total = 0u64
+    let all = ImageInk {}
+    for i in 0u64..32 {
+        let sample = band[i / 4 * width + x * 4 + i % 4]
+        if !sample.visible { low = 0; continue }
+        low = std.num.min(low, sample.level)
+        high = std.num.max(high, sample.level)
+        total += sample.level.to_u64()
+        add_ink(mut all, sample)
+    }
+    if all.count == 0 { return Run { text: " ", style: .{} } }
+    // A gentle gradient has no stable silhouette. Map its mean to the
+    // caller's fill ramp. Missing samples contribute zero ink.
+    if high - low < 32 {
+        let index = (total * (fill.len() - 1) + 4080) / 8160
+        return Run { text: fill[index].clone(), style: Style { fg: ink_colour(all, palette) } }
+    }
+    let threshold = high - (high - low) / 2
+    let target = 0u32
+    for i in 0u64..32 {
+        let sample = band[i / 4 * width + x * 4 + i % 4]
+        if sample.visible && sample.level >= threshold { target |= 1u32 << i.to_u32() }
+    }
+    let best = nearest_shape(set, target)
+    // A sparse target can be closer to unrelated punctuation than to
+    // a large glyph. Never put ink entirely outside the silhouette.
+    if best.mask & target == 0 { return Run { text: " ", style: .{} } }
+    let style = Style {}
+    if !(palette is .Plain) {
+        let foreground = ImageInk {}
+        let background = ImageInk {}
+        for i in 0u64..32 {
+            let sample = band[i / 4 * width + x * 4 + i % 4]
+            if !sample.visible { continue }
+            if (best.mask >> i.to_u32()) & 1 != 0 { add_ink(mut foreground, sample) }
+            else { add_ink(mut background, sample) }
+        }
+        style.fg = ink_colour(foreground, palette)
+        if all.count == 32 { style.bg = ink_colour(background, palette) }
+    }
+    Run { text: std.text.from_scalar(best.code), style }
+}

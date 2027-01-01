@@ -56,7 +56,7 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 - [ ] Extend [OpenEXR and DDS coverage](docs/images.md#supported-image-profiles). Radiance HDR, common OpenEXR scanlines, single DDS textures through BC3 and ICO already work. [73, 75]
 - [ ] Add still decoding for SVG, AVIF, HEIF and JPEG XL. [66–68]
 - [x] Map brightness to presets or custom characters. Render Braille with a configurable threshold. [77–79, 84–85]
-- [ ] Add glyph shape matching, symbol classes, fill symbols, runtime fonts and repeated text. Extend block symbols with sextant and octant shapes. [76, 80–83, 86]
+- [x] Add glyph shape matching, symbol classes, fill symbols, runtime fonts and repeated text. Extend block symbols with sextant and octant shapes. [76, 80–83, 86]
 - [x] Adjust brightness and contrast independently, reverse the ramp and flip images. [93, 95–96]
 - [x] Add ordered, error diffusion and noise dithering with grain and intensity controls. Implement outlines, hysteresis and histogram stretching. [87–92, 94]
 - [x] Support indexed and RGB output, sampled cell backgrounds, plain text, greyscale and adjustable transparency. [97, 99, 101–102, 106]

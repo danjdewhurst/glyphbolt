@@ -110,6 +110,12 @@ outline case stretches the histogram and uses 12 and 32 as the low and high
 thresholds. Compare output size as well as time. Dithering can fill areas
 that would otherwise be blank, adding both glyphs and colour changes.
 
+The octant case shares the Braille input, dimensions and encoding. Shape
+matching adds diagonal strokes to half the source to exercise both paths,
+matching silhouettes and filling smooth areas. It prepares the 128 built-in
+shapes before the timer starts. Compare each case with the same workload
+in another build.
+
 Run `blood bench -k bench_exif --samples 31` for the [JPEG decoder](../lib/image_decode_bench.blood).
 The stored and rotated cases decode the same 1280×720 JPEG with an EXIF
 quarter turn. The square case exercises in-place rotation at 1024×1024.

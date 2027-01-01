@@ -152,17 +152,17 @@ TOIlet can crop all four margins and apply a border. The pyfiglet option strips 
 
 | Feature | Glyphbolt | Chafa | AIC | Artem | bloodscii | bloodascii |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Match cell shapes to glyphs | ✗ | ✓ | ✗ | ✗ | ✓ | ✗ |
+| Match cell shapes to glyphs | ✓ | ✓ | ✗ | ✗ | ✓ | ✗ |
 | Map brightness directly to a user-defined character ramp | ✓ | ✗ | ✓ | ✓ | ✗ | ✓ |
 | Choose a custom set of characters | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Built-in character set presets | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
-| Combine or subtract symbol classes | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Independent fill symbols for gradients | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Import glyph shapes from fonts at runtime | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Repeat supplied text across the image | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
+| Combine or subtract symbol classes | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Independent fill symbols for gradients | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Import glyph shapes from fonts at runtime | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Repeat supplied text across the image | ✓ | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Braille dot rendering | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
 | Adjustable Braille dot threshold | ✓ | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Block, sextant and octant symbol sets | ◐ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Block, sextant and octant symbol sets | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Ordered dithering | ✓ | ✓ | ✗ | ✗ | ✓ | ✗ |
 | Error diffusion dithering | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Noise dithering | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
@@ -174,7 +174,7 @@ TOIlet can crop all four margins and apply a border. The pyfiglet option strips 
 | Reverse brightness or adapt to a light background | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Flip horizontally or vertically | ✓ | ✗ | ✓ | ✓ | ✗ | ✗ |
 
-Glyphbolt supports shaded and half blocks. Sextants and octants are pending.
+Runtime shape import uses FIGlet and TOIlet fonts. The terminal needs glyphs for the chosen [symbols](docs/images.md#shape-matching-and-repeated-text).
 
 For custom character sets, bloodscii reduces text to printable ASCII. Bloodascii indexes bytes and AIC uses byte offsets, so use ASCII for reliable results in both.
 
