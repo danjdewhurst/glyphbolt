@@ -14,7 +14,11 @@ With no options, print the build description. No input is read.
       --version      Print the build description.
       --json-errors  Write errors as JSON on stderr (default: plain text).
 
-Exit codes: 0 success, 1 output error, 2 invalid arguments.
+JSON fields: code and message. Exit codes:
+  0  Success or closed output pipe
+  1  Cannot write to stdout (output_error)
+  2  Invalid arguments (invalid_arguments)
+
 Example: gbolt --json-errors --version
 "
 }
@@ -64,9 +68,8 @@ priv fn run(args: std.Vec<str>) -> u8 needs { std.sys.Stdio } {
     0
 }
 
-pub fn main() needs { std.sys.Stdio, std.sys.Env, std.sys.Process } {
-    let status = run(std.os.args())
-    if status != 0 { std.sys.Process.exit(status) }
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    run(std.os.args())
 }
 
 test "the CLI identifies the library in one plain text line" {
