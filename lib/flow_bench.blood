@@ -1,0 +1,31 @@
+namespace glyphbolt
+
+priv const FLOW_PIPELINE: str = "---
+title: Publish
+---
+flowchart LR
+    subgraph Input
+        direction TB
+        A[Fetch] --> B[Parse]
+        C[Cache]
+    end
+    subgraph Output
+        direction TB
+        D[Check] --> E(Ship)
+    end
+    B -->|valid| D
+    C -.-> D
+    D -->|retry| B
+    classDef done color:#27c187
+    class E done
+"
+
+/// Include parsing, layered layout, routing, canvas drawing and plain encoding.
+pub fn bench_flowchart(mut b: std.perf.Bencher) -> u64 {
+    let total = 0u64
+    while b.step() {
+        let output = render_flowchart(FLOW_PIPELINE, .{}) ?? return 0
+        total += output.grid.to_text(.Plain).len().black_box()
+    }
+    total
+}

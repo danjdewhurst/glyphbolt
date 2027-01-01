@@ -1,0 +1,193 @@
+namespace glyphbolt
+
+priv fn flow_example(src: str, ascii: bool = false) -> str fails { DiagramError } {
+    render_flowchart(src, .{ padding: 0, ascii })?.grid.to_text(.Plain)
+}
+
+test "flowchart source direction and overrides orient arrows without reflecting the text" {
+    let chart = parse_flowchart("graph LR; A-->|go|B")?
+    let lr = chart.render(.{ padding: 0 })?.grid.to_text(.Plain)
+    let rl = chart.render(.{ padding: 0, direction: .Some(.RL) })?.grid.to_text(.Plain)
+    assert lr == "┌─┐     ┌─┐\n│A├─go─▶│B│\n└─┘     └─┘\n"
+    assert rl == "┌─┐     ┌─┐\n│B│◀─go─┤A│\n└─┘     └─┘\n"
+    assert chart.direction() == .LR && chart.render(.{ padding: 0 })?.grid.to_text(.Plain) == lr
+    let td = flow_example("flowchart TD; A-->B")?
+    let bt = flow_example("flowchart BT; A-->B")?
+    assert td == "┌─┐\n│A│\n└┬┘\n │\n ▼\n┌─┐\n│B│\n└─┘\n"
+    assert bt == "┌─┐\n│B│\n└─┘\n ▲\n │\n┌┴┐\n│A│\n└─┘\n"
+}
+
+test "flowchart width compacts once, reports residual overflow and preserves every label" {
+    let chart = parse_flowchart("graph LR; A-->B")?
+    let exact = chart.render(.{ width: 10, padding: 0 })?
+    assert exact.grid.width() == 10 && !exact.compacted && exact.warnings.is_empty()
+    let small = chart.render(.{ width: 7, padding: 0 })?
+    assert small.grid.width() == 7 && small.compacted && small.warnings.is_empty()
+    assert small.grid.to_text(.Plain) == "┌─┐ ┌─┐\n│A├▶│B│\n└─┘ └─┘\n"
+    let narrow = chart.render(.{ width: 6, padding: 0 })?
+    assert narrow.compacted && narrow.warnings.len() == 1
+    assert narrow.warnings[0] == (DiagramWarning.Width { actual: 7, target: 6 })
+    assert narrow.grid.to_text(.Plain) == small.grid.to_text(.Plain)
+    let wide = chart.render(.{ padding: 2, spacing_x: 8, spacing_y: 3 })?
+    assert wide.grid.width() == 22 && wide.grid.height() == 7
+    let high = chart.render(.{ direction: .Some(.TB), padding: 2, spacing_y: 3 })?
+    assert high.grid.width() == 7 && high.grid.height() == 17
+}
+
+test "flowchart rulers and YAML title use terminal cells, including in ASCII" {
+    let src = "---\ntitle: Header\n---\ngraph LR; A[界]-->B"
+    let out = render_flowchart(src, .{ padding: 0, coordinates: true, ascii: true })?
+    assert out.grid.width() == 13 && out.grid.height() == 7
+    let header = "   Header\n\n            1\n  01234567890\n"
+    let body = "0 +--+    +-+\n1 |??+--->|B|\n2 +--+    +-+\n"
+    assert out.grid.to_text(.Plain) == "$header$body"
+    let title = render_flowchart("---\ntitle: 界面\n---\ngraph; A", .{ width: 3, padding: 0 })?
+    assert title.grid.width() == 4 && title.warnings.len() == 1
+    assert title.grid.to_text(.Plain).starts_with("界面\n\n")
+}
+
+test "flowchart labels preserve wide glyphs, combining marks and explicit lines" {
+    let src = "graph LR; A[界]-->B(é); B-->C{ok?}"
+    let art = flow_example(src)?
+    assert art == "┌──┐    ╭─╮    ╱───╲\n│界├───▶│é├───▶│ok?│\n└──┘    ╰─╯    ╲───╱\n"
+    let ascii = flow_example(src, true)?
+    assert ascii.contains("|??+--->|?+--->|ok?|")
+    let lines = flow_example("graph TB; A[Line1<br>Line2]-->B")?
+    assert lines == "┌─────┐\n│Line1│\n│Line2│\n└──┬──┘\n   │\n   ▼\n  ┌─┐\n  │B│\n  └─┘\n"
+}
+
+test "flowchart dotted, thick, open, circle, cross and two-headed links have distinct ink" {
+    let src = "graph LR; A -.-> B ==> C --- D --o E --x F <--> G"
+    assert flow_example(src)?.contains("│A├┈┈┈▶│B├━━━▶│C├────┤D├───●│E├───✕│F│◀──▶│G│")
+    assert flow_example(src, true)?.contains("|A+...>|B+===>|C+----+D+---o|E+---x|F|<-->|G|")
+    let vertical = flow_example("graph TD; A -.-> B ==> C --o D --x E", true)?
+    assert vertical.contains(" :\n v\n") && vertical.contains(" !\n v\n")
+    assert vertical.contains(" o\n") && vertical.contains(" x\n")
+}
+
+test "flowchart classes style labels only, preserving a plain encoding" {
+    let src = "graph LR; classDef hot color:#a13; A:::hot-->B; classDef default color:#10bcd2"
+    let grid = render_flowchart(src, .{ padding: 0 })?.grid
+    assert grid.cell(1, 1) is .Some(c) && c.style.fg == (Colour.Rgb { r: 170, g: 17, b: 51 })
+    assert grid.cell(8, 1) is .Some(c) && c.style.fg == (Colour.Rgb { r: 16, g: 188, b: 210 })
+    for x in [0u64, 2, 4, 6, 7, 9] {
+        assert grid.cell(x, 1) is .Some(c) && c.style.fg == .Default
+    }
+    assert !grid.to_text(.Plain).contains("\x1b")
+    assert grid.to_text(.Truecolour).contains("\x1b[38;2;170;17;51mA")
+}
+
+test "flowchart grouped links share one trunk and retain an arrow per destination" {
+    let plain = flow_example("graph TD; A & B & C --> D & E & F")?
+    assert plain.contains("└┬┘    └┬┘    └┬┘\n ├──────┼──────┤\n ▼      ▼      ▼\n")
+    let labelled = flow_example("graph TD; A & B -->|ok| C & D")?
+    assert labelled.contains(" ├───────┤\nok      ok\n ▼       ▼\n")
+    let branch = flow_example("graph LR; A-->|yes|B; A-->|no|C; B-->D; C-->D")?
+    assert branch.contains("─yes─▶│B") && branch.contains("─no─▶│C") && branch.contains("▶│D")
+}
+
+test "flowchart frames enclose edge-less nodes and protect titles from incoming paths" {
+    let src = "graph TD; subgraph Work; subgraph Task; A; end; D; end; A-->B"
+    let text = flow_example(src)?
+    assert text.starts_with("╔═════ Work ══════╗\n")
+    assert text.contains("║ ╔ Task ╗") && text.contains("║ ║ │A│  ║    │D│ ║")
+    assert text.contains("╚══╪═══╝") && text.contains("╚════╪") && text.contains("│B│")
+    let ascii = flow_example("graph LR; subgraph Public; A-->B; end; B-->Z", true)?
+    assert ascii.starts_with("+== Public ==+\n")
+    assert ascii.contains("| |A+--->|B+-+--->|Z|")
+}
+
+test "flowchart bypasses, feedback links and self-links do not overwrite nodes or labels" {
+    let text = flow_example("graph TD; A-->B; A-->C; B-->C; B-->|example|D; D-->C")?
+    assert text.contains("│ example │\n") && text.contains("▶│C│◀")
+    assert text.contains("│B├") && text.contains("│D│")
+    let looped = flow_example("graph TD; A-->A; A-->|retry|B; B-->A")?
+    assert looped.contains("▶│A│◀") && looped.contains("retry") && looped.contains("┤B│")
+}
+
+test "flowchart crowded benchmark renders reproducible ASCII and Unicode at equal dimensions" {
+    let chart = parse_flowchart(FLOW_PIPELINE)?
+    let a = chart.render(.{})?
+    let b = chart.render(.{ ascii: true })?
+    assert chart.node_count() == 5 && chart.edge_count() == 5 && chart.subgraph_count() == 2
+    assert a.grid.width() == b.grid.width() && a.grid.height() == b.grid.height()
+    let unicode = a.grid.to_text(.Plain)
+    let ascii = b.grid.to_text(.Plain)
+    assert unicode == render_flowchart(FLOW_PIPELINE, .{})?.grid.to_text(.Plain)
+    for name in ["Publish", "Input", "Output", "Check", "Parse", "Fetch", "Cache", "Ship", "retry", "valid"] {
+        assert unicode.contains(name) && ascii.contains(name)
+    }
+    for i in 0..ascii.len() { assert ascii.byte(i) < 128 }
+    assert !ascii.contains(" \n") && !unicode.contains(" \n")
+}
+
+test "flowchart option, graph and geometry bounds return a typed failure before drawing" {
+    let chart = parse_flowchart("graph LR; A --> B")?
+    let options: Vec<FlowOptions> = [
+        .{ width: 0 }, .{ width: MAX_WIDTH + 1 }, .{ spacing_x: 0 }, .{ spacing_x: 65 },
+        .{ spacing_y: 0 }, .{ spacing_y: 65 }, .{ padding: 17 },
+    ]
+    for opts in options {
+        assert (try chart.render(opts)) is .Err(e) && e.kind == .Options && e.line == 1
+    }
+    let many = "graph\n"
+    for i in 0..MAX_FLOW_NODES + 1 { many.push("N$i\n") }
+    assert (try parse_flowchart(many)) is .Err(e) && e.kind == .Limit && e.line == MAX_FLOW_NODES + 2
+    let label = std.text.repeat("a", 1024)
+    let huge = "graph LR; A[$label]-->B[$label]-->C[$label]-->D[$label]"
+    assert (try render_flowchart(huge, .{})) is .Err(e) && e.kind == .Limit
+}
+
+test "flowchart orders siblings by predecessor and separates incoming marker styles" {
+    let aligned = flow_example("graph LR; A & B; X & Y; A-->Y; B-->X")?
+    assert aligned.contains("│A├───▶│Y│") && aligned.contains("│B├───▶│X│")
+    let src = "graph LR; A-->F; B--oF; C--xF; D---F; E-.->F"
+    let text = render_flowchart(src, .{})?.grid.to_text(.Plain)
+    assert text.contains("└●│") && text.contains("✕│ F │") && text.contains("┌─┤")
+    assert text.contains("▼\n") && text.contains("▲\n") && !text.contains("┼")
+}
+
+test "flowchart routing refuses blocked ports and enforces a per-layout work budget" {
+    let crowded = "flowchart LR\n"
+    for i in 0..9 { crowded.push("A-->|L$i|A\n") }
+    let opts = FlowOptions { padding: 0 }
+    assert (try render_flowchart(crowded, opts)) is .Err(e) && e.kind == .Route && e.line == 10
+    let graph = parse_flowchart("graph LR\nA --> B")?
+    let plan = flow_plan(graph, opts)?
+    let board = flow_board(graph, mut plan)
+    board.work = MAX_FLOW_WORK
+    let result = try flow_route(mut board, graph, plan, 0, false, false)
+    assert result is .Err(e) && e.kind == .Limit && e.line == 2
+}
+
+test "flowchart compact retry handles oversized plans, ruler overflow and title ties" {
+    let source = "graph LR; N0[X]"
+    for i in 1..64 { source.push("-->N$i[X]") }
+    let out = render_flowchart(source, .{ padding: 0, spacing_x: MAX_FLOW_SPACING, width: 255 })?
+    assert out.compacted && out.grid.width() == 255 && out.warnings.is_empty()
+    assert out.grid.to_text(.Plain).split("▶").len() == 64
+    let ruled = render_flowchart("graph LR; A-->B", .{ width: 10, padding: 0, coordinates: true })?
+    assert ruled.compacted && ruled.grid.width() == 9 && ruled.warnings.is_empty()
+    let titled = render_flowchart("---\ntitle: Long heading\n---\ngraph LR; A-->B", .{ width: 8, padding: 0 })?
+    assert !titled.compacted && titled.warnings.len() == 1
+    assert titled.warnings[0] == (DiagramWarning.Width { actual: 12, target: 8 })
+    assert titled.grid.to_text(.Plain).contains("│A├───▶│B│")
+}
+
+test "flowchart vertical forks and joins use the clear lane without extra bends" {
+    let text = flow_example("graph TD; A --> B & C; B & C --> D")?
+    assert text.contains("    └┬┘\n ┌───┴──┐\n ▼      ▼\n")
+    assert text.contains("└┬┘    └┬┘\n └───┬──┘\n     ▼\n")
+    let labelled = flow_example("graph TD; A -->|yes| B; A -->|no| C")?
+    assert labelled.contains("yes") && labelled.contains("no")
+    assert labelled.split("┌").len() == 5
+}
+
+test "flowchart blocked feedback retries with space for every label" {
+    let src = "graph TD; A ---|pass| B; C -->|read| A; D ==> B; D ---|join| C; A --x|stop| A; E --> B"
+    let grid = render_flowchart(src, .{ padding: 0 })?.grid
+    let text = grid.to_text(.Plain)
+    for label in ["pass", "read", "join", "stop", "✕"] {
+        assert text.split(label).len() == 2
+    }
+}

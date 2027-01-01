@@ -1,0 +1,102 @@
+namespace cli
+
+priv fn diagram_help() -> str {
+    "Usage: glyphbolt diagram [OPTIONS] [--] [SOURCE]
+       gbolt diagram [OPTIONS] [--] [SOURCE]
+
+Render a Mermaid graph or flowchart locally. Pass one UTF-8 argument, pipe
+the source or use --input FILE. Use -- before a source starting with -.
+Start with graph or flowchart and an optional direction (default TD).
+Separate statements with newlines or semicolons. Use %% for a comment.
+An optional --- frontmatter block can set a single-line title.
+
+  --direction DIR    Override LR, RL, TD (or TB) or BT in the header.
+  --spacing-x N      Horizontal gap, 1..64 cells (default 4).
+  --spacing-y N      Vertical gap, 1..64 cells (default 2).
+  --padding N        Padding inside node borders, 0..16 cells (default 1).
+  --coordinates      Add zero-based column and row rulers.
+  --width N          Target 1..4096 columns (stdout terminal width or 80).
+  --ignore-terminal  Ignore terminal dimensions. The fallback width is 80.
+  --ascii            Use ASCII instead of Unicode. Keep display widths.
+  --colour MODE      auto (plain when redirected), none, 16, 256 or rgb.
+  --no-colour        Same as --colour none. Use classDef for label colours.
+  --input FILE       Read a regular file instead of stdin.
+  --output FILE      Save instead of writing to stdout. Create only by default.
+  --overwrite        Allow replacement of a different regular file.
+  --json-errors      Write JSON diagnostics on stderr, one object per line.
+  -h, --help         Print this help.
+
+Keep labels intact. Reduce spacing if needed. Warn on stderr if still wider
+than the target. The complete diagram goes to stdout or --output FILE.
+Limits: 1 MiB of input, 128 nodes, 256 links, 32 subgraphs, 1,048,576 cells.
+Exit: 0 success, width warning or closed pipe, 1 I/O error, 2 usage or diagram error.
+
+Examples:
+  gbolt diagram 'graph LR; Read -->|ok| Write' --padding 0
+  glyphbolt diagram --input examples/publish.mmd --width 80 --ascii
+"
+}
+
+priv fn diagram_value(mut opts: glyphbolt.FlowOptions, key: str, value: str) fails { Usage } {
+    match key {
+        "--direction" => {
+            opts.direction = glyphbolt.FlowDirection.parse(value)
+            if opts.direction.is_none() {
+                fail Usage { message: "Use --direction LR, RL, TD, TB or BT. See glyphbolt diagram --help." }
+            }
+        },
+        "--spacing-x" | "--spacing-y" => {
+            let gap = std.num.parse_u64(value) ?? 0
+            if gap == 0 || gap > glyphbolt.MAX_FLOW_SPACING {
+                fail Usage { message: "Use spacing of 1 to 64 cells. See glyphbolt diagram --help." }
+            }
+            if key == "--spacing-x" { opts.spacing_x = gap } else { opts.spacing_y = gap }
+        },
+        "--padding" => {
+            opts.padding = std.num.parse_u64(value) ?? std.u64.MAX
+            if opts.padding > glyphbolt.MAX_FLOW_PADDING {
+                fail Usage { message: "Use --padding 0 to 16. See glyphbolt diagram --help." }
+            }
+        },
+        _ => fail Usage { message: "Unsupported diagram option. See glyphbolt diagram --help." },
+    }
+}
+
+priv fn diagram_error(json: bool, error: glyphbolt.DiagramError) needs { std.sys.Stdio } {
+    let n = error.line
+    let message = error.message()
+    let kind = match error.kind {
+        .Header => "header", .Frontmatter => "frontmatter", .Unsupported => "unsupported",
+        .Control => "control", .Direction => "direction", .Node => "node", .Edge => "edge",
+        .Label => "label", .Class => "class", .Subgraph => "subgraph", .Empty => "empty",
+        .Options => "options", .Route => "route", .Limit => "limit",
+    }
+    if json {
+        diagnostic("{\"code\":\"invalid_diagram\",\"kind\":\"$kind\",\"line\":$n,\"message\":\"$message\"}\n")
+    } else {
+        diagnostic("glyphbolt: Line $n. $message See glyphbolt diagram --help.\n")
+    }
+}
+
+priv fn diagram_command(req: Request, input: str, opts: glyphbolt.Options, json: bool)
+    -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { glyphbolt.DiagramError } {
+    let options = req.diagram
+    options.width = opts.width
+    options.ascii = opts.ascii
+    let art = glyphbolt.render_flowchart(input, options)?
+    let status = publish(req, art.grid.to_text(opts.colour), json)
+    if status != 0 { return status }
+    for warning in art.warnings {
+        match warning {
+            .Width { actual, target } => {
+                let message = "Diagram needs $actual columns. The width target is $target."
+                if json {
+                    diagnostic("{\"code\":\"diagram_width\",\"actual\":$actual,\"target\":$target,\"message\":\"$message\"}\n")
+                } else {
+                    diagnostic("glyphbolt: Warning. $message\n")
+                }
+            },
+        }
+    }
+    0
+}

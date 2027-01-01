@@ -1,0 +1,102 @@
+namespace glyphbolt
+
+test "diagram detection accepts frontmatter, comments, BOM and three local families" {
+    assert detect_diagram("\u{feff}%% note\r\nflowchart TD\r\nA --> B")? == .Flowchart
+    assert detect_diagram("---\ntitle: A trip\n---\nsequenceDiagram\n")? == .Sequence
+    assert detect_diagram("\n%% database\nerDiagram")? == .EntityRelationship
+    let graph = parse_flowchart("  ---\n  title: Build # draft\n  config:\n    title: Ignore\n  ---\n%% comment\ngraph; A")?
+    assert graph.title() == "Build" && graph.direction() == .TB
+    assert parse_flowchart("---\ntitle: 'Dan''s #1'\n---\ngraph LR\nA")?.title() == "Dan's #1"
+    assert parse_flowchart("---\ntitle: \"A # B\" # note\n---\ngraph BT\nA")?.title() == "A # B"
+}
+
+test "flowchart statements preserve quoted punctuation and parse displayed label rows" {
+    let source = "flowchart RL; X[\"R&D; %% [x] --> ?\"] -->|\"a|b\"| Y((End)); Y-->Z{Go?} %% note\n"
+    let graph = parse_flowchart(source)?
+    assert graph.direction() == .RL
+    assert graph.node_count() == 3 && graph.edge_count() == 2
+    assert graph.items[1].label.lines[0] == "R&D; %% [x] --> ?"
+    assert graph.items[2].shape == .Round && graph.items[3].shape == .Decision
+    assert graph.edges[0].label == "a|b"
+    let labels = parse_flowchart("graph TD\nA --> B; A[\"界<br>é\\nhello<BR />X\"]\nB[(Store)] --> A")?
+    assert labels.items[1].label.lines.len() == 4
+    assert labels.items[1].label.width == 5 && labels.items[2].label.lines[0] == "Store"
+}
+
+test "flowchart expands grouped endpoints and chained operators without dropping labels" {
+    let graph = parse_flowchart("graph LR\nA & B-->|ok|C & D-.->E==>F---G--oH--xI<-->J")?
+    assert graph.node_count() == 10 && graph.edge_count() == 11
+    for i in 0..4 {
+        assert graph.edges[i].source == 1 + i / 2 && graph.edges[i].target == 3 + i % 2
+        assert graph.edges[i].label == "ok"
+    }
+    assert graph.edges[4].arrow.stroke == .Dotted && graph.edges[5].arrow.stroke == .Dotted
+    assert graph.edges[6].arrow.stroke == .Thick
+    assert graph.edges[7].arrow.head == .Open
+    assert graph.edges[8].arrow.head == .Circle && graph.edges[9].arrow.head == .Cross
+    assert graph.edges[10].arrow.both
+    let words = parse_flowchart("graph\nA -- yes --> B -. maybe .-> C == done ==> D")?
+    assert words.edges[0].label == "yes" && words.edges[1].label == "maybe" && words.edges[2].label == "done"
+}
+
+test "nested subgraphs preserve isolated members, later labels and class assignments" {
+    let src = "graph TB\nsubgraph x [Outer]\nA --> B:::cold\nsubgraph Inner\ndirection LR\nC & D\nend\nend\n"
+    let classes = "class A,C hot; classDef cold color:#18f; classDef hot fill:#fff, color:#ff1234\nA[Name]"
+    let g = parse_flowchart("$src$classes")?
+    assert g.node_count() == 4 && g.subgraph_count() == 2
+    assert g.items[1].label.lines[0] == "Outer"
+    assert g.items[2].parent == 1 && g.items[4].parent == 1 && g.items[5].parent == 4
+    assert g.items[4].direction == .Some(.LR)
+    assert g.items[2].label.lines[0] == "Name"
+    assert g.items[2].colour == (Colour.Rgb { r: 255, g: 18, b: 52 })
+    assert g.items[5].colour == g.items[2].colour
+    assert g.items[3].colour == (Colour.Rgb { r: 17, g: 136, b: 255 })
+}
+
+test "flowchart diagnostics use source lines even after frontmatter and inline statements" {
+    let cases: Vec<(str, u64, DiagramProblem)> = [
+        ("", 1, .Header), ("%% title\n---\ntitle: no end\n", 2, .Frontmatter),
+        ("---\ntitle: \"\\u001b\"\n---\ngraph LR\nA", 2, .Control),
+        ("graph TD extra\nA", 1, .Direction), ("sequenceDiagram", 1, .Unsupported),
+        ("graph; %% comment", 1, .Empty), ("flowchart TB\nA -->", 2, .Edge),
+        ("graph TD\nA[missing", 2, .Label), ("graph\nA -->|x B", 2, .Label),
+        ("---\ntitle: Test\n---\ngraph LR;A-->B\n\n%% x\nA -->", 7, .Edge),
+        ("graph\nend", 2, .Subgraph), ("flowchart\nsubgraph G\nA", 2, .Subgraph),
+        ("graph\nA:::missing", 2, .Class), ("graph\nclassDef cls color:#xx0\nA", 2, .Class),
+        ("graph\nA\n%% \x1b[2J", 3, .Control), ("graph\nA[\u{202e}]", 2, .Control),
+    ]
+    for (s, number, kind) in cases {
+        let .Err(error) = try parse_flowchart(s) else {
+            std.test.fail_msg("A malformed flowchart was accepted.")
+            return
+        }
+        assert error.line == number && error.kind == kind
+        let message = error.message()
+        assert std.json.encode(message) == "\"$message\""
+    }
+}
+
+test "flowchart bounds label, nesting and grouped-edge expansion before rendering" {
+    let group = std.text.repeat("A & ", 16)
+    assert (try parse_flowchart("graph\n$group B --> $group C")) is .Err(e) && e.kind == .Limit
+    let prefix = std.text.repeat("subgraph layer\n", 9)
+    assert (try parse_flowchart("graph\n$prefix A")) is .Err(e) && e.kind == .Limit
+    let name = std.text.repeat("a", 1025)
+    assert (try parse_flowchart("graph\nA[$name]")) is .Err(e) && e.kind == .Limit
+}
+
+test "flowchart comments, title graphemes and quoted delimiters cannot bypass limits" {
+    let marks = std.text.repeat("\u{301}", 128)
+    let title = "---\ntitle: A$marks\n---\ngraph; A"
+    assert (try parse_flowchart(title)) is .Err(e) && e.kind == .Limit && e.line == 2
+    assert (try parse_flowchart("graph\nA[B$marks]")) is .Err(e) && e.kind == .Limit && e.line == 2
+    let comment = std.text.repeat("x", 16_384)
+    assert (try parse_flowchart("graph\n%%$comment")) is .Err(e) && e.kind == .Limit && e.line == 2
+    let large = std.text.repeat("x", MAX_INPUT + 1)
+    assert (try detect_diagram(large)) is .Err(e) && e.kind == .Limit
+    assert (try parse_flowchart("graph; A:::")) is .Err(e) && e.kind == .Class
+    assert (try parse_flowchart("graph; classDef bad; A")) is .Err(e) && e.kind == .Class
+    assert (try parse_flowchart("graph; A[\"x\" \"y\"]")) is .Err(e) && e.kind == .Label
+    let valid = parse_flowchart("---\ntitle: X\tY\n---\ngraph; A[\"Use \\\"x\\\"; %% ok\"]")?
+    assert valid.title() == "X Y" && valid.items[1].label.lines[0] == "Use \"x\"; %% ok"
+}

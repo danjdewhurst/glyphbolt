@@ -1,0 +1,216 @@
+namespace glyphbolt
+
+@derive(Copy)
+priv struct FlowBox {
+    x: u64 = 0
+    y: u64 = 0
+    width: u64 = 0
+    height: u64 = 0
+}
+
+priv struct FlowPlan {
+    boxes: Vec<FlowBox>
+    axes: Vec<FlowDirection>
+    spans: Vec<u64>
+}
+
+@derive(Copy)
+priv struct FlowArc { source: u64, target: u64, edge: u64 }
+
+@derive(Copy)
+priv struct FlowLayer {
+    length: u64 = 0
+    breadth: u64 = 0
+    gap: u64
+    count: u64 = 0
+    first: u64 = 0
+    cursor: u64 = 0
+}
+
+priv fn flow_horizontal(dir: FlowDirection) -> bool { dir is .LR | .RL }
+
+// Project an endpoint onto the immediate child of a container. An edge is
+// laid out exactly once, inside its endpoints' lowest common ancestor.
+priv fn flow_child(chart: Flowchart, item: u64, group: u64) -> u64 {
+    let id = item
+    while id != 0 && chart.items[id].parent != group { id = chart.items[id].parent }
+    id
+}
+
+// Kahn's algorithm with longest-path ranks. If a cycle has no free root,
+// take the earliest item of lowest indegree and route the back edge later.
+priv fn flow_ranks(size: u64, children: [u64], arcs: [FlowArc]) -> Vec<u64> {
+    let incoming = Vec.filled<u64>(size, 0)
+    let used = Vec.filled<bool>(size, false)
+    let rank = Vec.filled<u64>(size, 0)
+    for arc in arcs { incoming[arc.target] += 1 }
+    for _ in children {
+        let next = 0u64
+        for id in children {
+            if !used[id] && (next == 0 || incoming[id] < incoming[next]) {
+                next = id
+                if incoming[id] == 0 { break }
+            }
+        }
+        used[next] = true
+        for arc in arcs {
+            if arc.source == next && !used[arc.target] {
+                incoming[arc.target] -= 1
+                rank[arc.target] = std.num.max(rank[arc.target], rank[next] + 1)
+            }
+        }
+    }
+    rank
+}
+
+// Order siblings by the mean centre of already placed predecessors. Ties
+// stay in source order. This removes avoidable crossings between layers.
+priv fn flow_order(plan: FlowPlan, children: [u64], arcs: [FlowArc], rank: [u64],
+                   k: u64, horizontal: bool) -> Vec<(u64, u64)> {
+    let ordered: Vec<(u64, u64)> = []
+    for id in children {
+        if rank[id] != k { continue }
+        let total = 0u64
+        let count = 0u64
+        for arc in arcs {
+            if arc.target == id && rank[arc.source] < k {
+                let box = plan.boxes[arc.source]
+                total += if horizontal { box.y + box.height / 2 } else { box.x + box.width / 2 }
+                count += 1
+            }
+        }
+        ordered.push((total * 256 / std.num.max(1, count), id))
+    }
+    ordered.sort()
+    ordered
+}
+
+priv fn flow_container(chart: Flowchart, mut plan: FlowPlan, group: u64,
+                       dir: FlowDirection, opts: FlowOptions) fails { DiagramError } {
+    let children = Vec.new<u64>()
+    for i in 1..chart.items.len() {
+        if chart.items[i].parent == group { children.push(i) }
+    }
+    let arcs: Vec<FlowArc> = []
+    for i in 0..chart.edges.len() {
+        let edge = chart.edges[i]
+        let a = flow_child(chart, edge.source, group)
+        let b = flow_child(chart, edge.target, group)
+        if a == 0 || b == 0 { continue }
+        if a != b {
+            arcs.push(FlowArc { source: a, target: b, edge: i })
+            plan.axes[i] = dir
+        } else if a == edge.source { plan.axes[i] = dir }
+    }
+    let rank = flow_ranks(chart.items.len(), children, arcs)
+    let horizontal = flow_horizontal(dir)
+    let along = if horizontal { opts.spacing_x } else { opts.spacing_y }
+    let across = if horizontal { opts.spacing_y } else { opts.spacing_x }
+    let layers = Vec.filled<FlowLayer>(children.len(), FlowLayer { gap: along })
+    let slots = Vec.filled<u64>(chart.items.len(), 0)
+    let depth = 0u64
+    for id in children {
+        let box = plan.boxes[id]
+        let k = rank[id]
+        let length = if horizontal { box.width } else { box.height }
+        slots[id] = if horizontal { box.height } else { box.width }
+        layers[k].length = std.num.max(layers[k].length, length)
+        layers[k].count += 1
+        depth = std.num.max(depth, k + 1)
+    }
+    // Leave room for labels, branch points and arrowheads. In a vertical
+    // chart adjacent lanes must also fit the labels centred over each node.
+    for arc in arcs {
+        let edge = chart.edges[arc.edge]
+        let a = rank[arc.source]
+        let b = rank[arc.target]
+        if b > a { plan.spans[arc.edge] = b - a }
+        let gap = if layers[a].count + layers[b].count > 2 { 2u64 } else { 1u64 }
+        if edge.width > 0 {
+            if horizontal { gap = edge.width + 1 + 2 * gap }
+            else {
+                gap = 3
+                slots[arc.source] = std.num.max(slots[arc.source], edge.width + 2)
+                slots[arc.target] = std.num.max(slots[arc.target], edge.width + 2)
+            }
+        }
+        if edge.arrow.stroke != .Solid { gap = std.num.max(gap, 2) }
+        if edge.arrow.both { gap += 1 }
+        let k = std.num.min(a, b)
+        layers[k].gap = std.num.max(layers[k].gap, gap)
+    }
+    for id in children {
+        let k = rank[id]
+        if layers[k].breadth > 0 { layers[k].breadth += across }
+        layers[k].breadth += slots[id]
+    }
+    let length = 0u64
+    let breadth = 0u64
+    for k in 0..depth {
+        layers[k].first = length
+        length += layers[k].length
+        if k + 1 < depth { length += layers[k].gap }
+        breadth = std.num.max(breadth, layers[k].breadth)
+    }
+    let w = if horizontal { length } else { breadth }
+    let h = if horizontal { breadth } else { length }
+    let width = if group == 0 { w } else { std.num.max(w, chart.items[group].label.width) + 4 }
+    let height = if group == 0 { h } else { std.num.max(1, h) + 4 }
+    if width > MAX_WIDTH || height > MAX_HEIGHT || width * height > MAX_CELLS {
+        fail diagram_error(chart.items[group].line, .Limit)
+    }
+    plan.boxes[group] = FlowBox { width, height }
+    for k in 0..depth {
+        let ordered = flow_order(plan, children, arcs, rank, k, horizontal)
+        for (_, id) in ordered {
+            let box = plan.boxes[id]
+            let layer = layers[k]
+            let major = if horizontal { box.width } else { box.height }
+            let minor = if horizontal { box.height } else { box.width }
+            let p = layer.first + (layer.length - major) / 2
+            if dir is .RL | .BT { p = length - p - major }
+            let q = breadth / 2 - layer.breadth / 2 + layer.cursor + slots[id] / 2 - minor / 2
+            plan.boxes[id].x = (width - w) / 2 + (if horizontal { p } else { q })
+            plan.boxes[id].y = (height - h) / 2 + (if horizontal { q } else { p })
+            layers[k].cursor += slots[id] + across
+        }
+    }
+}
+
+// Size the leaves first and their containing frames from inside out. Child
+// positions stay local until all enclosing groups have their final positions.
+priv fn flow_plan(chart: Flowchart, opts: FlowOptions) -> FlowPlan fails { DiagramError } {
+    let primary = opts.direction ?? chart.primary
+    let count = chart.items.len()
+    let axes = Vec.filled<FlowDirection>(count, primary)
+    let plan = FlowPlan {
+        boxes: Vec.filled<FlowBox>(count, FlowBox {}),
+        axes: Vec.filled<FlowDirection>(chart.edges.len(), primary),
+        spans: Vec.filled<u64>(chart.edges.len(), MAX_FLOW_NODES + 1)
+    }
+    let borders = 2 + 2 * opts.padding
+    for i in 1..count {
+        let item = chart.items[i]
+        if item.shape is .Group {
+            axes[i] = item.direction ?? axes[item.parent]
+        } else {
+            plan.boxes[i] = FlowBox {
+                width: item.label.width + borders, height: item.label.lines.len() + borders
+            }
+        }
+    }
+    for k in 0..count {
+        let i = count - k - 1
+        if chart.items[i].shape is .Group { flow_container(chart, mut plan, i, axes[i], opts)? }
+    }
+    for groups in [true, false] {
+        for i in 1..count {
+            let item = chart.items[i]
+            if (item.shape is .Group) != groups { continue }
+            let outer = plan.boxes[item.parent]
+            plan.boxes[i].x += outer.x
+            plan.boxes[i].y += outer.y
+        }
+    }
+    plan
+}

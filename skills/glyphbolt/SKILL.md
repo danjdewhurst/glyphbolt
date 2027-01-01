@@ -1,6 +1,6 @@
 ---
 name: glyphbolt
-description: Use Glyphbolt to turn text, logos and images into ASCII banners, Braille line art or colour block artwork for READMEs and terminals. Also use it to draw text badges and refine terminal art for a specific width.
+description: Use Glyphbolt to turn text, logos and images into ASCII banners, Braille line art or colour block artwork for READMEs and terminals. Also use it to render Mermaid flowcharts, draw text badges and refine terminal art for a specific width.
 ---
 
 # Glyphbolt
@@ -33,6 +33,12 @@ glyphbolt image ridge.png --width 40 --symbols braille --outline 12:32 --no-colo
 
 ```sh
 glyphbolt image ridge.png --width 80 --symbols half --colour rgb
+```
+
+**Mermaid flowchart.** Pipe the source or pass a local file. Check stderr even on success. If a `diagram_width` warning reports more columns than the target, try `--padding 0` or a different `--direction` and inspect the labels and arrows again.
+
+```sh
+glyphbolt diagram --input publish.mmd --width 80 --ascii --no-colour
 ```
 
 For a badge with exact text and borders, use `glyphbolt draw --help` and pass a script with `--input FILE`. Coordinates start at the top left and increase right and down. Use the batch command for unattended work.
