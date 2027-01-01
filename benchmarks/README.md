@@ -28,3 +28,12 @@ python3 benchmarks/compare.py ./glyphbolt --base /path/to/base/glyphbolt
 ```
 
 Omit `--base` for a standalone measurement. The command overwrites `performance.json`. Keep it outside version control. For a regression, reproduce with the same builds and inspect individual rounds before changing code. The gate covers startup only. Measure builds, rendering, sustained memory use and throughput separately when relevant. When the CLI contract changes, update the candidate fixture, keep the base fixture unchanged and version any incompatible series.
+
+## Banner v1
+
+Run `glyphbolt banner --width 80 --no-colour Glyphbolt` with the same launch,
+output and sampling protocol as startup. Check each render against
+[`banner.txt`](banner.txt). Only compare builds that ship this fixture. The
+first result is a standalone baseline. These timings include process startup
+and file output. They are informational and do not change the startup gate.
+Use `blood bench` to measure the library alone.

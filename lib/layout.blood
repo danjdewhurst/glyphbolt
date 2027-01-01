@@ -1,0 +1,171 @@
+namespace glyphbolt
+
+priv fn validate(input: str, opts: Options) fails { RenderError } {
+    if opts.width == 0 || opts.width > MAX_WIDTH || opts.height > MAX_HEIGHT ||
+       opts.viewport_width > MAX_WIDTH || opts.viewport_height > MAX_HEIGHT ||
+       opts.tab_width == 0 || opts.tab_width > MAX_TAB {
+        fail .InvalidSize
+    }
+    if input.len() > MAX_INPUT || opts.width * opts.height > MAX_CELLS {
+        fail .Limit
+    }
+}
+
+priv fn append_run(mut row: Row, text: str, style: Style) {
+    let count = row.runs.len()
+    if count > 0 && row.runs[count - 1].style == style {
+        row.runs[count - 1].text.push(text)
+    } else {
+        row.runs.push(Run { text: text.clone(), style })
+    }
+}
+
+priv fn trim_row(mut row: Row) {
+    while !row.runs.is_empty() {
+        let last = row.runs.len() - 1
+        let end = row.runs[last].text.len()
+        while end > 0 && row.runs[last].text.byte(end - 1) == ' ' { end -= 1 }
+        if end > 0 {
+            if end < row.runs[last].text.len() {
+                row.runs[last].text = row.runs[last].text[..end].clone()
+            }
+            break
+        }
+        row.runs.truncate(last)
+    }
+}
+
+priv fn line_width(cells: [Cell], gap: u64) -> u64 {
+    if cells.is_empty() { return 0 }
+    let width = gap * (cells.len() - 1)
+    for cell in cells { width += cell.width }
+    width
+}
+
+priv fn add_row(mut grid: Grid, letters: [Cell], opts: Options) fails { RenderError } {
+    let banner = opts.font is .Banner
+    let rows = if banner { FONT_HEIGHT } else { 1u64 }
+    let height = grid.rows.len() + rows
+    if opts.height > 0 && height > opts.height { fail .TooTall }
+    if height > MAX_HEIGHT || height * opts.width > MAX_CELLS { fail .Limit }
+    let end = letters.len()
+    while end > 0 && letters[end-1].text == " " { end -= 1 }
+    let width = line_width(letters[..end], if banner { 1 } else { 0 })
+    let left = horizontal(opts.text_anchor, opts.width - width)
+    for y in 0..rows {
+        let row = Row { left }
+        for i in 0..end {
+            let cell: view Cell = letters[i]
+            if banner {
+                if i > 0 { append_run(mut row, " ", cell.style) }
+                append_run(mut row, glyph_row(cell.text.byte(0), y), cell.style)
+            } else {
+                append_run(mut row, cell.text, cell.style)
+            }
+        }
+        if banner { trim_row(mut row) }
+        grid.rows.push(move row)
+    }
+}
+
+// Buffer only the current display line. On a word break carry its unfinished
+// word to the next row. An overlong word still breaks at a grapheme boundary.
+priv struct Line {
+    letters: Vec<Cell> = []
+    width: u64 = 0
+    skip_spaces: bool = false
+}
+
+priv fn place(mut grid: Grid, mut line: Line, move cell: Cell, opts: Options) fails { RenderError } {
+    let space = cell.text == " "
+    if line.skip_spaces && space { return }
+    line.skip_spaces = false
+    let gap = if opts.font is .Banner { 1u64 } else { 0u64 }
+    if cell.width > opts.width {
+        if !space || !(opts.wrap is .Word) { fail .TooWide }
+        if line.letters.is_empty() { return }
+    }
+    if !line.letters.is_empty() && line.width + gap + cell.width > opts.width {
+        if opts.wrap is .None { fail .TooWide }
+        let split = line.letters.len()
+        if opts.wrap is .Word && !space {
+            while split > 0 && line.letters[split-1].text != " " { split -= 1 }
+            if split == 0 { split = line.letters.len() }
+        }
+        let visible = split
+        while visible > 0 && line.letters[visible-1].text == " " { visible -= 1 }
+        if visible > 0 || !(opts.wrap is .Word) {
+            add_row(mut grid, line.letters.view_of()[..visible], opts)?
+        }
+        if split == line.letters.len() {
+            line.letters.clear()
+            line.width = 0
+        } else {
+            line.letters = line.letters.slice(split, line.letters.len())
+            line.width = line_width(line.letters, gap)
+            if line.width + gap + cell.width > opts.width {
+                add_row(mut grid, line.letters, opts)?
+                line.letters.clear()
+                line.width = 0
+            }
+        }
+        if space && opts.wrap is .Word {
+            line.skip_spaces = true
+            return
+        }
+    }
+    if !line.letters.is_empty() { line.width += gap }
+    line.width += cell.width
+    line.letters.push(move cell)
+}
+
+/// Lay out UTF-8 without accessing a terminal. Tabs refer to input columns
+/// before wrapping. Height zero grows to the content within the cell budget.
+pub fn layout(input: str, opts: Options) -> Grid fails { RenderError } {
+    validate(input, opts)?
+    let grid = Grid { columns: opts.width }
+    let changes: Vec<StyleChange> = []
+    let text = clean_text(input, opts.preserve_colour, opts.style, mut changes)
+    let change = 0u64
+    let style = opts.style
+    let next = 0u64
+    let ascii = opts.ascii || opts.font is .Banner
+    while next < text.len() {
+        let at = next
+        let end = std.bytes.next_line(text, mut next)
+        while end > at && (text.byte(end-1) == ' ' || text.byte(end-1) == '\t') { end -= 1 }
+        let line = Line {}
+        let column = 0u64
+        while at < end {
+            while change < changes.len() && changes[change].at <= at {
+                style = changes[change].style
+                change += 1
+            }
+            let after = std.text.next_grapheme(text, at)
+            let tab = text.byte(at) == '\t'
+            let count = if tab { opts.tab_width - column % opts.tab_width } else { 1u64 }
+            let glyph = text[at..after]
+            let width = if tab { 1u64 } else { std.text.grapheme_width(glyph) }
+            if width > 0 {
+                let replace = ascii && glyph.len() > 1
+                let display = if tab { " " } else if replace { "?" } else { glyph.clone() }
+                let columns = if opts.font is .Banner { glyph_width(display.byte(0)) }
+                              else if replace { 1u64 } else { width }
+                for _ in 0..count {
+                    place(mut grid, mut line, Cell { text: display.clone(), width: columns, style }, opts)?
+                }
+                column += count * width
+            }
+            at = after
+        }
+        add_row(mut grid, line.letters, opts)?
+    }
+    grid.lines = if opts.height > 0 { opts.height } else { grid.rows.len() }
+    grid.top = vertical(opts.text_anchor, grid.lines - grid.rows.len())
+    let w = std.num.max(opts.viewport_width, grid.columns)
+    let h = std.num.max(opts.viewport_height, grid.lines)
+    grid.left = horizontal(opts.canvas_anchor, w - grid.columns)
+    grid.above = vertical(opts.canvas_anchor, h - grid.lines)
+    if (grid.left + grid.columns) * grid.lines > MAX_CELLS { fail .Limit }
+    grid
+}

@@ -1,0 +1,72 @@
+namespace glyphbolt
+
+test "wrap by words, then characters for a long word" {
+    assert render("red blue ink", width: 7)? == "red\nblue\nink\n"
+    assert render("red blue ink", width: 7, wrap: .Char)? == "red blu\ne ink\n"
+    assert render("abcdef  g", width: 3)? == "abc\ndef\ng\n"
+    assert render("one two", width: 7, wrap: .None)? == "one two\n"
+    assert render("x\n\ny  \n", width: 1)? == "x\n\ny\n"
+    assert render("", .{})? == ""
+}
+
+test "tabs use display columns before wrapping, wide glyphs own both cells" {
+    let grid = layout("界\té", width: 5)?
+    assert grid.width() == 5
+    assert grid.height() == 1
+    assert grid.to_text(.Plain) == "界  é\n"
+    let .Some(left) = grid.cell(0, 0) else { assert false; return }
+    let .Some(right) = grid.cell(1, 0) else { assert false; return }
+    assert left.width == 2 && left.text == right.text
+    assert grid.cell(5, 0).is_none()
+    assert grid.cell(0, 1).is_none()
+    assert render("é界🧑‍💻", width: 3)? == "é界\n🧑‍💻\n"
+    assert render("é界🧑‍💻", width: 3, ascii: true)? == "???\n"
+    assert render("a\tb", width: 9, tab_width: 8)? == "a       b\n"
+}
+
+test "text sits within the canvas independently of the viewport" {
+    let grid = layout("x", width: 5, height: 3, text_anchor: .Centre,
+                      viewport_width: 10, viewport_height: 6, canvas_anchor: .SE)?
+    assert grid.to_text(.Plain) == "\n\n\n\n       x\n\n"
+    let .Some(cell) = grid.cell(2, 1) else { assert false; return }
+    assert cell.text == "x"
+    assert render("x", width: 4, height: 2, text_anchor: .SE)? == "\n   x\n"
+    assert render("x", .{})? == "x\n"
+}
+
+test "invalid dimensions and overflow return typed failures" {
+    let bad_width = try render("a", width: 0)
+    let too_wide = try render("界", width: 1)
+    let nowrap = try render("abc", width: 2, wrap: .None)
+    let too_tall = try render("a\nb", height: 1)
+    let too_big = try render("a", width: MAX_WIDTH, height: MAX_HEIGHT)
+    let bad_tab = try render("a", tab_width: 0)
+    assert bad_width is .Err(.InvalidSize)
+    assert too_wide is .Err(.TooWide)
+    assert nowrap is .Err(.TooWide)
+    assert too_tall is .Err(.TooTall)
+    assert too_big is .Err(.Limit)
+    assert bad_tab is .Err(.InvalidSize)
+}
+
+test "controls inside a grapheme cannot change the measured line width" {
+    assert render("❤\x1b[0m️!", width: 2)? == "❤️\n!\n"
+    assert render("🧑\x1b[31m‍💻!", width: 3, preserve_colour: true)? == "🧑‍💻!\n"
+    assert render("a\x1b[31ḿb", width: 2, preserve_colour: true, colour: .Truecolour)? == "á\x1b[31mb\x1b[0m\n"
+}
+
+test "word separators need not fit a narrow line" {
+    let one = render("i", font: .Banner, width: 1)?
+    assert render("i i", font: .Banner, width: 1)? == "$one$one"
+    assert render("  abc", width: 3)? == "abc\n"
+    assert render("a   bb   c", width: 2)? == "a\nbb\nc\n"
+    assert render("\tx", width: 3)? == "x\n"
+}
+
+test "colours survive wrapping without leaking to later output" {
+    let s = "\x1b[31mAB\x1b[0mC"
+    assert render(s, width: 1, preserve_colour: true, colour: .Truecolour)? ==
+        "\x1b[31mA\x1b[0m\n\x1b[31mB\x1b[0m\nC\n"
+    assert render(s, .{})? == "ABC\n"
+    assert render("x", colour: .Truecolour)? == "x\n"
+}

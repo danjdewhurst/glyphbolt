@@ -1,0 +1,11 @@
+namespace glyphbolt
+
+/// Measure layout and plain encoding without a process launch or terminal.
+pub fn bench_banner(mut b: std.perf.Bencher) -> u64 {
+    let total = 0u64
+    while b.step() {
+        let result = render("Glyphbolt", font: .Banner, width: 80) ?? ""
+        total += result.len().black_box()
+    }
+    total
+}

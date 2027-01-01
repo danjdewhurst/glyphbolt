@@ -14,18 +14,18 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 
 - [x] Pin the Blood toolchain. Create the library and the `glyphbolt` command. Add build, type, lint and test checks for a clean checkout.
 - [x] Add the `gbolt` shorthand and verify identical behaviour under both names.
-- [ ] Define a character grid with display widths, styles and explicit bounds. Read files and stdin, expand tabs, wrap text and position text and canvas independently. Support automatic terminal sizing, explicit dimensions and ignoring terminal size. [149–155]
-- [ ] Separate terminal detection from rendering. Support plain ASCII, no colour, forced 256 colours and safe parsing of input colours. Keep other terminal controls out of user content. [156–159]
+- [x] Define a character grid with display widths, styles and explicit bounds. Read files and stdin, expand tabs, wrap text and position text and canvas independently. Support automatic terminal sizing, explicit dimensions and ignoring terminal size. [149–155]
+- [x] Separate terminal detection from rendering. Support plain ASCII, no colour, forced 256 colours and safe parsing of input colours. Keep other terminal controls out of user content. [156–159]
 - [x] Document current options, defaults, short examples and exit codes in built-in help. Offer structured errors on stderr.
-- [ ] Send artwork to stdout. Offer non-interactive rendering options and generated shell completions. [176]
+- [x] Send artwork to stdout. Offer non-interactive rendering options and generated shell completions. [176]
 
 **Exit check.** Run both command names with a terminal, a pipe and closed stdin. Compare output bytes for fixed inputs. Verify invalid input exits promptly, a closed pipe stops work and redirected output contains no unsolicited controls.
 
 ## 2. Ship the first banner workflow
 
-- [ ] Bundle a redistributable font. Render plain ASCII banners with a column limit and word or character wrapping. Save output directly without overwriting an existing file unless explicitly requested. [1, 21–22]
+- [x] Bundle a redistributable font. Render plain ASCII banners with a column limit and word or character wrapping. Save output directly without overwriting an existing file unless explicitly requested. [1, 21–22]
 
-**First release candidate.** After milestone 1 and the step above, pipe text into both commands without a terminal. Verify that each saved banner matches stdout, fits within 80 columns and contains no escape codes. Check that a second run protects the original file. The remaining font work can ship later.
+**First release candidate.** The [README example](README.md#designed-for-ai-agents) and [release CLI tests](tests/test_render.py) exercise this workflow. Pipe text into both commands without a terminal. Verify that each saved banner matches stdout, fits within 80 columns and contains no escape codes. Check that a second run protects the original file. The remaining font work can ship later.
 
 - [ ] Parse external FIGlet and TOIlet fonts, including ZIP files. List, inspect, preview, validate and install fonts and packs. Bound decompression and reject unsafe paths. [2–9]
 - [ ] Support in-memory fonts, cache preload and eviction, and synchronous and asynchronous rendering. [10–11, 13]

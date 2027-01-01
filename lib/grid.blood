@@ -1,0 +1,130 @@
+namespace glyphbolt
+
+pub const MAX_INPUT: u64 = 1_048_576
+pub const MAX_WIDTH: u64 = 4096
+pub const MAX_HEIGHT: u64 = 16_384
+pub const MAX_CELLS: u64 = 1_048_576
+pub const MAX_TAB: u64 = 32
+
+@derive(Copy, Eq)
+pub enum Anchor { NW, N, NE, W, Centre, E, SW, S, SE }
+
+@derive(Copy, Eq)
+pub enum Wrap { Word, Char, None }
+
+@derive(Copy, Eq)
+pub enum Font { Text, Banner }
+
+@derive(Copy)
+pub struct Options {
+    pub font: Font = .Text
+    pub width: u64 = 80
+    pub height: u64 = 0
+    pub viewport_width: u64 = 0
+    pub viewport_height: u64 = 0
+    pub text_anchor: Anchor = .NW
+    pub canvas_anchor: Anchor = .NW
+    pub wrap: Wrap = .Word
+    pub tab_width: u64 = 4
+    pub ascii: bool = false
+    pub preserve_colour: bool = false
+    pub style: Style = Style {}
+    pub colour: ColourMode = .Plain
+}
+
+@derive(Copy, Eq)
+pub enum RenderError { InvalidSize, TooWide, TooTall, Limit }
+
+/// One grapheme. A wide grapheme owns both columns and is never split.
+pub struct Cell {
+    pub text: str
+    pub width: u64
+    pub style: Style
+}
+
+// Contiguous text with one colour pair shares a single string.
+priv struct Run { text: str, style: Style }
+
+priv struct Row {
+    runs: Vec<Run> = []
+    left: u64 = 0
+}
+
+/// Leading and trailing blank cells need no storage. Coordinates start at zero.
+pub struct Grid {
+    priv rows: Vec<Row> = []
+    priv columns: u64
+    priv lines: u64 = 0
+    priv top: u64 = 0
+    priv above: u64 = 0
+    priv left: u64 = 0
+}
+
+pub fn Grid.width(grid: Grid) -> u64 { grid.columns }
+pub fn Grid.height(grid: Grid) -> u64 { grid.lines }
+
+/// Both columns of a wide glyph return the same cell. Outside the canvas returns None.
+pub fn Grid.cell(grid: Grid, x: u64, y: u64) -> Option<Cell> {
+    if x >= grid.columns || y >= grid.lines { return .None }
+    if y >= grid.top && y - grid.top < grid.rows.len() {
+        let row: view Row = grid.rows[y - grid.top]
+        let column = row.left
+        if x >= column {
+            for run in row.runs {
+                let at = 0u64
+                while at < run.text.len() {
+                    let end = std.text.next_grapheme(run.text, at)
+                    let glyph = run.text[at..end]
+                    let width = std.text.grapheme_width(glyph)
+                    column += width
+                    if x < column { return .Some(Cell { text: glyph.clone(), width, style: run.style }) }
+                    at = end
+                }
+            }
+        }
+    }
+    .Some(Cell { text: " ", width: 1, style: Style {} })
+}
+
+priv fn horizontal(anchor: Anchor, space: u64) -> u64 {
+    match anchor {
+        .NW | .W | .SW => 0,
+        .N | .Centre | .S => space / 2,
+        .NE | .E | .SE => space,
+    }
+}
+
+priv fn vertical(anchor: Anchor, space: u64) -> u64 {
+    match anchor {
+        .NW | .N | .NE => 0,
+        .W | .Centre | .E => space / 2,
+        .SW | .S | .SE => space,
+    }
+}
+
+/// A viewport positions the canvas without clipping it or filling the rest of the screen.
+pub fn Grid.to_text(grid: Grid, mode: ColourMode) -> str {
+    let out = ""
+    for _ in 0..grid.above + grid.top { out.push("\n") }
+    for row in grid.rows {
+        let active = Style {}
+        if !row.runs.is_empty() {
+            std.text.push_pad_start(mut out, "", grid.left + row.left, std.text.Char(32))
+            for run in row.runs {
+                if active != run.style {
+                    change_style(mut out, active, run.style, mode)
+                    active = run.style
+                }
+                out.push(run.text)
+            }
+            change_style(mut out, active, Style {}, mode)
+        }
+        out.push("\n")
+    }
+    for _ in grid.top + grid.rows.len()..grid.lines { out.push("\n") }
+    out
+}
+
+pub fn render(input: str, options: Options) -> str fails { RenderError } {
+    layout(input, options)?.to_text(options.colour)
+}

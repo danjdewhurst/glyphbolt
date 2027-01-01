@@ -1,0 +1,159 @@
+"""Release CLI contracts for text, banner, completions and safe file output."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
+import termios
+import unittest
+
+NAMES = ("./glyphbolt", "./gbolt")
+BANNER = Path("benchmarks/banner.txt").read_bytes()
+
+
+def run(name, *args, data=b"", **kwargs):
+    return subprocess.run(
+        [name, *args], input=data, stdout=kwargs.pop("stdout", subprocess.PIPE),
+        stderr=subprocess.PIPE, timeout=4, **kwargs,
+    )
+
+
+class RenderTests(unittest.TestCase):
+    def both(self, *args, data=b"", **kwargs):
+        result = [run(name, *args, data=data, **kwargs) for name in NAMES]
+        for proc in result:
+            self.assertEqual((proc.returncode, proc.stderr), (0, b""), args)
+        self.assertEqual(result[0].stdout, result[1].stdout)
+        return result[0].stdout
+
+    def error(self, status, code, *args, data=b"", **kwargs):
+        for name in NAMES:
+            proc = run(name, "--json-errors", *args, data=data, **kwargs)
+            self.assertEqual((proc.returncode, proc.stdout), (status, b""), args)
+            self.assertEqual(json.loads(proc.stderr)["code"], code)
+            self.assertNotIn(b"\x1b", proc.stderr)
+
+    def test_readme_workflow(self):
+        args = ("banner", "--width", "80", "--no-colour")
+        data = b"Glyphbolt\n"
+        out = self.both(*args, data=data)
+        self.assertEqual(out, BANNER)
+        self.assertEqual(out, self.both(*args, data=data))
+        self.assertNotRegex(out, rb"[^\x20-\x7e\n]| \n")
+        self.assertLessEqual(max(map(len, out.splitlines())), 80)
+        with tempfile.TemporaryDirectory() as folder:
+            for name in NAMES:
+                dest = Path(folder) / (Path(name).name + ".txt")
+                save = (*args, "--output", dest)
+                proc = run(name, *save, data=data)
+                self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""))
+                self.assertEqual(dest.read_bytes(), out)
+                conflict = run(name, *save, "--json-errors", data=b"changed")
+                self.assertEqual((conflict.returncode, conflict.stdout), (1, b""))
+                self.assertEqual(json.loads(conflict.stderr)["code"], "output_exists")
+                self.assertEqual(dest.read_bytes(), out)
+                proc = run(name, *save, "--overwrite", data=b"new")
+                self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""))
+                self.assertEqual(dest.read_bytes(), self.both("banner", "new"))
+
+    def test_wrap_at_exact_fit_and_within_words(self):
+        self.assertEqual(self.both("banner", "--width", "39", "Glyphbolt"), BANNER)
+        self.assertEqual(self.both("banner", "--width", "160", "Glyphbolt"), BANNER)
+        self.assertEqual(self.both("banner", "--width", "39", "Glyphbolt Glyphbolt"), BANNER * 2)
+        split = self.both("banner", "--width", "38", "Glyphbolt")
+        self.assertEqual(len(split.splitlines()), 10)
+        self.assertLessEqual(max(map(len, split.splitlines())), 38)
+        self.assertNotIn(b" \n", split)
+        self.assertEqual(self.both("text", "--width", "3", "ab cd"), b"ab\ncd\n")
+        self.assertEqual(self.both("text", "--width", "4", "--wrap", "char", "ab cd"), b"ab c\nd\n")
+        self.assertEqual(self.both("text", "--", "--json-errors"), b"--json-errors\n")
+        self.assertEqual(self.both("text", "--ascii", "a界é"), b"a??\n")
+        self.assertEqual(self.both("banner", "界"), self.both("banner", "?"))
+
+    def test_file_stdin_and_unsafe_destinations(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "some text"
+            alias = source.with_name("alias")
+            link = source.with_name("symlink")
+            source.write_bytes("界\tx\r\n".encode())
+            os.link(source, alias)
+            link.symlink_to(source)
+            self.assertEqual(self.both("text", "--input", source), "界  x\n".encode())
+            for dest in (source, alias, link):
+                self.error(1, "output_error", "text", "--input", source, "--output", dest, "--overwrite")
+            with source.open("rb") as stream:
+                proc = run("./gbolt", "text", "--overwrite", "--output", source, data=None, stdin=stream)
+                self.assertEqual(proc.returncode, 1)
+            self.assertEqual(source.read_bytes(), "界\tx\r\n".encode())
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(len(list(Path(folder).iterdir())), 3)
+            fifo = source.with_name("fifo")
+            os.mkfifo(fifo)
+            self.error(2, "invalid_input", "text", "--input", fifo)
+            self.error(1, "input_error", "text", "--input", source.with_name("missing\x1b[2J"))
+
+    def test_allow_only_colour_when_requested(self):
+        data = b"\x1b[2J\x1b[31mA\x1b]52;c;secret\x07B\x1b[0m\x08C\r\n"
+        for flags in ((), ("--preserve-colour",), ("--colour", "rgb"), ("--no-colour",)):
+            self.assertEqual(self.both("text", *flags, data=data), b"ABC\n")
+        self.assertEqual(self.both("text", "--preserve-colour", "--colour", "256", data=data),
+                         b"\x1b[38;5;1mAB\x1b[0mC\n")
+        coloured = self.both("banner", "--colour", "rgb", "--fg", "#ff0080", "--bg", "blue", "Glyphbolt")
+        self.assertIn(b"\x1b[38;2;255;0;128;44m", coloured)
+        self.assertEqual(coloured.count(b"\x1b[0m\n"), 5)
+        self.assertEqual(re.sub(rb"\x1b\[[0-9;]+m", b"", coloured), BANNER)
+
+    def test_missing_bad_or_unbounded_input(self):
+        for args in (("banner",), ("text", "--width", "0"), ("text", "--height", "16385"),
+                     ("text", "--width", "18446744073709551616"), ("text", "--tab-width", "0"),
+                     ("text", "--wrap", "bad"), ("text", "--colour", "rgb", "--no-colour"),
+                     ("text", "--input", "x", "y"), ("text", "--overwrite"), ("completions", "bad")):
+            self.error(2, "invalid_arguments", *args)
+        for data in (b"\xff", b"x" * 1048577):
+            self.error(2, "invalid_input", "text", data=data)
+        self.error(2, "layout_error", "banner", "A", "--width", "3")
+        self.error(2, "layout_error", "text", "abc", "--width", "1", "--height", "1")
+        self.error(2, "layout_error", "text", "a", "--width", "4096", "--height", "16384")
+        self.error(2, "layout_error", "text", "ab", "--wrap", "none", "--width", "1")
+
+    def test_piped_input_uses_output_terminal_size(self):
+        for name in NAMES:
+            master, slave = pty.openpty()
+            try:
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 4, 5, 0, 0))
+                env = dict(os.environ, TERM="xterm-256color", NO_COLOR="", COLORTERM="truecolor")
+                for args, expected in [
+                    ((), b"abcde\r\nf\r\n"),
+                    (("--ignore-terminal",), b"abcdef\r\n"),
+                    (("--width", "3"), b"abc\r\ndef\r\n"),
+                    (("--fg", "red"), b"\x1b[31mabcde\x1b[0m\r\n\x1b[31mf\x1b[0m\r\n"),
+                ]:
+                    proc = run(name, "text", *args, data=b"abcdef", stdout=slave, env=env)
+                    self.assertEqual((proc.returncode, proc.stderr), (0, b""))
+                    os.set_blocking(master, False)
+                    self.assertEqual(os.read(master, 1024), expected)
+                self.error(2, "invalid_arguments", "banner", data=None, stdin=slave)
+            finally:
+                os.close(master)
+                os.close(slave)
+
+    def test_closed_pipe(self):
+        reader, writer = os.pipe()
+        os.close(reader)
+        with os.fdopen(writer, "wb") as pipe:
+            self.both("banner", "Glyphbolt", stdout=pipe)
+
+    def test_completion_scripts(self):
+        flags = set(re.findall(rb"--[a-z-]+", self.both("banner", "--help")))
+        for shell in ("bash", "zsh"):
+            script = self.both("completions", shell)
+            self.assertIn(b"glyphbolt gbolt", script)
+            self.assertLessEqual(flags, set(re.findall(rb"--[a-z-]+", script)))
+            if shutil.which(shell):
+                subprocess.run([shell, "-n"], input=script, timeout=3, check=True)

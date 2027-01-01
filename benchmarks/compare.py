@@ -29,18 +29,18 @@ def linux_rss(command, expected):
         return int(report.read())
 
 
-def measure(binary, expected):
+def measure(binary, expected, args=()):
     # The files avoid blocking if a broken CLI writes more than a pipe can hold.
     with open(os.devnull, "rb") as stdin, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         actions = [(os.POSIX_SPAWN_DUP2, f.fileno(), n) for n, f in enumerate((stdin, out, err))]
         start = time.perf_counter_ns()
-        pid = os.posix_spawn(str(binary), ["glyphbolt"], os.environ, file_actions=actions)
+        pid = os.posix_spawn(str(binary), ["glyphbolt", *args], os.environ, file_actions=actions)
         _, status, usage = os.wait4(pid, 0)
         ms = (time.perf_counter_ns() - start) / 1e6
         out.seek(0)
         if status or err.tell() or out.read(len(expected) + 1) != expected:
-            raise RuntimeError(f"Invalid startup output or exit status from {binary}")
-        rss = linux_rss([binary.resolve()], expected) if sys.platform == "linux" else usage.ru_maxrss / 1024
+            raise RuntimeError(f"Invalid benchmark output or exit status from {binary}")
+        rss = linux_rss([binary.resolve(), *args], expected) if sys.platform == "linux" else usage.ru_maxrss / 1024
         return ms, rss
 
 
@@ -63,35 +63,46 @@ def regressions(rounds):
             if sum(exceeded(r, key, ratio, floor) for r in rounds) >= 2]
 
 
-def benchmark(paths):
+def benchmark(paths, workload="startup-v2", fixture_name="startup.txt", args=()):
     samples = {name: [] for name in paths}
     rounds = []
     order = list(paths)
     expected = {}
     for name, path in paths.items():
-        fixture = path.parent / "benchmarks/startup.txt"
+        fixture = path.parent / "benchmarks" / fixture_name
         # The first baseline predates the fixture.
-        if name == "base" and not fixture.exists():
+        if name == "base" and workload == "startup-v2" and not fixture.exists():
             expected[name] = b"Glyphbolt (development build)\n"
         else:
             expected[name] = fixture.read_bytes()
     for name in order:
         for _ in range(5):
-            measure(paths[name], expected[name])
+            measure(paths[name], expected[name], args)
     for _ in range(ROUNDS):
         for i in range(SAMPLES):
             for name in (order if i % 2 == 0 else order[::-1]):
-                samples[name].append(measure(paths[name], expected[name]))
+                samples[name].append(measure(paths[name], expected[name], args))
         rounds.append({k: summarize(v[-SAMPLES:], paths[k].stat().st_size)
                        for k, v in samples.items()})
     return {
-        "workload": "startup-v2",
+        "workload": workload,
         "platform": platform.platform(),
         "samples_ms_kib": samples,
         "rounds": rounds,
         "summary": {k: summarize(v, paths[k].stat().st_size) for k, v in samples.items()},
-        "regressions": regressions(rounds) if "base" in paths else [],
+        "regressions": regressions(rounds) if "base" in paths and workload == "startup-v2" else [],
     }
+
+
+def print_summary(title, result):
+    print(f"### {title} · {ROUNDS * SAMPLES} timed launches per build")
+    print("\n| Metric | Base | Candidate | Change |")
+    print("| --- | ---: | ---: | ---: |")
+    summary = result["summary"]
+    for key, value in summary["candidate"].items():
+        base = summary.get("base", {}).get(key)
+        before, delta = (f"{base:.3f}", f"{value / base - 1:+.1%}") if base else ("—" if base is None else "0", "—")
+        print(f"| {key} | {before} | {value:.3f} | {delta} |")
 
 
 def main():
@@ -104,15 +115,19 @@ def main():
     result = benchmark(paths)
     result.update(revision=os.getenv("GITHUB_SHA"), base=os.getenv("BASE_SHA"),
                   compiler=os.getenv("BLOOD_VERSION"))
+    # A new workload has no comparable base until the fixture lands.
+    banner_paths = {name: path for name, path in paths.items()
+                    if (path.parent / "benchmarks/banner.txt").exists()}
+    if "candidate" in banner_paths:
+        result["banner"] = benchmark(
+            banner_paths, "banner-v1", "banner.txt",
+            ("banner", "--width", "80", "--no-colour", "Glyphbolt"),
+        )
     Path("performance.json").write_text(json.dumps(result, indent=2) + "\n")
-    print("### CLI startup · 150 timed launches per build")
-    print("\n| Metric | Base | Candidate | Change |")
-    print("| --- | ---: | ---: | ---: |")
-    summary = result["summary"]
-    for key, value in summary["candidate"].items():
-        base = summary.get("base", {}).get(key)
-        before, delta = (f"{base:.3f}", f"{value / base - 1:+.1%}") if base else ("—" if base is None else "0", "—")
-        print(f"| {key} | {before} | {value:.3f} | {delta} |")
+    print_summary("CLI startup", result)
+    if "banner" in result:
+        print()
+        print_summary("ASCII banner (80 columns)", result["banner"])
     if result["regressions"]:
         print("\nRegression in " + ", ".join(result["regressions"]))
         return 1

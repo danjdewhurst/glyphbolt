@@ -1,0 +1,154 @@
+namespace cli
+
+@derive(Copy, Eq)
+priv enum Command { Default, Version, Text, Banner, Completions }
+
+priv struct Request {
+    command: Command = .Default
+    help: bool = false
+    operand: Option<str> = .None
+    input: str = ""
+    output: str = ""
+    overwrite: bool = false
+    ignore_terminal: bool = false
+    auto_colour: bool = true
+    options: glyphbolt.Options = glyphbolt.Options { width: 0 }
+}
+
+priv struct Usage { message: str }
+
+priv fn number(s: str, maximum: u64) -> u64 fails { Usage } {
+    let value = std.num.parse_u64(s) ?? 0
+    if value == 0 || value > maximum {
+        fail Usage { message: "Expected a positive number within the documented limits." }
+    }
+    value
+}
+
+priv fn anchor(s: str) -> glyphbolt.Anchor fails { Usage } {
+    match s {
+        "nw" => .NW, "n" => .N, "ne" => .NE,
+        "w" => .W, "c" => .Centre, "e" => .E,
+        "sw" => .SW, "s" => .S, "se" => .SE,
+        _ => fail Usage { message: "Expected an anchor from nw, n, ne, w, c, e, sw, s, se." },
+    }
+}
+
+priv fn colour(s: str) -> glyphbolt.Colour fails { Usage } {
+    let .Some(value) = glyphbolt.parse_colour(s) else {
+        fail Usage { message: "Expected a named colour or #RRGGBB." }
+    }
+    value
+}
+
+priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
+    match key {
+        "--input" => { req.input = value.clone() },
+        "--output" => { req.output = value.clone() },
+        "--width" => { req.options.width = number(value, glyphbolt.MAX_WIDTH)? },
+        "--height" => { req.options.height = number(value, glyphbolt.MAX_HEIGHT)? },
+        "--tab-width" => { req.options.tab_width = number(value, glyphbolt.MAX_TAB)? },
+        "--wrap" => {
+            req.options.wrap = match value {
+                "word" => .Word, "char" => .Char, "none" => .None,
+                _ => fail Usage { message: "Expected --wrap word, char or none." },
+            }
+        },
+        "--viewport" => {
+            let parts = value.split("x")
+            if parts.len() != 2 { fail Usage { message: "Expected --viewport WIDTHxHEIGHT." } }
+            req.options.viewport_width = number(parts[0], glyphbolt.MAX_WIDTH)?
+            req.options.viewport_height = number(parts[1], glyphbolt.MAX_HEIGHT)?
+        },
+        "--text-anchor" => { req.options.text_anchor = anchor(value)? },
+        "--canvas-anchor" => { req.options.canvas_anchor = anchor(value)? },
+        "--fg" => { req.options.style.fg = colour(value)? },
+        "--bg" => { req.options.style.bg = colour(value)? },
+        "--colour" => {
+            req.auto_colour = value == "auto"
+            req.options.colour = match value {
+                "auto" | "none" => .Plain, "256" => .Indexed, "rgb" => .Truecolour,
+                _ => fail Usage { message: "Expected --colour auto, none, 256 or rgb." },
+            }
+        },
+        _ => fail Usage { message: "Unknown render option." },
+    }
+}
+
+// --json-errors also applies to an earlier bad argument. Never treat literal
+// text after -- as a diagnostic option.
+priv fn wants_json(args: Vec<str>) -> bool {
+    for arg in args {
+        if arg == "--" { break }
+        if arg == "--json-errors" { return true }
+    }
+    false
+}
+
+priv fn parse(args: Vec<str>) -> Request fails { Usage } {
+    let req = Request {}
+    let literal = false
+    let seen = Set.new<str>()
+    let i = 0u64
+    while i < args.len() {
+        let arg: view str = args[i]
+        i += 1
+        if !literal && arg.starts_with("-") {
+            match arg {
+                "--" => { literal = true; continue },
+                "--json-errors" => { continue },
+                "-h" | "--help" => { req.help = true; continue },
+                "--version" => {
+                    if !(req.command is .Default | .Version) {
+                        fail Usage { message: "Use --version on its own." }
+                    }
+                    req.command = .Version
+                    continue
+                },
+                _ => {},
+            }
+            let key = if arg == "--no-colour" { "--colour" } else { arg.to_owned() }
+            if !seen.insert(move key) {
+                fail Usage { message: "Supply each render option once." }
+            }
+            match arg {
+                "--ignore-terminal" => { req.ignore_terminal = true },
+                "--ascii" => { req.options.ascii = true },
+                "--no-colour" => { req.auto_colour = false },
+                "--preserve-colour" => { req.options.preserve_colour = true },
+                "--overwrite" => { req.overwrite = true },
+                _ => {
+                    if i == args.len() || args[i].is_empty() || args[i].starts_with("-") {
+                        fail Usage { message: "Unknown option or missing value." }
+                    }
+                    set_value(mut req, arg, args[i])?
+                    i += 1
+                },
+            }
+        } else if req.command is .Default {
+            req.command = match arg {
+                "text" => .Text, "banner" => .Banner, "completions" => .Completions,
+                _ => fail Usage { message: "Expected text, banner or completions." },
+            }
+        } else {
+            if req.operand.is_some() || req.command is .Version {
+                fail Usage { message: "Expected one argument. Quote text containing spaces." }
+            }
+            req.operand = .Some(arg.to_owned())
+        }
+    }
+    if req.command is .Version && req.help {
+        fail Usage { message: "Use --help or --version separately." }
+    }
+    if !(req.command is .Text | .Banner) && !seen.is_empty() {
+        fail Usage { message: "Render options need text or banner." }
+    }
+    if req.overwrite && req.output.is_empty() {
+        fail Usage { message: "--overwrite requires --output FILE." }
+    }
+    if !req.input.is_empty() && req.operand.is_some() {
+        fail Usage { message: "Use either --input FILE or literal text." }
+    }
+    if req.command is .Banner { req.options.font = .Banner }
+    req
+}
