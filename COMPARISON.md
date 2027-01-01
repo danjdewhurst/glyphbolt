@@ -185,14 +185,14 @@ Bloodscii uses ordered dithering for Braille. AIC offers Floyd–Steinberg dithe
 | Feature | Glyphbolt | Chafa | AIC | Artem | bloodscii | bloodascii |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
 | 256-colour terminal output | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
-| Basic ANSI palette (8 or 16 colours) | ✗ | ✓ | ✗ | ✓ | ✓ | ✗ |
+| Basic ANSI palette (8 or 16 colours) | ✓ | ✓ | ✗ | ✓ | ✓ | ✗ |
 | Colour the cell background from the image | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
-| Fixed foreground colour | ✗ | ◐ | ✓ | ✗ | ✗ | ✗ |
+| Fixed foreground colour | ✓ | ◐ | ✓ | ✗ | ✗ | ✗ |
 | Render without colour | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Greyscale RGB output | ✓ | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Green, amber and sepia palettes | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
-| Choose average or median cell colour | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| RGB or DIN99d quantisation | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Green, amber and sepia palettes | ✓ | ✗ | ✗ | ✗ | ✓ | ✗ |
+| Choose average or median cell colour | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| RGB or DIN99d quantisation | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Adjustable transparency threshold | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Set width or maximum output columns | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Set height and derive width from the aspect ratio | ✓ | ✓ | ✓ | ◐ | ✗ | ✗ |
@@ -204,6 +204,8 @@ Bloodscii uses ordered dithering for Braille. AIC offers Floyd–Steinberg dithe
 | Filename labels with optional links | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Reserve terminal margins | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Decorative frame around image | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
+
+Glyphbolt uses [16 ANSI colours](docs/images.md#choosing-colours) for the basic palette. Use `--fg` for a single foreground. Use `--quantise` with explicit 16- or 256-colour output.
 
 Chafa’s `--fg` describes the display palette in two-colour and uncoloured modes. It does not force the terminal foreground colour. Artem defaults to 80 columns. Its `--width` and `--height` options use terminal dimensions and require a detectable terminal size.
 

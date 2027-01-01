@@ -28,7 +28,14 @@ priv fn set_image_value(mut opts: glyphbolt.ImageOptions, key: str, value: str)
         "--palette" => {
             opts.palette = match value {
                 "rgb" => .Rgb, "greyscale" => .Greyscale,
-                _ => fail Usage { message: "Use --palette rgb or greyscale." },
+                "green" => .Green, "amber" => .Amber, "sepia" => .Sepia,
+                _ => fail Usage { message: "Use --palette rgb, greyscale, green, amber or sepia." },
+            }
+        },
+        "--cell-colour" => {
+            opts.cell_colour = match value {
+                "average" => .Average, "median" => .Median,
+                _ => fail Usage { message: "Use --cell-colour average or median." },
             }
         },
         "--dither" => {
@@ -85,7 +92,7 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
                    "--width" | "--height" | "--ascii" | "--colour" | "--stretch" |
                    "--invert" | "--flip-x" | "--flip-y" | "--symbols" | "--ramp" | "--repeat" |
                    "--classes" | "--exclude" | "--fill" | "--font" | "--font-entry" | "--glyphs" |
-                   "--palette" | "--threshold" | "--alpha-threshold" | "--brightness" |
+                   "--palette" | "--fg" | "--cell-colour" | "--quantise" | "--threshold" | "--alpha-threshold" | "--brightness" |
                    "--dither" | "--grain" | "--intensity" | "--seed" | "--outline" | "--auto-contrast" |
                    "--contrast" | "--matte" | "--cell-aspect" { continue }
         fail Usage { message: "Unsupported image option. See glyphbolt image --help." }
@@ -106,6 +113,17 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
         fail Usage { message: "Choose one of --symbols, --ramp or --repeat." }
     }
     req.auto_symbols = !req.options.ascii && !seen.contains("--symbols") && !custom
+    let fixed = seen.contains("--fg")
+    if fixed {
+        if seen.contains("--palette") || seen.contains("--cell-colour") {
+            fail Usage { message: "Choose --fg instead of a sampled palette or --cell-colour." }
+        }
+        req.image.palette = .Fixed(req.options.style.fg)
+        req.auto_symbols = false
+    }
+    if seen.contains("--quantise") && !(req.options.colour is .Ansi | .Indexed) {
+        fail Usage { message: "Use --quantise with --colour 16 or --colour 256." }
+    }
     if req.image.dither is .Noise(_) { req.image.dither = .Noise(req.seed) }
     else if seen.contains("--seed") { fail Usage { message: "Use --seed with --dither noise." } }
     if req.image.dither is .None {
@@ -116,9 +134,9 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
         // Default to a ramp even on colour terminals. A solid RGB block
         // has no brightness levels to dither.
         req.auto_symbols = false
-        if req.image.symbols is .Half | .Blocks {
+        if !fixed && (req.image.symbols is .Half | .Blocks) {
             if !(req.options.colour is .Plain) {
-                fail Usage { message: "Dither half blocks or shades with --no-colour, or use a ramp or braille." }
+                fail Usage { message: "Dither half blocks or shades with --no-colour or --fg, or use a ramp or braille." }
             }
             req.auto_colour = false
         }
@@ -133,10 +151,10 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
         check_shape_options(mut req)?
     }
     if seen.contains("--threshold") && !(req.image.symbols is .Braille | .Octants | .Sextants | .Repeat(_)) {
-        if !(req.image.symbols is .Half) || !(req.options.colour is .Plain) {
-            fail Usage { message: "Use --threshold with dots, sextants, octants, repeated text or plain half blocks." }
+        if !(req.image.symbols is .Half) || (!fixed && !(req.options.colour is .Plain)) {
+            fail Usage { message: "Use --threshold with dots, sextants, octants, repeated text or monochrome half blocks." }
         }
-        req.auto_colour = false
+        if !fixed { req.auto_colour = false }
     }
     if req.options.ascii {
         let ascii = match req.image.symbols {

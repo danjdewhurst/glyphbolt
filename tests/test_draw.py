@@ -50,7 +50,7 @@ class DrawingCLI(unittest.TestCase):
             self.assertNotIn("\x1b", e["message"])
 
     def test_script_repl_file_and_output_equivalence(self):
-        for args in [(), ("--ascii",), ("--colour", "256"), ("--colour", "rgb")]:
+        for args in [(), ("--ascii",), ("--colour", "16"), ("--colour", "256"), ("--colour", "rgb")]:
             art, reports = self.render(*args, "--input", EXAMPLE)
             self.assertFalse(reports)
             self.assertEqual(len(art.splitlines()), 11)

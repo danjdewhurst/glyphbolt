@@ -79,7 +79,7 @@ priv fn dot_samples(band: [ImageSample], x: u64, width: u64, threshold: u8, bits
     let ink = ImageInk {}
     for i in 0..bits.len() {
         let sample = band[(i / 2) * width + x * 2 + i % 2]
-        if !sample.visible || sample.level < threshold { continue }
+        if sample.alpha == 0 || sample.level < threshold { continue }
         mask |= bits[i]
         add_ink(mut ink, sample)
     }
@@ -98,5 +98,9 @@ priv fn dot_cell(band: [ImageSample], x: u64, width: u64, opts: ImageOptions) ->
         .Sextants => sextant(mask),
         _ => OCTANTS[mask.to_u64()],
     }
-    Run { text: std.text.from_scalar(code), style: Style { fg: ink_colour(ink, opts.palette) } }
+    let fg = if opts.cell_colour is .Median && !(opts.palette is .Plain) {
+        let selected = if opts.symbols is .Braille { braille_selection(mask) } else { mask }
+        median_group(band, x, width, 2, selected)
+    } else { ink_colour(ink, opts.palette) }
+    Run { text: std.text.from_scalar(code), style: Style { fg } }
 }

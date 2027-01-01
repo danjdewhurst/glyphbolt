@@ -213,13 +213,70 @@ class ImageCLI(unittest.TestCase):
             self.assertEqual(self.render(*rgb, "--alpha-threshold", "0", data=rgba(1, 1, hidden)), b"\n")
         self.assertNotRegex(self.render(*rgb, "--ascii", data=pair), rb"[\x80-\xff]")
 
+    def test_tinted_halves_and_fixed_ink(self):
+        pair = b"P5\n1 2\n255\n\xff\x80"
+        for name, channels in (("green", "0;255;0;48;2;0;128;0"),
+                               ("amber", "255;191;0;48;2;128;96;0"),
+                               ("sepia", "255;242;207;48;2;176;132;82")):
+            args = ("--width", "1", "--palette", name)
+            self.assertEqual(self.render("--colour", "rgb", *args, data=pair),
+                             f"\x1b[38;2;{channels}m▀\x1b[0m\n".encode())
+            self.assertEqual(self.render(*args, data=pair), self.render("--width", "1", data=pair))
+        fixed = ("--width", "1", "--fg", "bright-cyan")
+        self.assertEqual(self.render(*fixed, "--colour", "16", data=WHITE), b"\x1b[96m@\x1b[0m\n")
+        self.assertEqual(self.render(*fixed, data=WHITE), b"@\n")
+        half = ("--symbols", "half", "--threshold", "129")
+        self.assertEqual(self.render(*fixed, *half, "--colour", "rgb", data=pair),
+                         "\x1b[96m▀\x1b[0m\n".encode())
+        holes = rgba(3, 1, b"\xff" * 4 + b"\0" * 4 + b"\xff" * 4)
+        self.assertEqual(self.render("--width", "3", "--repeat", "ABC", "--fg", "#123456",
+                                     "--colour", "rgb", data=holes),
+                         b"\x1b[38;2;18;52;86mA\x1b[0m \x1b[38;2;18;52;86mC\x1b[0m\n")
+
+    def test_median_preserves_glyph_brightness_and_dither(self):
+        stripe = b"P5\n3 1\n255\n\x40\x40\xff"
+        args = ("--width", "1", "--colour", "rgb", "--ramp", "01234")
+        mean = self.render(*args, data=stripe)
+        self.assertEqual(mean, b"\x1b[38;2;128;128;128m2\x1b[0m\n")
+        self.assertEqual(mean, self.render(*args, "--cell-colour", "average", data=stripe))
+        self.assertEqual(self.render(*args, "--cell-colour", "median", data=stripe),
+                         b"\x1b[38;2;64;64;64m2\x1b[0m\n")
+        for mode in ("braille", "octants", "sextants", "ascii", "match"):
+            opts = (RIDGE, "--width", "40", "--colour", "rgb", "--symbols", mode, "--auto-contrast")
+            if mode != "match":
+                opts += ("--dither", "diffusion")
+            mean = self.render(*opts)
+            median = self.render(*opts, "--cell-colour", "median")
+            sgr = rb"\x1b\[[0-9;]*m"
+            self.assertEqual(re.sub(sgr, b"", median), re.sub(sgr, b"", mean), mode)
+
+    def test_ansi_and_perceptual_quantisation(self):
+        # Two colours whose nearest neighbours change with the metric.
+        pair = b"P6\n1 2\n255\n" + bytes.fromhex("fe9807 123456")
+        for mode, default, din in (("16", "93;44", "91;44"),
+                                   ("256", "38;5;208;48;5;23", "38;5;208;48;5;24")):
+            args = ("--width", "1", "--colour", mode)
+            self.assertEqual(self.render(*args, data=pair), self.render(*args, "--quantise", "rgb", data=pair))
+            for metric, code in (("rgb", default), ("din99d", din)):
+                self.assertEqual(self.render("--quantise", metric, *args, data=pair),
+                                 f"\x1b[{code}m▀\x1b[0m\n".encode())
+
+    def test_invalid_image_colours(self):
+        for args in (("--colour", "8"), ("--cell-colour", "mean"), ("--palette", "red"),
+                     ("--fg", "pink"), ("--fg", "red", "--palette", "rgb"),
+                     ("--cell-colour", "median", "--fg", "red"), ("--formats", "--fg", "blue"),
+                     ("--quantise", "din99d"), ("--colour", "rgb", "--quantise", "rgb"),
+                     ("--quantise", "din99", "--colour", "16"), ("--no-colour", "--quantise", "rgb")):
+            self.error("invalid_arguments", *args, "missing.png")
+
     def test_protected_plain_and_ansi_saves(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "image with spaces"
             src.write_bytes(RIDGE.read_bytes())
             alias = src.with_name("link")
             os.link(src, alias)
-            for opts in ((), ("--colour", "256"), ("--colour", "rgb")):
+            for opts in ((), ("--colour", "256"), ("--colour", "rgb"),
+                         ("--cell-colour", "median", "--quantise", "din99d", "--colour", "16")):
                 dest = Path(tmp) / (opts[-1] if opts else "plain")
                 expected = self.render(src, *opts)
                 self.assertEqual(self.render(*opts, src, "--output", dest, "--overwrite"), b"")
@@ -359,6 +416,8 @@ class ImageCLI(unittest.TestCase):
                 for extra, row in [
                     ((), "\x1b[38;2;255;255;255m@@@@\x1b[0m"),
                     (("--symbols", "half"), "████"),
+                    (("--symbols", "half", "--fg", "red"), "\x1b[31m████\x1b[0m"),
+                    (("--fg", "blue", "--colour", "16"), "\x1b[34m@@@@\x1b[0m"),
                     (("--intensity", "0"), "\x1b[38;2;255;255;255m████\x1b[0m"),
                 ]:
                     p = run(name, "image", "--dither", "ordered", *extra, data=WHITE, stdout=slave, env=env)

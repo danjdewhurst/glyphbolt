@@ -332,6 +332,13 @@ class RenderTests(unittest.TestCase):
                                    data=b"\x1b[38:2::7:128:98mRGB\x1b[m"),
                          b"\x1b[38;2;7;128;98mRGB\x1b[0m\n")
 
+    def test_sixteen_colours_for_text_and_banners(self):
+        source = b"\x1b[38;5;196;48;2;0;0;255mX\x1b[31;49mY"
+        self.assertEqual(self.both("text", "--colour", "16", "--preserve-colour", data=source),
+                         b"\x1b[91;104mX\x1b[31;49mY\x1b[0m\n")
+        self.assertEqual(self.both("banner", "--colour", "16", "--fg", "#00ff00", "A"),
+                         self.both("banner", "--colour", "rgb", "--fg", "bright-green", "A"))
+
     def test_completion_registration_and_candidates(self):
         bash = r'''
             eval "$(./gbolt completions bash)" || exit 1
@@ -360,6 +367,10 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions image --classes) == *" letters "* ]] || exit 21
             [[ $(suggestions image --exclude) == *" blocks "* ]] || exit 22
             [[ $(suggestions image --palette) == *" greyscale "* ]] || exit 17
+            [[ $(suggestions image --palette) == *" amber "* ]] || exit 23
+            [[ $(suggestions image --quantise) == *" din99d "* ]] || exit 24
+            [[ $(suggestions image --cell-colour) == *" median "* ]] || exit 25
+            [[ $(suggestions image --colour) == *" 16 "* ]] || exit 26
             [[ $(suggestions image --dither) == *" diffusion "* ]] || exit 19
             for command in image draw; do
                 COMP_WORDS=(gbolt "$command" examples/ri); COMP_CWORD=2
@@ -395,6 +406,10 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions image --classes) == *" lines "* ]] || exit 19
                 [[ $(suggestions image --exclude) == *" digits "* ]] || exit 20
                 [[ $(suggestions image --palette) == *" rgb "* ]] || exit 15
+                [[ $(suggestions image --palette) == *" sepia "* ]] || exit 21
+                [[ $(suggestions image --quantise) == *" din99d "* ]] || exit 22
+                [[ $(suggestions image --cell-colour) == *" median "* ]] || exit 23
+                [[ $(suggestions image --colour) == *" 16 "* ]] || exit 24
                 [[ $(suggestions image --dither) == *" noise "* ]] || exit 17
                 _files() { print -r -- "files $PREFIX" }
                 for command in image draw; do

@@ -14,7 +14,7 @@ pub struct Style {
 }
 
 @derive(Copy, Eq)
-pub enum ColourMode { Plain, Indexed, Truecolour }
+pub enum ColourMode { Plain, Indexed, Truecolour, Ansi }
 
 /// Parse an ANSI name, its bright- variant, default, or #RRGGBB.
 pub fn parse_colour(s: str) -> Option<Colour> {
@@ -229,7 +229,7 @@ priv fn push_colour(mut out: str, col: Colour, bg: bool, mode: ColourMode) {
     match col {
         .Default => std.text.push_u64(mut out, base + 9),
         .Indexed(n) => {
-            if mode is .Truecolour && n < 16 {
+            if mode is .Truecolour | .Ansi && n < 16 {
                 let code = if n < 8 { base + n.to_u64() } else { base + 60 + n.to_u64() - 8 }
                 std.text.push_u64(mut out, code)
             } else {
@@ -248,18 +248,12 @@ priv fn push_colour(mut out: str, col: Colour, bg: bool, mode: ColourMode) {
     }
 }
 
-priv fn change_style(mut out: str, old: Style, next: Style, mode: ColourMode) {
-    if mode is .Plain || old == next { return }
-    if next == (Style {}) {
+// Both styles are in the terminal's palette. Equal approximations need no SGR.
+priv fn change_style(mut out: str, from: Style, to: Style, mode: ColourMode) {
+    if mode is .Plain || from == to { return }
+    if to == (Style {}) {
         out.push("\x1b[0m")
         return
-    }
-    let from = old
-    let to = next
-    if mode is .Indexed {
-        from = Style { fg: indexed(old.fg), bg: indexed(old.bg) }
-        to = Style { fg: indexed(next.fg), bg: indexed(next.bg) }
-        if from == to { return }
     }
     out.push("\x1b[")
     if from.fg != to.fg { push_colour(mut out, to.fg, false, mode) }

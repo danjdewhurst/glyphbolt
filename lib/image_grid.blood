@@ -10,11 +10,6 @@ pub enum ImageSymbols {
     Custom { text: str }, Repeat { text: str }, Match { set: ImageShapes },
 }
 
-/// Pick Plain for monochrome shapes. RGB and Greyscale retain colour in the
-/// grid until Grid.to_text chooses a terminal palette.
-@derive(Copy, Eq)
-pub enum ImagePalette { Plain, Rgb, Greyscale }
-
 pub struct ImageOptions {
     pub width: u64 = 0
     pub height: u64 = 0
@@ -23,6 +18,7 @@ pub struct ImageOptions {
     pub cell_height: u64 = 2
     pub symbols: ImageSymbols = .Ascii
     pub palette: ImagePalette = .Plain
+    pub cell_colour: CellColour = .Average
     pub threshold: u8 = 128
     pub alpha_threshold: u8 = 1
     pub background: Option<u32> = .None
@@ -157,8 +153,8 @@ priv fn sample_ink(sample: ImageSample, palette: ImagePalette) -> Colour {
 
 priv fn half_block(top: ImageSample, bottom: ImageSample, opts: ImageOptions) -> Run {
     let mono = opts.palette is .Plain
-    let upper = top.visible && (!mono || top.level >= opts.threshold)
-    let lower = bottom.visible && (!mono || bottom.level >= opts.threshold)
+    let upper = top.alpha != 0 && (!mono || top.level >= opts.threshold)
+    let lower = bottom.alpha != 0 && (!mono || bottom.level >= opts.threshold)
     let a = sample_ink(top, opts.palette)
     let b = sample_ink(bottom, opts.palette)
     if upper && lower {
@@ -173,10 +169,10 @@ priv fn half_block(top: ImageSample, bottom: ImageSample, opts: ImageOptions) ->
 
 priv fn image_mark(band: [ImageSample], x: u64, y: u64, width: u64, ramp: [str], opts: ImageOptions) -> Run {
     if opts.symbols is .Braille | .Octants | .Sextants { return dot_cell(band, x, width, opts) }
-    if opts.symbols is .Match(set) { return shape_cell(band, x, width, set, ramp, opts.palette) }
+    if opts.symbols is .Match(set) { return shape_cell(band, x, width, set, ramp, opts.palette, opts.cell_colour) }
     if opts.symbols is .Half { return half_block(band[x], band[x + width], opts) }
     let sample = band[x]
-    if !sample.visible { return Run { text: " ", style: .{} } }
+    if sample.alpha == 0 { return Run { text: " ", style: .{} } }
     if opts.symbols is .Repeat(_) {
         if sample.level < opts.threshold { return Run { text: " ", style: .{} } }
         let i = (y * width + x) % ramp.len()
@@ -197,7 +193,17 @@ priv fn image_mark(band: [ImageSample], x: u64, y: u64, width: u64, ramp: [str],
 /// Detect outlines at 2×4 samples per cell (2×3 for sextants), then dither
 /// the selected glyphs or dots. Matching supports auto-contrast and
 /// adjustments. Combining it with outlines or active dither is an error.
+/// Median colour weights each component by pixel area and opacity. It
+/// keeps average brightness for glyphs. Fixed ink uses monochrome shapes.
 pub fn PixelImage.to_grid(src: view PixelImage, opts: ImageOptions = ImageOptions {})
+    -> Grid fails { ImageRenderError } {
+    if opts.palette is .Plain | .Rgb | .Greyscale { return image_grid(src, opts, opts.palette)? }
+    let base = opts.clone()
+    base.palette = if opts.palette is .Fixed(_) { .Plain } else { .Greyscale }
+    image_grid(src, base, opts.palette)?
+}
+
+priv fn image_grid(src: view PixelImage, opts: ImageOptions, palette: ImagePalette)
     -> Grid fails { ImageRenderError } {
     if (try src.validate()).is_err() { fail .InvalidImage }
     let shape = image_shape(src, opts)?
@@ -238,7 +244,7 @@ pub fn PixelImage.to_grid(src: view PixelImage, opts: ImageOptions = ImageOption
             if mark.text == " " { continue }
             if row.runs.is_empty() { row.left = x }
             else if x > end { append_run(mut row, std.text.repeat(" ", x - end), .{}) }
-            append_run(mut row, mark.text, mark.style)
+            append_run(mut row, mark.text, image_style(mark.style, palette))
             end = x + 1
         }
         grid.rows.push(move row)

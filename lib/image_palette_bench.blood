@@ -1,0 +1,26 @@
+namespace glyphbolt
+
+// Match the source, output size and symbol set of bench_image_braille.
+// Isolate extraction, distance metric and 16-colour tinting separately.
+priv fn bench_cell_colour(mut b: std.perf.Bencher, method: CellColour,
+                          palette: ImagePalette, mode: ColourMode, metric: Quantisation) -> u64 {
+    let src = bench_image_source()
+    let total = 0u64
+    while b.step() {
+        let grid = src.to_grid(width: 160, symbols: .Braille, palette: palette, cell_colour: method) ?? return 0
+        total += grid.to_text(mode, metric).len().black_box()
+    }
+    total
+}
+
+pub fn bench_image_median(mut b: std.perf.Bencher) -> u64 {
+    bench_cell_colour(mut b, .Median, .Rgb, .Indexed, .Rgb)
+}
+
+pub fn bench_image_din99d(mut b: std.perf.Bencher) -> u64 {
+    bench_cell_colour(mut b, .Average, .Rgb, .Indexed, .Din99d)
+}
+
+pub fn bench_image_ansi_amber(mut b: std.perf.Bencher) -> u64 {
+    bench_cell_colour(mut b, .Average, .Amber, .Ansi, .Rgb)
+}

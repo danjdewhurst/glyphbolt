@@ -73,7 +73,7 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
         report(json, "image_layout", e.message())
         return 2
     } }
-    publish(req, grid.to_text(opts.colour), json)
+    publish(req, grid.to_text(opts.colour, req.quantisation), json)
 }
 
 priv fn image_help() -> str {
@@ -125,15 +125,23 @@ Shape matching (these options select --symbols match):
   --auto-contrast     Stretch visible tones from the 1st to 99th percentile.
   --invert            Reverse the brightness ramp for light backgrounds.
   --flip-x / --flip-y Mirror left to right or top to bottom.
-  --palette NAME      rgb (default) or greyscale for colour output.
-  --colour MODE       auto (plain when redirected), none, 256 or rgb.
+  --palette NAME      rgb (default), greyscale, green, amber or sepia.
+  --cell-colour MODE  Sample average (default) or median colour. Brightness
+                      still uses the average for symbol selection.
+  --fg COLOUR         Use a fixed colour and monochrome shapes instead of
+                      sampling. Default symbols: ascii. Supply '#RRGGBB',
+                      default, black, red, green, yellow, blue, magenta,
+                      cyan, white or a bright- name. Omit --palette and
+                      --cell-colour when using --fg.
+  --colour MODE       auto (plain when redirected), none, 16, 256 or rgb.
+  --quantise MODE     With --colour 16 or 256 use rgb (default) or din99d.
   --no-colour         Same as --colour none.
 
   --outline N         Draw Sobel edges at contrast N (1-255). Use LOW:HIGH
                       to keep faint edges linked to strong ones (default off).
   --dither MODE       none (default), ordered, diffusion or noise. Active
                       dithering defaults to an ASCII ramp. Dither half blocks
-                      and shades in plain output only.
+                      and shades with --no-colour or a fixed --fg.
   --grain N           Dither tile size or diffusion spacing (1-16, default 1).
   --intensity N       Dither strength (0-100%, default 100). Zero disables it.
   --seed N            Unsigned 64-bit seed for --dither noise (default 0).
@@ -154,5 +162,6 @@ Examples:
   gbolt image examples/ridge.png --ramp ' @' --dither diffusion
   gbolt image examples/ridge.png --classes ascii,lines --exclude digits
   gbolt image examples/ridge.png --repeat Glyphbolt --threshold 90
+  gbolt image examples/ridge.png --palette amber --colour 16 --quantise din99d
 "
 }

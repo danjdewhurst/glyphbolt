@@ -10,7 +10,7 @@ priv fn image_tones(src: view PixelImage, opts: ImageOptions, mut plan: ImageSam
     for y in 0..plan.height {
         sample_row(src, opts, mut plan, y, mut row, 0)
         for point in row {
-            if !point.visible { continue }
+            if point.alpha == 0 { continue }
             let v = if opts.invert { 255 - point.level } else { point.level }
             bins[v.to_u64()] += 1
             count += 1
@@ -46,10 +46,11 @@ priv fn tone_channel(c: u8, old: u8, target: u8) -> u8 {
 priv fn tone_row(src: view PixelImage, opts: ImageOptions, mut plan: ImageSampler,
                  y: u64, mut band: Vec<ImageSample>, offset: u64, tones: [u8]) {
     sample_row(src, opts, mut plan, y, mut band, offset)
+    if !plan.median_bins.is_empty() { median_row(src, opts, mut plan, y, mut band, offset) }
     if tones.is_empty() { return }
     for i in offset..offset + plan.width {
         let point = band[i]
-        if !point.visible { continue }
+        if point.alpha == 0 { continue }
         let old = if opts.invert { 255 - point.level } else { point.level }
         let target = tones[old.to_u64()]
         point.level = if opts.invert { 255 - target } else { target }

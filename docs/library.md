@@ -32,6 +32,9 @@ Decode image bytes with [`decode_image`](../lib/image_decode.blood) or use `deco
 let pixels = glyphbolt.decode_image(bytes)?
 let plain = pixels.to_grid(width: 80)?.to_text(.Plain)
 let colour = pixels.to_grid(width: 80, symbols: .Half, palette: .Rgb)?.to_text(.Indexed)
+let tinted = pixels.to_grid(width: 64, symbols: .Half, palette: .Sepia, cell_colour: .Median)?
+let indexed = tinted.to_text(.Indexed, .Din99d)
+let fixed = pixels.to_grid(width: 64, palette: .Fixed(.Indexed(14)))?.to_text(.Ansi)
 let edges = pixels.to_grid(width: 72, symbols: .Braille, outline: .Hysteresis { low: 12, high: 32 })?.to_text(.Plain)
 let dots = pixels.to_grid(width: 80, dither: .Noise(42), auto_contrast: true)?.to_text(.Plain)
 let shapes = glyphbolt.ImageShapes.from_classes([.Ascii, .Lines], [.Digits])?
@@ -39,6 +42,8 @@ shapes.fill = " .#"
 let matched = pixels.to_grid(width: 72, symbols: .Match(move shapes))?.to_text(.Plain)
 let words = pixels.to_grid(width: 72, symbols: .Repeat("Glyphbolt"), threshold: 96)?.to_text(.Plain)
 ```
+
+Choose [image colours](images.md#choosing-colours) before sampling. Then encode the same grid with `.Ansi` (16 colours), `.Indexed` (256), `.Truecolour` or `.Plain`. The optional second argument to `to_text` defaults to `.Rgb`. It affects only 16- and 256-colour output.
 
 Prepare [shapes](../lib/image_shapes.blood) once for repeated conversions. For a parsed font, call `glyphbolt.ImageShapes.from_font(font, "ABCD")?`. The set owns its masks. You can release the font before rendering.
 
