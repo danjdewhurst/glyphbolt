@@ -127,7 +127,7 @@ priv fn control_range(s: [u8], mut at: u64, line: u64, translate: bool) -> (i32,
         at += 1
         last = control_char(s, mut at, line)?
     }
-    if last < first || (first < 0 && last >= 0) || (first <= 0xdfff && last >= 0xd800) {
+    if last < first || (first < 0 && last >= 0) {
         fail DecodeError { kind: .InvalidControl, line }
     }
     (first, last - first + 1)
@@ -135,16 +135,22 @@ priv fn control_range(s: [u8], mut at: u64, line: u64, translate: bool) -> (i32,
 
 priv fn read_mapping(s: [u8], line: u64, mut table: Vec<Mapping>, mut count: u64) fails { DecodeError } {
     let at = 0u64
-    let translate = s[0] == 't'
-    if translate {
+    // Some distributed case tables omit the t on escaped numeric ranges.
+    let translate = s[0] == 't' || s[0] == '\\'
+    if s[0] == 't' {
         at = 1
         control_separator(s, mut at, line)?
     }
     let (source, size) = control_range(s, mut at, line, translate)?
-    control_separator(s, mut at, line)?
+    // FIGlet accepts adjacent escapes in t lines, including in upper.flc.
+    if !translate || at == s.len() || s[at] != '\\' { control_separator(s, mut at, line)? }
     let (target, length) = control_range(s, mut at, line, translate)?
+    // Packed input bytes (for example D8 A1) are keys, not Unicode scalars.
+    // Only the output range must exclude surrogate code points.
+    let last = target + length - 1
     // The rest of the line after whitespace may name the mapped character.
-    if length != size || target + length - 1 > 0x10ffff || (at < s.len() && !std.text.is_ascii_space(s[at])) {
+    if length != size || last > 0x10ffff || (target <= 0xdfff && last >= 0xd800) ||
+       (at < s.len() && !std.text.is_ascii_space(s[at])) {
         fail DecodeError { kind: .InvalidControl, line }
     }
     count += size.to_u64()
@@ -154,12 +160,23 @@ priv fn read_mapping(s: [u8], line: u64, mut table: Vec<Mapping>, mut count: u64
         let to = target + i
         // Keep identity mappings in standard character tables, but never allow
         // a control file to create an escape, C1 introducer or bidi override.
-        if source != target && to >= 0 && to != 9 && to != 10 &&
+        if source != target && to >= 0 && to != 9 && to != 10 && !direction_mark(to) &&
            skip_control(std.text.from_scalar(to.to_u32()), 0, false, mut style) != 0 {
             fail DecodeError { kind: .UnsafeControl, line }
         }
         table.push(Mapping { source: source + i, target: to })
     }
+}
+
+// The ISO 8859-8 table includes LRM and RLM. Accept the table, but drop
+// these marks during translation just as clean_text does during layout.
+priv fn direction_mark(code: i32) -> bool { code == 0x200e || code == 0x200f }
+
+priv fn push_decoded(mut text: str, code: i32) fails { DecodeError } {
+    if code < 0 { fail DecodeError { kind: .Unmapped } }
+    if direction_mark(code) { return }
+    std.text.push_scalar(mut text, code.to_u32())
+    if text.len() > MAX_INPUT { fail DecodeError { kind: .InputLimit } }
 }
 
 // Stateful FIGlet modes produce font codes. A user-supplied mapping must
@@ -326,9 +343,7 @@ priv fn decode_legacy(input: [u8], mut state: Legacy, stages: [Vec<Mapping>]) ->
             else if key > 255 { fail DecodeError { kind: .Unmapped } }
             else if state.mode is .ShiftJis && key >= 0xa1 { key - 0xa1 + 0xff61 }
             else { key }
-        if code < 0 { fail DecodeError { kind: .Unmapped } }
-        std.text.push_scalar(mut text, code.to_u32())
-        if text.len() > MAX_INPUT { fail DecodeError { kind: .InputLimit } }
+        push_decoded(mut text, code)?
     }
     if state.double || state.once.is_some() { fail DecodeError { kind: .InvalidEncoding } }
     text
@@ -353,7 +368,7 @@ priv fn control_stages(control: [u8], mut encoding: Encoding, mut state: Legacy)
         if at == end || control[at] == '#' { continue }
         let s = control[at..end]
         if line == 1 && std.bytes.eq(s, "flc2a") { continue }
-        if s[0] == 't' || s[0] == '-' || std.text.is_ascii_digit(s[0]) {
+        if s[0] == 't' || s[0] == '\\' || s[0] == '-' || std.text.is_ascii_digit(s[0]) {
             read_mapping(s, line, mut table, mut count)?
         } else if s[0] == 'g' {
             graphic_command(s, line, mut state)?
@@ -432,9 +447,7 @@ pub fn TextDecoder.decode(decoder: TextDecoder, input: [u8]) -> str fails { Deco
             }
             at = end
         } else {
-            if code < 0 { fail DecodeError { kind: .Unmapped } }
-            std.text.push_scalar(mut out, code.to_u32())
-            if out.len() > MAX_INPUT { fail DecodeError { kind: .InputLimit } }
+            push_decoded(mut out, code)?
             at += scalar.len
         }
     }

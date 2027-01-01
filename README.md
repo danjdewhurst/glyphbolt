@@ -105,7 +105,7 @@ Pass the path directly to `banner --font`. Glyphbolt detects ZIP data even in fi
 
 ### Paragraphs and input encodings
 
-Both `text` and `banner` keep input lines separate by default. Use `--paragraphs` to join consecutive nonblank lines with one space before wrapping. It preserves indentation on the first line and ignores spaces and tabs around a join. A blank line starts a new paragraph. A final newline adds no space, including in right-to-left banners.
+Both `text` and `banner` keep input lines separate by default. Use `--paragraphs` to join consecutive nonblank lines with one space before wrapping. It preserves indentation on the first line and ignores spaces and tabs around a join. A blank line starts a new paragraph. Unlike FIGlet’s `-p`, indentation alone does not start one. A final newline adds no space, including in right-to-left banners.
 
 Use `--blank-lines trim` to remove blank rows around the artwork or `squeeze` to also reduce internal gaps to one row. The default is `keep`. This runs after font fitting and before alignment. Use `--vertical full` with an external font to preserve gaps during fitting. Layout limits apply before trimming. Trimming an entirely blank result leaves zero rows unless you request a height.
 
@@ -121,8 +121,8 @@ printf '\223\372\226\173\n' | ./gbolt text --control "$tmp/jp.flc"
 ```
 
 - **Source bytes.** Use `--encoding utf8`, `latin1` or `cp437` for files and pipes. A text argument is always UTF-8. The [table generator](tools/make_control.py) uses Python 3.10+ standard codecs. Choose `hz`, `shift-jis` or `iso-2022-jp` once, then reuse the generated file with `--control`. The last example prints `日本`. Banners need a font with matching glyphs.
-- **Rules.** Use one uncompressed FIGlet control file of up to 256 KiB. Write `t` with Latin-1 literals, escaped character codes or equal-length ranges, or use pairs of decimal, octal or hex numbers. The first match wins. Use `f` to start another translation pass. Limits are eight passes and 65,536 expanded entries in total. The file may start with `flc2a`. Start a comment with `#`.
-- **Encoding commands.** The last of `u` (UTF-8), `h` (HZ), `j` (Shift-JIS), `b` (double-byte) or `g` (ISO 2022 graphic sets) overrides `--encoding`. Map packed and private character codes to Unicode before rendering. The generated Japanese tables exclude vendor extensions such as CP932. Invalid sequences, missing packed-code mappings and rules that introduce terminal or bidirectional controls fail. The decoder supports ISO 2022 designations and shifts, without enforcing every profile's switching rules.
+- **Rules.** Use one uncompressed FIGlet control file of up to 256 KiB. Write `t` with Latin-1 literals, escaped character codes or equal-length ranges, or use pairs of decimal, octal or hex numbers. Glyphbolt also reads adjacent escapes and escaped ranges without a leading `t`, as found in FIGlet’s `upper.flc`. FIGlet 2.2.5 ignores those unprefixed ranges. The first match wins. Use `f` to start another translation pass. Limits are eight passes and 65,536 expanded entries in total. The file may start with `flc2a`. Start a comment with `#`.
+- **Encoding commands.** The last of `u` (UTF-8), `h` (HZ), `j` (Shift-JIS), `b` (double-byte) or `g` (ISO 2022 graphic sets) overrides `--encoding`. Map packed and private character codes to Unicode before rendering. The generated Japanese tables exclude vendor extensions such as CP932. The ISO 8859-8 left-to-right and right-to-left marks are dropped. Invalid sequences, missing packed-code mappings and rules that introduce terminal controls or other bidirectional controls fail. The decoder supports ISO 2022 designations and shifts, without enforcing every profile's switching rules.
 
 ### Blood library
 

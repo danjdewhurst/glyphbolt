@@ -28,6 +28,16 @@ test "first matching rule wins each stage and f starts a new stage" {
     assert decode_text("ABC", .Utf8)? == "ABC"
 }
 
+test "stock FIGlet table conventions allow adjacent escapes and suppress direction marks" {
+    assert decode_text("abc", .Utf8, "t \\97\\65\nt b\\66\nt c C")? == "ABC"
+    assert decode_text("AZ", .Utf8, "t \\0x01\\0x01 \\0x0100")? == "AZ"
+    assert decode_text("αβγ", .Utf8, "\\0x03B1-\\0x03B3 \\0x0391-\\0x0393")? == "ΑΒΓ"
+    let bytes: [u8; 4] = [0xfd, 0xe0, 0xfe, 65]
+    let rules = "0xFD 0x200E\n0xFE 0x200F\n0xE0 0x5D0"
+    assert decode_text(bytes, .Latin1, rules)? == "אA"
+    assert decode_text("abc", .Utf8, "j\n97 0x200E\n98 0x200F")? == "c"
+}
+
 test "translations never change existing terminal payloads or create dangerous controls" {
     let text = "\x1b]52;c;secret\x07\x1b[31mred\x1b[0m"
     let decoded = decode_text(text, .Utf8, "t a-z A-Z\nt ] Z\n")?
@@ -114,6 +124,10 @@ test "FIGlet Shift-JIS and DBCS precedence, double bytes and invalid pairs" {
     assert decode_text(sjis, .Utf8, map)? == "日本ｱ"
     let dbcs: [u8; 2] = [0xb0, 0xb1]
     assert decode_text(dbcs, .Utf8, "b\n0xb0b1 0x41")? == "A"
+    let packed: [u8; 4] = [0xd8, 0xa1, 0xdf, 0xff]
+    assert decode_text(packed, .Utf8, "0xD8A1 0x4e2d\n0xDFFF 0x41\nb")? == "中A"
+    let invalid = try decode_text(packed, .Utf8, "b\n0xd8a1 0xd8a1")
+    assert invalid is .Err(DecodeError { kind: .InvalidControl, line: 2 })
     let truncated = try decode_text(dbcs[..1], .Utf8, "b")
     assert truncated is .Err(DecodeError { kind: .InvalidEncoding, .. })
     let bad: [u8; 2] = [0x81, 0x7f]
