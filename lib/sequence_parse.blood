@@ -82,30 +82,41 @@ priv fn seq_person(mut parser: SeqParser, raw: view str, line: u64) -> u64 fails
     id
 }
 
+// Find the alias keyword before the next statement or comment. Quoted
+// IDs may themselves contain "as", semicolons or percent signs.
+priv fn seq_alias(raw: str, start: u64, line: u64) -> (u64, u64) fails { DiagramError } {
+    let at = start
+    while at < raw.len() {
+        let c = raw.byte(at)
+        if c == ';' || (c == '%' && at + 1 < raw.len() && raw.byte(at + 1) == '%') { break }
+        if c == '"' { at = seq_quote_end(raw, at, line)? }
+        else {
+            let word = at
+            while at < raw.len() && !(raw.byte(at) is ' ' | '\t' | ';') {
+                if raw.byte(at) == '%' && at + 1 < raw.len() && raw.byte(at + 1) == '%' { break }
+                at += 1
+            }
+            if std.bytes.eq_ignore_ascii_case(raw, word, at, "as") {
+                diagram_gap(raw, mut at)
+                return (word, at)
+            }
+        }
+        diagram_gap(raw, mut at)
+    }
+    (raw.len(), raw.len())
+}
+
 priv fn seq_declare(mut parser: SeqParser, raw: str, line: u64, actor: bool, create: bool)
     fails { DiagramError } {
-    let at = 0u64
-    let end = raw.len()
-    while at < raw.len() {
-        if raw.byte(at) == '"' {
-            at = seq_quote_end(raw, at, line)?
-            diagram_gap(raw, mut at)
-            continue
-        }
-        let start = at
-        if seq_keyword(raw, mut at) == "as" {
-            if at == raw.len() { fail diagram_error(line, .Participant) }
-            end = start
-            break
-        }
-    }
+    let (end, at) = seq_alias(raw, 0, line)?
+    if end < raw.len() && at == raw.len() { fail diagram_error(line, .Participant) }
     let count = parser.chart.people.len()
     let id = seq_person(mut parser, raw[..end], line)?
     if create && id != count { fail diagram_error(line, .Lifetime) }
     if parser.chart.people[id].declared || (parser.box.is_some() && id != count) {
         fail diagram_error(line, .Participant)
     }
-    if at < raw.len() { parser.chart.people[id].name = diagram_text(raw[at..], line, true)? }
+    if at < raw.len() { parser.chart.people[id].name = seq_text(raw[at..], line)? }
     parser.chart.people[id].declared = true
     parser.chart.people[id].actor = actor
     if create {
@@ -390,7 +401,7 @@ priv fn seq_statement(mut parser: SeqParser, src: str, line: u64) fails { Diagra
 
 // A heading starts after its keyword and optional tint. Unlike a
 // participant declaration, it does not need an arrow or a colon.
-priv fn seq_label_start(raw: str, start: u64) -> u64 {
+priv fn seq_label_start(raw: str, start: u64, line: u64) -> u64 fails { DiagramError } {
     let at = start
     diagram_gap(raw, mut at)
     let word = at
@@ -399,6 +410,10 @@ priv fn seq_label_start(raw: str, start: u64) -> u64 {
     let tag = std.text.ascii_lower_str(raw[word..at].clone())
     diagram_gap(raw, mut at)
     match tag {
+        "actor" | "participant" | "create" => {
+            let (_, name) = seq_alias(raw, at, line)?
+            name
+        },
         "loop" | "opt" | "alt" | "par" | "critical" | "break" | "else" | "and" | "option" => at,
         "box" | "rect" => {
             let end = at
@@ -416,7 +431,7 @@ priv fn seq_statements(mut parser: SeqParser, raw: str, line: u64) fails { Diagr
     diagram_check(raw, line)?
     let at = 0u64
     let start = 0u64
-    let label = seq_label_start(raw, start)
+    let label = seq_label_start(raw, start, line)?
     while at < raw.len() {
         let b = raw.byte(at)
         if b == '\\' && at + 1 < raw.len() && raw.byte(at + 1) is '\\' | '"' {
@@ -450,7 +465,7 @@ priv fn seq_statements(mut parser: SeqParser, raw: str, line: u64) fails { Diagr
         if b == ';' {
             seq_statement(mut parser, std.text.trim_view(raw[start..at]), line)?
             start = at + 1
-            label = seq_label_start(raw, start)
+            label = seq_label_start(raw, start, line)?
         }
         at += 1
     }

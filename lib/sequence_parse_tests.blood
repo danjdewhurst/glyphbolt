@@ -118,6 +118,20 @@ test "sequence heading punctuation cannot swallow a later message" {
     }
 }
 
+test "sequence alias quotes preserve statement and comment boundaries" {
+    for kind in ["participant", "actor"] {
+        let src = "sequenceDiagram; $kind A as Max\" size"
+        let one = parse_sequence("$src %% unused")?
+        assert one.people[0].name.lines[0] == "Max\" size"
+        let two = parse_sequence("$src; A->>B: \"ok\"")?
+        assert two.message_count() == 1 && two.participant_count() == 2
+        let made = parse_sequence("sequenceDiagram; create $kind \"A; as\" as Max\" size; B->>\"A; as\": ok")?
+        assert made.message_count() == 1 && made.people[0].name.lines[0] == "Max\" size"
+    }
+    let quoted = parse_sequence("sequenceDiagram; participant \"A; as\" AS \"A; %% B\"; \"A; as\"->>C: done")?
+    assert quoted.people[0].name.lines[0] == "A; %% B"
+}
+
 test "quoted sequence IDs protect operators and note delimiters" {
     let src = "sequenceDiagram; participant \"Stage as X\" as Prep; \"Input->Output\" ->> \"Stage as X\": Ready"
     let chart = parse_sequence("$src; \"Stage as X\" ->> \"D, E: F\": Go; Note over \"Input->Output\",\"D, E: F\": Shared")?
