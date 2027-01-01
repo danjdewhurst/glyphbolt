@@ -49,7 +49,14 @@ cmp "$tmp/ridge.txt" benchmarks/image.txt
 - Use `--repeat TEXT` in place of a ramp or preset. The 1–64 printable single-column glyphs repeat in row order. Transparent positions and samples below `--threshold` draw nothing but still advance the pattern. Use `--threshold 0` to keep every visible sample.
 - Use `--symbols match` for lines and silhouettes. Glyphbolt compares a 4×8 sample of each cell with up to 128 shapes. A brightness range below 32 uses a separate `--fill` ramp, default `' .:-=+*#%@'`. Fully visible cells also use this ramp when the nearest shape misses a sparse highlight. Matching supports colour, manual adjustments and automatic contrast. Turn off outlines and dithering.
 - Select shape classes with `--classes ascii,lines,blocks` (the default). The `ascii` class combines `letters`, `digits` and `punctuation`. Use `--exclude` to subtract classes. With `--ascii` the default is just `ascii`. All shape options imply `--symbols match`.
-- To import silhouettes, replace the class options with `--font FILE --glyphs TEXT`. Use a [FIGlet or TOIlet font](banners.md#external-fonts) and 1–64 printable single-column characters, each a single Unicode scalar. Each non-space character must draw ink. Choose a font in a ZIP with `--font-entry NAME`. The source font determines which character matches. The terminal font determines how that character looks.
+- To import silhouettes, replace the class options with `--font FILE --glyphs TEXT`. Supply 1–64 printable single-column characters, each a single Unicode scalar. Each non-space character must draw ink. The source font determines which character matches. The terminal font determines how that character looks.
+- For a [FIGlet or TOIlet font](banners.md#external-fonts), choose a font in a ZIP with `--font-entry NAME`. For TrueType, pass the font file directly. Glyphbolt reads `glyf` outlines from the first face, up to 16 MiB. It uses the advance width and baseline, clips overhangs to the cell and skips hinting. The selected outlines must total fewer than 131,072 line segments, with 16 segments per quadratic curve. CFF, CFF2 and bitmap fonts are unsupported. TrueType is available for image matching only.
+
+Try the [small test font](../tests/images/shapes.ttf) or substitute a local monospace font. The fixture contains original shapes under the [MIT licence](../LICENSE). It is for testing without installation.
+
+```sh
+./gbolt image examples/ridge.png --width 64 --font tests/images/shapes.ttf --glyphs ' .AILORT' --colour 256
+```
 
 ## Image contrast, outlines and dithering
 

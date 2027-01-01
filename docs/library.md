@@ -45,7 +45,7 @@ let words = pixels.to_grid(width: 72, symbols: .Repeat("Glyphbolt"), threshold: 
 
 Choose [image colours](images.md#choosing-colours) before sampling. Then encode the same grid with `.Ansi` (16 colours), `.Indexed` (256), `.Truecolour` or `.Plain`. The optional second argument to `to_text` defaults to `.Rgb`. It affects only 16- and 256-colour output.
 
-Prepare [shapes](../lib/image_shapes.blood) once for repeated conversions. For a parsed font, call `glyphbolt.ImageShapes.from_font(font, "ABCD")?`. The set owns its masks. You can release the font before rendering.
+Prepare [shapes](../lib/image_shapes.blood) once for repeated conversions. For a parsed FIGlet or TOIlet font, call `glyphbolt.ImageShapes.from_font(font, "ABCD")?`. For [TrueType outlines](images.md#shape-matching-and-repeated-text), pass the font bytes to `glyphbolt.ImageShapes.from_truetype(bytes, " .AILORT")?`. It reports `ShapeFontError` for invalid data, unsupported outlines, resource limits or an unusable glyph selection. The set owns its masks. You can release the font before rendering.
 
 ## Reusing fonts and rendering asynchronously
 

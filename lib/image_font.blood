@@ -1,0 +1,150 @@
+namespace glyphbolt
+
+@derive(Copy, Eq)
+pub enum ShapeFontError { Invalid, Unsupported, Limit, Glyphs }
+
+// Sample each of the 4×8 mask cells at 8×8 subpixel centres. Each edge
+// deposits signed crossings. A prefix sum then applies the nonzero winding
+// rule, including holes and overlapping contours in composite glyphs.
+@derive(Copy)
+priv struct MaskPoint { x: f64 = 0.0, y: f64 = 0.0 }
+
+priv struct MaskSink {
+    delta: Vec<i32> = Vec.filled<i32>(2048, 0)
+    origin: f64 = 0.0
+    ascent: f64
+    sx: f64 = 0.0
+    sy: f64
+    start: MaskPoint = .{}
+    point: MaskPoint = .{}
+    remaining: u64 = 131072 // Shared across the entire alphabet.
+}
+
+priv fn mask_point(sink: MaskSink, x: f32, y: f32) -> MaskPoint {
+    MaskPoint { x: (x.to_f64() - sink.origin) * sink.sx, y: (sink.ascent - y.to_f64()) * sink.sy }
+}
+
+// Clip to the sampled cell before converting a coordinate to an index.
+priv fn mask_index(p: f64, limit: u64) -> u64 {
+    if p <= 0.5 { return 0 }
+    if p >= limit.to_f64() { return limit }
+    (p - 0.5).ceil().to_u64()
+}
+
+priv fn mask_line(mut sink: MaskSink, end: MaskPoint) {
+    if sink.remaining == 0 { return }
+    sink.remaining -= 1
+    let a = sink.point
+    sink.point = end
+    let b = end
+    if a.y == b.y { return }
+    let sign = if a.y < b.y { 1i32 } else { -1i32 }
+    if sign < 0 { b = a; a = end }
+    for y in mask_index(a.y, 64)..mask_index(b.y, 64) {
+        let t = (y.to_f64() + 0.5 - a.y) / (b.y - a.y)
+        let x = mask_index(a.x + t * (b.x - a.x), 32)
+        if x < 32 { sink.delta[y * 32 + x] += sign }
+    }
+}
+
+impl text.font.OutlineSink for MaskSink {
+    fn move_to(mut sink: MaskSink, x: f32, y: f32) {
+        sink.start = mask_point(sink, x, y)
+        sink.point = sink.start
+    }
+    fn line_to(mut sink: MaskSink, x: f32, y: f32) {
+        let end = mask_point(sink, x, y)
+        mask_line(mut sink, end)
+    }
+    fn quad_to(mut sink: MaskSink, cx: f32, cy: f32, x: f32, y: f32) {
+        let a = sink.point
+        let b = mask_point(sink, cx, cy)
+        let c = mask_point(sink, x, y)
+        // Fixed subdivisions bound work even on extreme control points.
+        for i in 1u64..17 {
+            if sink.remaining == 0 { return }
+            let t = i.to_f64() / 16.0
+            let u = 1.0 - t
+            mask_line(mut sink, MaskPoint {
+                x: u * u * a.x + 2.0 * t * u * b.x + t * t * c.x,
+                y: u * u * a.y + 2.0 * t * u * b.y + t * t * c.y,
+            })
+        }
+    }
+    fn cubic_to(mut sink: MaskSink, _a: f32, _b: f32, _c: f32, _d: f32, _x: f32, _y: f32) {
+        // TrueType outlines are quadratic.
+        sink.remaining = 0
+    }
+    fn close(mut sink: MaskSink) {
+        let start = sink.start
+        mask_line(mut sink, start)
+    }
+}
+
+priv fn mask_coverage(mut sink: MaskSink) -> u32 {
+    let areas = [0u64; 32]
+    for y in 0u64..64 {
+        let winding = 0i32
+        for x in 0u64..32 {
+            let i = y * 32 + x
+            winding += sink.delta[i]
+            sink.delta[i] = 0
+            if winding != 0 { areas[y / 8 * 4 + x / 8] += 1 }
+        }
+    }
+    shape_mask(areas)
+}
+
+priv fn shape_font_error(error: text.font.Error) -> ShapeFontError {
+    match error.kind {
+        .LimitExceeded => .Limit,
+        .UnsupportedOutline | .UnsupportedVariation => .Unsupported,
+        _ => .Invalid,
+    }
+}
+
+/// Import TrueType silhouettes from a standalone font or the first face
+/// in a collection. Position each outline by its bearing, advance and
+/// baseline. The returned shapes own their masks and retain no font bytes.
+pub fn ImageShapes.from_truetype(data: [u8], characters: str) -> ImageShapes fails { ShapeFontError } {
+    if data.len() > MAX_FONT_ZIP_BYTES { fail .Limit }
+    let codes = shape_codes(characters) ?? fail .Glyphs
+    let face = text.font.Face.from_bytes(data) catch { e => fail shape_font_error(e) }
+    if !(face.outline_format() is .TrueType) { fail .Unsupported }
+    let metrics = face.metrics()
+    let height = metrics.ascent - metrics.descent
+    if height <= 0 { fail .Invalid }
+    // USE_MY_METRICS can redirect left_side_bearing to a component.
+    // Pair the stored bounds with the same glyph's own hmtx bearing,
+    // including any accent extending to the left of the base letter.
+    let .Some(hhea) = face.table_bytes(text.font.Tag.from_bytes(b"hhea")) else { fail .Invalid }
+    let .Some(hmtx) = face.table_bytes(text.font.Tag.from_bytes(b"hmtx")) else { fail .Invalid }
+    if hhea.len() < 36 { fail .Invalid }
+    let advances = std.bytes.load_u16_be(hhea, 34).to_u64()
+    if advances == 0 || advances > face.glyph_count().to_u64() { fail .Invalid }
+    let sink = MaskSink { ascent: metrics.ascent.to_f64(), sy: 64.0 / height.to_f64() }
+    let scratch = text.font.Scratch.new()
+    let set = ImageShapes {}
+    for code in codes {
+        let .Some(id) = face.glyph_id(code) else { fail .Glyphs }
+        if id == text.font.GlyphId.NOTDEF { fail .Glyphs }
+        let width = face.advance_width(id)
+        if width == 0 { fail .Invalid }
+        let bounds = face.glyph_bounds(id) catch { e => fail shape_font_error(e) }
+        let mask = 0u32
+        if bounds is .Some(box) {
+            // Advances stop after numberOfHMetrics. Bearings continue.
+            let index = id.to_u32().to_u64()
+            let offset = 2 * (index + std.num.min(index + 1, advances))
+            if offset + 2 > hmtx.len() { fail .Invalid }
+            sink.origin = box.x_min.to_f64() - std.bytes.load_i16_be(hmtx, offset).to_f64()
+            sink.sx = 32.0 / width.to_f64()
+            face.outline_into(id, mut scratch, mut sink) catch { e => fail shape_font_error(e) }
+            if sink.remaining == 0 { fail .Limit }
+            mask = mask_coverage(mut sink)
+        }
+        if (mask == 0) != (code == 32) { fail .Glyphs }
+        set.glyphs.push(ShapeGlyph { code, mask })
+    }
+    move set
+}

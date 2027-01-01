@@ -55,3 +55,40 @@ priv fn check_shape_options(mut req: Request) fails { Usage } {
     if !req.shapes.fill.is_empty() { set.fill = req.shapes.fill.clone() }
     req.image.symbols = .Match(move set)
 }
+
+// A single bounded read keeps detection, validation and import on the
+// same bytes. ZIP font selection is shared with the banner command.
+priv fn load_image_shapes(path: str, entry: str, glyphs: str) -> glyphbolt.ImageShapes
+    needs { std.sys.Fs } fails { FontFailure, Usage, std.sys.IoError } {
+    let data = std.sys.Fs.read_regular_bounded(path, glyphbolt.MAX_FONT_ZIP_BYTES) catch {
+        std.sys.IoError { kind: .Invalid, .. } => fail FontFailure {
+            message: "Use a regular FIGlet or TOIlet file up to 1 MiB, or a TrueType or ZIP file up to 16 MiB.",
+        },
+        _ => ?
+    }
+    if data.len() >= 4 {
+        let tag = std.bytes.load_u32_be(data.view_of(), 0)
+        // TrueType 1.0, true, ttcf and OTTO.
+        if tag is 0x00010000 | 0x74727565 | 0x74746366 | 0x4f54544f {
+            if !entry.is_empty() {
+                fail FontFailure { code: "font_selection", message: "--font-entry requires a ZIP font." }
+            }
+            return glyphbolt.ImageShapes.from_truetype(data.view_of(), glyphs) catch {
+                glyphbolt.ShapeFontError.Glyphs => fail Usage {
+                    message: "Choose 1 to 64 single-column characters drawn by the font.",
+                },
+                glyphbolt.ShapeFontError.Limit => fail FontFailure {
+                    message: "Outline font exceeds size or complexity limits. Choose fewer or simpler glyphs.",
+                },
+                glyphbolt.ShapeFontError.Unsupported => fail FontFailure {
+                    message: "Use TrueType glyf outlines. CFF, CFF2 and bitmap fonts are unsupported.",
+                },
+                glyphbolt.ShapeFontError.Invalid => fail FontFailure { message: "Invalid TrueType font or glyph." },
+            }
+        }
+    }
+    let font = single_font(unpack_fonts(move data, path, .File, entry)?)?
+    glyphbolt.ImageShapes.from_font(font, glyphs) ?? fail Usage {
+        message: "Use --glyphs with 1 to 64 printable single-column characters drawn by the font.",
+    }
+}

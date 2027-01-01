@@ -28,6 +28,21 @@ class PerformanceTests(unittest.TestCase):
             self.assertEqual(comparable_builds(paths, "keycaps.txt", "sample.tlf"),
                              {"candidate": paths["candidate"]})
 
+    def test_matching_compares_both_the_font_and_the_image(self):
+        with tempfile.TemporaryDirectory() as folder:
+            paths = {}
+            for name in ("base", "candidate"):
+                root = Path(folder) / name
+                (root / "benchmarks").mkdir(parents=True)
+                (root / "benchmarks/truetype.txt").touch()
+                (root / "image").write_bytes(b"png")
+                (root / "font").write_bytes(b"ttf")
+                paths[name] = root / "glyphbolt"
+            args = (paths, "truetype.txt", "image", "font")
+            self.assertEqual(comparable_builds(*args), paths)
+            (paths["base"].parent / "font").write_bytes(b"different")
+            self.assertEqual(comparable_builds(*args), {"candidate": paths["candidate"]})
+
     def test_summary(self):
         result = summarize([(n, 100) for n in range(1, 21)], 2048)
         self.assertEqual(result, dict(median_ms=10.5, p95_ms=19, rss_kib=100, binary_kib=2))

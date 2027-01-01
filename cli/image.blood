@@ -39,10 +39,7 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
     if opts.colour is .Plain { options.palette = .Plain }
     else if req.auto_symbols { options.symbols = .Half }
     if !req.font.is_empty() {
-        let font = load_font(req.font, req.entry)?
-        let set = glyphbolt.ImageShapes.from_font(font, req.shapes.glyphs) ?? fail Usage {
-            message: "Use --glyphs with 1 to 64 printable single-column characters drawn by the font.",
-        }
+        let set = load_image_shapes(req.font, req.entry, req.shapes.glyphs)?
         if !req.shapes.fill.is_empty() { set.fill = req.shapes.fill.clone() }
         options.symbols = .Match(move set)
     }
@@ -112,7 +109,9 @@ Shape matching (these options select --symbols match):
                       ascii with --ascii. Match 4x8 shapes without outlines
                       or active dithering.
   --exclude LIST      Remove classes after combining (default none).
-  --font FILE         Use a FIGlet, TOIlet or ZIP font instead of classes.
+  --font FILE         Use a FIGlet, TOIlet, ZIP or TrueType font instead of
+                      classes. TrueType uses glyf outlines, up to 16 MiB.
+                      Collections use the first face. No CFF outlines.
   --font-entry NAME   Select a file in a multi-font ZIP.
   --glyphs TEXT       Required with --font. Use 1-64 single-column characters.
   --fill TEXT         Use a separate ramp for low contrast (default ' .:-=+*#%@').
@@ -161,6 +160,7 @@ Examples:
   gbolt image examples/ridge.png --symbols braille --outline 12:32
   gbolt image examples/ridge.png --ramp ' @' --dither diffusion
   gbolt image examples/ridge.png --classes ascii,lines --exclude digits
+  gbolt image examples/ridge.png --font tests/images/shapes.ttf --glyphs ' .AILORT'
   gbolt image examples/ridge.png --repeat Glyphbolt --threshold 90
   gbolt image examples/ridge.png --palette amber --colour 16 --quantise din99d
 "

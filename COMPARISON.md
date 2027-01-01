@@ -158,7 +158,7 @@ TOIlet can crop all four margins and apply a border. The pyfiglet option strips 
 | Built-in character set presets | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Combine or subtract symbol classes | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Independent fill symbols for gradients | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Import glyph shapes from fonts at runtime | ◐ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Import glyph shapes from fonts at runtime | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Repeat supplied text across the image | ✓ | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Braille dot rendering | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
 | Adjustable Braille dot threshold | ✓ | ✗ | ✓ | ✗ | ✗ | ✗ |
@@ -174,7 +174,7 @@ TOIlet can crop all four margins and apply a border. The pyfiglet option strips 
 | Reverse brightness or adapt to a light background | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Flip horizontally or vertically | ✓ | ✗ | ✓ | ✓ | ✗ | ✗ |
 
-Runtime shape import supports up to 64 characters from FIGlet and TOIlet fonts. Outline fonts are pending. The terminal needs glyphs for the chosen [symbols](docs/images.md#shape-matching-and-repeated-text).
+Runtime shape import supports up to 64 characters from FIGlet, TOIlet and TrueType fonts. Glyphbolt reads `glyf` outlines from the first face, without CFF or CFF2 support. The terminal needs glyphs for the chosen [symbols](docs/images.md#shape-matching-and-repeated-text).
 
 For custom character sets, bloodscii reduces text to printable ASCII. Bloodascii indexes bytes and AIC uses byte offsets, so use ASCII for reliable results in both.
 
