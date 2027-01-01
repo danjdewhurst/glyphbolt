@@ -98,11 +98,21 @@ Take the first frame or page, the largest icon or the top mip level.
   --matte '#RRGGBB'   Blend partial alpha over black or white with --invert.
   --brightness N      Add -255 to 255 after contrast (default 0).
   --contrast N        Scale contrast around mid-grey (0-400%, default 100).
+  --auto-contrast     Stretch visible tones from the 1st to 99th percentile.
   --invert            Reverse the brightness ramp for light backgrounds.
   --flip-x / --flip-y Mirror left to right or top to bottom.
   --palette NAME      rgb (default) or greyscale for colour output.
   --colour MODE       auto (plain when redirected), none, 256 or rgb.
   --no-colour         Same as --colour none.
+
+  --outline N         Draw Sobel edges at contrast N (1-255). Use LOW:HIGH
+                      to keep faint edges linked to strong ones (default off).
+  --dither MODE       none (default), ordered, diffusion or noise. Active
+                      dithering defaults to an ASCII ramp. Dither half blocks
+                      and shades in plain output only.
+  --grain N           Dither tile size or diffusion spacing (1-16, default 1).
+  --intensity N       Dither strength (0-100%, default 100). Zero disables it.
+  --seed N            Unsigned 64-bit seed for --dither noise (default 0).
 
   --output FILE       Save plain text or forced ANSI instead of printing.
   --overwrite         Allow replacing a different regular file.
@@ -116,5 +126,7 @@ Examples:
   gbolt image examples/ridge.png --width 40 --ascii --no-colour
   glyphbolt image --width 80 --symbols half --colour rgb < examples/ridge.png
   gbolt image examples/ridge.png --symbols braille --threshold 96
+  gbolt image examples/ridge.png --symbols braille --outline 12:32
+  gbolt image examples/ridge.png --ramp ' @' --dither diffusion
 "
 }

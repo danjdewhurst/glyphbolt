@@ -1,0 +1,63 @@
+namespace glyphbolt
+
+// Bin visible, area-sampled luminance. Discard one percent at each end
+// so a few black or white specks cannot flatten the rest of the picture.
+// An empty table means no correction, including for a uniform image.
+priv fn image_tones(src: view PixelImage, opts: ImageOptions, mut plan: ImageSampler) -> Vec<u8> {
+    let bins = Vec.filled<u64>(256, 0)
+    let row = Vec.filled<ImageSample>(plan.width, .{})
+    let count = 0u64
+    for y in 0..plan.height {
+        sample_row(src, opts, mut plan, y, mut row, 0)
+        for point in row {
+            if !point.visible { continue }
+            let v = if opts.invert { 255 - point.level } else { point.level }
+            bins[v.to_u64()] += 1
+            count += 1
+        }
+    }
+    if count == 0 { return [] }
+    let low = 0u64
+    let high = 255u64
+    let skip = count / 100
+    while low < high && bins[low] <= skip { skip -= bins[low]; low += 1 }
+    skip = count / 100
+    while high > low && bins[high] <= skip { skip -= bins[high]; high -= 1 }
+    if low == high || (low == 0 && high == 255) { return [] }
+    let tones = Vec.filled<u8>(256, 0)
+    for i in low..256 {
+        let span = high - low
+        tones[i] = std.num.min(255, ((i - low) * 255 + span / 2) / span).to_u8()
+    }
+    move tones
+}
+
+// Move all channels the same fraction towards black or white. Stretching
+// the three channels independently would change the image's colour balance.
+priv fn tone_channel(c: u8, old: u8, target: u8) -> u8 {
+    let v = c.to_u32()
+    let a = old.to_u32()
+    let b = target.to_u32()
+    if b < a { return ((v * b + a / 2) / a).to_u8() }
+    if b > a { return (255 - ((255 - v) * (255 - b) + (255 - a) / 2) / (255 - a)).to_u8() }
+    c
+}
+
+priv fn tone_row(src: view PixelImage, opts: ImageOptions, mut plan: ImageSampler,
+                 y: u64, mut band: Vec<ImageSample>, offset: u64, tones: [u8]) {
+    sample_row(src, opts, mut plan, y, mut band, offset)
+    if tones.is_empty() { return }
+    for i in offset..offset + plan.width {
+        let point = band[i]
+        if !point.visible { continue }
+        let old = if opts.invert { 255 - point.level } else { point.level }
+        let target = tones[old.to_u64()]
+        point.level = if opts.invert { 255 - target } else { target }
+        if !(opts.palette is .Plain) {
+            point.r = tone_channel(point.r, old, target)
+            point.g = tone_channel(point.g, old, target)
+            point.b = tone_channel(point.b, old, target)
+        }
+        band[i] = point
+    }
+}

@@ -58,7 +58,7 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 - [x] Map brightness to presets or custom characters. Render Braille with a configurable threshold. [77–79, 84–85]
 - [ ] Add glyph shape matching, symbol classes, fill symbols, runtime fonts and repeated text. Extend block symbols with sextant and octant shapes. [76, 80–83, 86]
 - [x] Adjust brightness and contrast independently, reverse the ramp and flip images. [93, 95–96]
-- [ ] Add ordered, error diffusion and noise dithering with grain and intensity controls. Implement outlines, hysteresis and histogram stretching. [87–92, 94]
+- [x] Add ordered, error diffusion and noise dithering with grain and intensity controls. Implement outlines, hysteresis and histogram stretching. [87–92, 94]
 - [x] Support indexed and RGB output, sampled cell backgrounds, plain text, greyscale and adjustable transparency. [97, 99, 101–102, 106]
 - [ ] Add basic ANSI, fixed foregrounds, tinted palettes, median sampling and selectable quantisation. [98, 100, 103–105]
 - [x] Size by width, height or both. Support stretching and cell aspect ratios. [107–111]

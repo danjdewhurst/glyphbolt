@@ -174,6 +174,9 @@ Run `gbolt image FILE` or pipe an image to `gbolt image`. Try the original [Ridg
 ./glyphbolt image --width 80 --symbols half --colour rgb < examples/ridge.png
 ./gbolt image examples/ridge.png --width 80 --symbols braille --threshold 96
 ./gbolt image examples/ridge.png --width 80 --ramp ' .:+#@' --contrast 130
+./gbolt image examples/ridge.png --width 72 --symbols braille --outline 12:32
+./gbolt image examples/ridge.png --width 72 --ramp ' @' --dither diffusion
+./gbolt image examples/ridge.png --width 80 --ascii --auto-contrast --dither noise --seed 42
 tmp=$(mktemp -d)
 ./gbolt image examples/ridge.png --width 80 --output "$tmp/ridge.txt"
 cmp "$tmp/ridge.txt" benchmarks/image.txt
@@ -187,6 +190,16 @@ cmp "$tmp/ridge.txt" benchmarks/image.txt
 - **Colour.** With colour enabled, the default `half` uses two colours per cell. `blocks` uses a solid block per sample. Force `--colour rgb` or `--colour 256` to save ANSI. Use `--palette greyscale` for grey tones. `--invert` reverses brightness for character and dot selection. It preserves RGB colours. Use `--flip-x` and `--flip-y` to mirror the image.
 - **Sampling.** Each sample averages its source area with alpha weighting, using the encoded channel values. Fully transparent pixels contribute no colour. `--alpha-threshold` skips samples below a specified opacity (0–255, default 1). Zero opacity always stays blank. `--matte '#RRGGBB'` sets the background for partial opacity. It defaults to black or white with `--invert`. Set `--contrast` from 0 to 400 percent around mid-grey (default 100), then add `--brightness` from −255 to 255 (default 0).
 - **Limits.** Read up to 16 MiB of encoded data. Allow 16,384 pixels per side and 16,777,216 pixels in total. Off-spec, truncated and excessively complex files can fail. The [grid limits](#cli-behaviour) apply to the output. Use a smaller bounding box for an extreme aspect ratio. Run `gbolt image --help` for the full command.
+
+#### Image contrast, outlines and dithering
+
+All three effects are off by default. They run in this order.
+
+1. `--auto-contrast` stretches the visible brightness range after manual adjustments. It ignores the darkest and lightest 1% of samples when finding the range. Uniform images stay unchanged.
+2. `--outline 32` traces the strongest part of each Sobel edge. Use `--outline 12:32` to keep weaker edges only where they connect to strong ones. Both thresholds are 1–255, low first. Edges use a 2×4 sample grid per cell, so Braille shows the finest detail. Outlines are monochrome. With ANSI output, `--invert` draws dark edges for a light background.
+3. `--dither ordered` uses a repeating 4×4 pattern. `diffusion` spreads the error to neighbouring samples with alternating scan directions. `noise` uses an unsigned 64-bit `--seed` (default 0). Choose `--grain` from 1 to 16 for the tile size or diffusion spacing in samples (default 1). Set `--intensity` from 0 to 100 percent (default 100). Zero disables dithering.
+
+Active dithering defaults to the ASCII ramp even on a colour terminal. It changes symbol selection and keeps sample colours. For shaded or half blocks, use `--no-colour` with dithering. For colour output, try a short ramp or Braille.
 
 #### Supported image profiles
 
@@ -233,6 +246,8 @@ Decode image bytes with [`decode_image`](lib/image_decode.blood) or use `decode_
 let pixels = glyphbolt.decode_image(bytes)?
 let plain = pixels.to_grid(width: 80)?.to_text(.Plain)
 let colour = pixels.to_grid(width: 80, symbols: .Half, palette: .Rgb)?.to_text(.Indexed)
+let edges = pixels.to_grid(width: 72, symbols: .Braille, outline: .Hysteresis { low: 12, high: 32 })?.to_text(.Plain)
+let dots = pixels.to_grid(width: 80, dither: .Noise(42), auto_contrast: true)?.to_text(.Plain)
 ```
 
 #### Reusing fonts and rendering asynchronously
@@ -425,14 +440,14 @@ TOIlet can crop all four margins and apply a border. The pyfiglet option strips 
 | Braille dot rendering | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
 | Adjustable Braille dot threshold | ✓ | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Block, sextant and octant symbol sets | ◐ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Ordered dithering | ✗ | ✓ | ✗ | ✗ | ✓ | ✗ |
-| Error diffusion dithering | ✗ | ✓ | ✓ | ✗ | ✗ | ✗ |
-| Noise dithering | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Dither grain size and intensity controls | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Outline extraction | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
-| Hysteresis filter for outlines | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| Ordered dithering | ✓ | ✓ | ✗ | ✗ | ✓ | ✗ |
+| Error diffusion dithering | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Noise dithering | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Dither grain size and intensity controls | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Outline extraction | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| Hysteresis filter for outlines | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | Adjust brightness and contrast independently | ✓ | ✗ | ✗ | ✗ | ✓ | ✗ |
-| Stretch contrast automatically using a histogram | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
+| Stretch contrast automatically using a histogram | ✓ | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Reverse brightness or adapt to a light background | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Flip horizontally or vertically | ✓ | ✗ | ✓ | ✓ | ✗ | ✗ |
 

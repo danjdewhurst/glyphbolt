@@ -1,0 +1,86 @@
+namespace glyphbolt
+
+/// Dither glyph brightness, leaving the original sample colour intact.
+/// Grain sets the tile size in samples, or the spacing of diffusion lanes.
+/// Intensity is a percentage. Noise is stable for a given seed and size.
+@derive(Copy, Eq)
+pub enum ImageDither { None, Ordered, Diffusion, Noise { seed: u64 } }
+
+priv fn use_dither(opts: ImageOptions) -> bool {
+    opts.intensity > 0 && !(opts.dither is .None)
+}
+
+priv fn check_effects(opts: ImageOptions) fails { ImageRenderError } {
+    if opts.grain == 0 || opts.grain > 16 || opts.intensity > 100 { fail .InvalidDither }
+    if use_dither(opts) && opts.symbols is .Blocks | .Half && !(opts.palette is .Plain) {
+        fail .InvalidDither
+    }
+    if opts.outline is .Sobel(0) { fail .InvalidOutline }
+    if opts.outline is .Hysteresis { low, high } && (low == 0 || low > high) { fail .InvalidOutline }
+}
+
+priv const BAYER: [i32; 16] = [
+     0,  8,  2, 10,
+    12,  4, 14,  6,
+     3, 11,  1,  9,
+    15,  7, 13,  5,
+]
+
+// Serpentine Floyd–Steinberg. Keep two banks of 'grain' error rows,
+// storing 1/256 of a brightness unit. A transparent sample absorbs error
+// and cannot pass colour or quantization noise into the next region.
+priv fn diffuse(mut band: Vec<ImageSample>, offset: u64, width: u64, y: u64,
+                steps: i32, opts: ImageOptions, mut errors: Vec<i32>) {
+    let grain = opts.grain.to_u64()
+    let reverse = (y / grain) % 2 != 0
+    let current = (y % (2 * grain)) * width
+    let below = ((y + grain) % (2 * grain)) * width
+    let binary = opts.symbols is .Half | .Braille
+    for i in 0..width {
+        let x = if reverse { width - 1 - i } else { i }
+        let incoming = errors[current + x]
+        errors[current + x] = 0
+        if !band[offset + x].visible { continue }
+        let v = std.num.clamp(band[offset + x].level.to_i32() * 256 + incoming, 0, 65280)
+        let q = if binary {
+            if v >= opts.threshold.to_i32() * 256 { 1i32 } else { 0i32 }
+        } else { (v * steps + 32640) / 65280 }
+        band[offset + x].level = ((q * 255 + steps / 2) / steps).to_u8()
+        let delta = (v - q * 65280 / steps) * opts.intensity.to_i32() / 1600
+        errors[below + x] += 5 * delta
+        if i + grain < width {
+            let next = if reverse { x - grain } else { x + grain }
+            errors[current + next] += 7 * delta
+            errors[below + next] += delta
+        }
+        if i >= grain {
+            let previous = if reverse { x + grain } else { x - grain }
+            errors[below + previous] += 3 * delta
+        }
+    }
+}
+
+priv fn dither_row(mut band: Vec<ImageSample>, offset: u64, width: u64, y: u64,
+                   ramp_size: u64, opts: ImageOptions, mut errors: Vec<i32>) {
+    let steps = std.num.max(2, ramp_size).to_i32() - 1
+    if opts.dither is .Diffusion {
+        return diffuse(mut band, offset, width, y, steps, opts, mut errors)
+    }
+    let grain = opts.grain.to_u64()
+    let row = y / grain
+    for x in 0..width {
+        if !band[offset + x].visible { continue }
+        let column = x / grain
+        // Centre each distribution on zero with a full-strength span of
+        // one ramp interval. Coordinates keep noise independent of holes.
+        let bias = if opts.dither is .Noise(seed) {
+            let word = std.rand.splitmix_word(seed, row * width + column)
+            255 - 2 * (word >> 56).to_i32()
+        } else {
+            (15 - 2 * BAYER[(row % 4) * 4 + column % 4]) * 16
+        }
+        let adjustment = bias * 255 * opts.intensity.to_i32() / (51200 * steps)
+        let level = band[offset + x].level.to_i32() + adjustment
+        band[offset + x].level = std.num.clamp(level, 0, 255).to_u8()
+    }
+}

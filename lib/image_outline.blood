@@ -1,0 +1,136 @@
+namespace glyphbolt
+
+/// Keep local Sobel maxima, optionally requiring weak edges to connect
+/// to a strong edge along one of eight neighbouring samples.
+@derive(Copy, Eq)
+pub enum ImageOutline { None, Sobel { threshold: u8 }, Hysteresis { low: u8, high: u8 } }
+
+// Directions use the positions of a 3×3 neighbourhood, in row order.
+// Four is the centre. Eight minus a direction gives its opposite.
+priv fn edge_neighbour(at: u64, width: u64, height: u64, direction: u8) -> Option<u64> {
+    let x = at % width + (direction % 3).to_u64()
+    let y = at / width + (direction / 3).to_u64()
+    if x == 0 || x > width || y == 0 || y > height { return .None }
+    .Some((y - 1) * width + x - 1)
+}
+
+@derive(Copy)
+priv struct EdgeGradient { strength: u32 = 0, direction: u8 = 4 }
+
+priv fn sobel(pixels: [ImageSample], w: u64, h: u64, x: u64, y: u64, invert: bool) -> EdgeGradient {
+    // Extend at image boundaries. A transparent neighbour outlines only
+    // the visible side of the silhouette, regardless of its hidden RGB.
+    let top = (if y == 0 { 0 } else { y - 1 }) % 3 * w
+    let centre = y % 3 * w
+    let bottom = std.num.min(y + 1, h - 1) % 3 * w
+    let left = if x == 0 { 0u64 } else { x - 1 }
+    let right = std.num.min(x + 1, w - 1)
+    if !pixels[centre + x].visible { return .{} }
+    if !pixels[centre + left].visible || !pixels[centre + right].visible ||
+       !pixels[top + x].visible || !pixels[bottom + x].visible {
+        return EdgeGradient { strength: 1020 * 1020 }
+    }
+    let middle = pixels[centre + x].level
+    let a = if pixels[top + left].visible { pixels[top + left].level } else { middle }
+    let b = if pixels[top + right].visible { pixels[top + right].level } else { middle }
+    let c = if pixels[bottom + left].visible { pixels[bottom + left].level } else { middle }
+    let d = if pixels[bottom + right].visible { pixels[bottom + right].level } else { middle }
+    let diagonal = d.to_i32() - a.to_i32()
+    let other = b.to_i32() - c.to_i32()
+    let gx = diagonal + other + 2 * (pixels[centre + right].level.to_i32() - pixels[centre + left].level.to_i32())
+    let gy = diagonal - other + 2 * (pixels[bottom + x].level.to_i32() - pixels[top + x].level.to_i32())
+    let ax = if gx < 0 { -gx } else { gx }
+    let ay = if gy < 0 { -gy } else { gy }
+    // Squared magnitudes preserve the exact ordering without square roots.
+    // Quantize the normal to multiples of 45° (tan 22.5° is about 0.414).
+    let strength = (gx * gx + gy * gy).to_u32()
+    let dx = if ax * 1000 < 414 * ay { 1u8 } else if (gx < 0) != invert { 0 } else { 2 }
+    let dy = if ay * 1000 < 414 * ax { 1u8 } else if (gy < 0) != invert { 0 } else { 2 }
+    EdgeGradient { strength, direction: dy * 3 + dx }
+}
+
+priv fn edge_peak(gradients: [EdgeGradient], at: u64, w: u64, h: u64, low: u32, high: u32) -> u8 {
+    let edge = gradients[at % gradients.len()]
+    if edge.strength < low { return 0 }
+    // Break ties on the brighter side, so a step leaves a single contour.
+    if edge.direction != 4 {
+        if edge_neighbour(at, w, h, edge.direction) is .Some(next) &&
+           gradients[next % gradients.len()].strength >= edge.strength { return 0 }
+        if edge_neighbour(at, w, h, 8 - edge.direction) is .Some(prev) &&
+           gradients[prev % gradients.len()].strength > edge.strength { return 0 }
+    }
+    if edge.strength >= high { 2 } else { 1 }
+}
+
+// Follow weak neighbours from each strong edge without recursion or a
+// second full-frame queue. Use the mask itself to remember the path back.
+// 0 = absent, 1 = weak, 2 = strong, 3 = linked, 4..12 = parent direction.
+priv fn link_edges(mut mask: Vec<u8>, w: u64, h: u64) {
+    for start in 0..mask.len() {
+        if mask[start] != 2 { continue }
+        let at = start
+        loop {
+            let previous = at
+            for direction in 0u8..9 {
+                let .Some(next) = edge_neighbour(at, w, h, direction) else { continue }
+                if mask[next] != 1 { continue }
+                mask[next] = 4 + (8 - direction)
+                at = next
+                break
+            }
+            if at != previous { continue }
+            let state = mask[at]
+            mask[at] = 3
+            if at == start { break }
+            at = edge_neighbour(at, w, h, state - 4) ?? break
+        }
+    }
+}
+
+priv fn outline_mask(src: view PixelImage, opts: ImageOptions, mut plan: ImageSampler, tones: [u8]) -> Vec<u8> {
+    let (low, high) = match opts.outline {
+        .None => return [],
+        .Sobel(t) => (t, t),
+        .Hysteresis { low, high } => (low, high),
+    }
+    // A straight step of contrast C has Sobel response 4C.
+    let weak = 16 * low.to_u32() * low.to_u32()
+    let strong = 16 * high.to_u32() * high.to_u32()
+    let w = plan.width
+    let h = plan.height
+    let mask = Vec.filled<u8>(w * h, 0)
+    let pixels = Vec.filled<ImageSample>(w * 3, .{})
+    let gradients = Vec.filled<EdgeGradient>(w * 3, .{})
+    // With row y available, row y-1 has a full Sobel neighbourhood and
+    // row y-2 has both neighbours for non-maximum suppression.
+    for y in 0..h + 2 {
+        if y < h { tone_row(src, opts, mut plan, y, mut pixels, y % 3 * w, tones) }
+        if y > 0 && y <= h {
+            let offset = (y - 1) % 3 * w
+            for x in 0..w { gradients[offset + x] = sobel(pixels, w, h, x, y - 1, opts.invert) }
+        }
+        if y >= 2 {
+            let offset = (y - 2) * w
+            for x in 0..w { mask[offset + x] = edge_peak(gradients, offset + x, w, h, weak, strong) }
+        }
+    }
+    if low != high { link_edges(mut mask, w, h) }
+    move mask
+}
+
+// Resolve the dot-level contours back into the selected symbol lattice.
+// A full horizontal or vertical line should leave a strong mark.
+priv fn outline_row(edges: [u8], shape: ImageShape, y: u64, invert: bool, mut band: Vec<ImageSample>, offset: u64) {
+    let scale_x = 2 / shape.across
+    let scale_y = 4 / shape.down
+    for x in 0..shape.columns * shape.across {
+        let count = 0u64
+        for j in 0..scale_y {
+            let start = (y * scale_y + j) * (shape.columns * 2) + x * scale_x
+            for i in 0..scale_x { if edges[start + i] >= 2 { count += 1 } }
+        }
+        let ink = std.num.min(255, (count * 255 + scale_x / 2) / scale_x).to_u8()
+        let shade = if invert { 255 - ink } else { ink }
+        band[offset + x] = ImageSample { visible: count > 0, level: ink, r: shade, g: shade, b: shade }
+    }
+}
