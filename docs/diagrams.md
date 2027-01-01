@@ -90,9 +90,9 @@ Read each marker beside its entity. Each book has exactly one author. An author 
 
 - Start with `erDiagram`. Declare entities on their own or introduce them in a relationship. Tables appear in order of first use. Quote IDs containing spaces, as in `"Book Copy"`. Use `B["Published book"]` for a display alias and keep using `B` in links.
 - Put the type and name of each attribute inside the entity's braces, one pair per line or separated by semicolons. Use backticks for a type or name with spaces. Add comma-separated `PK`, `FK` and `UK` keys and an optional double-quoted comment. For example, `COPY { int book_id PK, FK "catalogue number" }` declares one attribute.
-- Use `--` or `to` for an identifying relationship. Use `..`, `-.`, `.-` or `optionally to` for a non-identifying relationship. These draw solid and dotted lines respectively. End each relationship with a colon and a label. Use `""` for an empty label. Quote the whole label to keep `;` or `%%` in its text.
+- Use `--` or `to` for an identifying relationship. Use `..`, `-.`, `.-` or `optionally to` for a non-identifying relationship. These draw solid and dotted lines respectively. End each relationship with a colon and a label. Use `""` for an empty label. Write a literal backslash as `\\`. Quote the whole label to keep `;` or `%%` in its text.
 - Two linked tables can fit side by side. More tables, self-links or narrow widths use stacked tables. Follow the line straight through a crossing and turn at a corner. Labels sit on the source branch. When the diagram has no links, tables wrap across rows.
-- Entity text stays on one line. Key columns use cyan in colour output. Style and class declarations, accessibility metadata and a valid `direction` directive do not affect layout or colours. Quote a name that conflicts with a directive.
+- Entity text stays on one line. Key columns use cyan in colour output. Style and class declarations, accessibility metadata and a valid `direction` directive do not affect layout or colours. Write `accTitle:` or `accDescr:` on a separate line. The rest of that line, including any semicolons, is metadata. Use `accDescr { ... }` for several lines. Quote a name that conflicts with a directive.
 
 ## Output and limits
 

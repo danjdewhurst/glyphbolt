@@ -361,6 +361,10 @@ client-x->>box-x: after
         self.assertIn(b"ok; %%", output)
         self.assertNotIn(b"secret", output)
 
+    def test_entity_metadata_stays_out_of_the_artwork(self):
+        src = 'erDiagram\naccDescr{ Shows books }\naccTitle : Library; catalogue\nBOOK'
+        self.assertEqual(self.render(src), self.render("erDiagram; BOOK"))
+
     def test_invalid_entity_does_not_emit_partial_tables(self):
         for body, line, kind in (
             ("A[]", 2, "entity"), ("A {\nint id PK,\n}", 3, "attribute"),

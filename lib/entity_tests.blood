@@ -45,6 +45,20 @@ test "ER labels keep internal punctuation and do not absorb later statements" {
     assert inline.tables[0].name == "Max\" size" && inline.links[0].label == "5\" panel"
 }
 
+test "ER metadata cannot declare entities or split a description into statements" {
+    for metadata in ["accTitle : Orders; customers", "accDescr: a; b", "AccDescr{ Shows books }",
+                     "accDescr{\nfree; %% text\n} %% end", "accDescr { A; B }"] {
+        let chart = parse_entity_diagram("erDiagram; $metadata\nBOOK")?
+        assert chart.entity_count() == 1 && chart.tables[0].name == "BOOK"
+        assert chart.attribute_count() == 0 && chart.relationship_count() == 0
+    }
+    let src = "erDiagram; accDescr{ a; b }; A; accDescr {\n ignored\n}; B; \"accTitle\""
+    assert parse_entity_diagram(src)?.entity_count() == 3
+    assert parse_entity_diagram("erDiagram; accDescr:::group; accTitle[Book]")?.entity_count() == 2
+    assert (try parse_entity_diagram("erDiagram\nA\naccDescr{\nxyz")) is .Err(e) && e.line == 3
+    assert (try parse_entity_diagram("erDiagram\naccTitle: \x1b[0m\nA")) is .Err(e) && e.kind == .Control
+}
+
 test "ER diagnostic type and physical line distinguish declarations, attributes and links" {
     let cases: Vec<(str, u64, DiagramProblem)> = [
         ("erDiagram", 1, .Entity), ("sequenceDiagram; A->>B: hi", 1, .Entity),

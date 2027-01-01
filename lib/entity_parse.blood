@@ -192,21 +192,11 @@ priv fn er_link(mut parser: EntityParser, from: u64, src: str, mut at: u64, line
 priv fn er_statement(mut parser: EntityParser, src: str, line: u64) fails { DiagramError } {
     if src.is_empty() { return }
     let at = 0u64
-    if parser.description {
-        if src.ends_with("}") { parser.description = false }
-        return
-    }
     if parser.block is .Some(id) {
         er_fields(mut parser, id, src, mut at, line)?
         return
     }
-    if src.starts_with("accTitle:") || src.starts_with("accDescr:") { return }
     let word = script_word(src, mut at)
-    if word == "accDescr" && src[at..].starts_with("{") {
-        parser.description = !src.ends_with("}")
-        parser.start = line
-        return
-    }
     if word is "class" | "classDef" | "style" { return }
     if word == "direction" {
         if FlowDirection.parse(src[at..]).is_none() { fail diagram_error(line, .Direction) }
@@ -223,10 +213,38 @@ priv fn er_statement(mut parser: EntityParser, src: str, line: u64) fails { Diag
     } else { er_link(mut parser, from, src, mut at, line)? }
 }
 
+// Accessibility text can contain statement separators. Consume it before
+// looking for quotes or comments. A colon applies to the whole physical
+// line. A braced description can end before another statement.
+priv fn er_metadata(mut parser: EntityParser, raw: str, start: u64, line: u64) -> u64 fails { DiagramError } {
+    if parser.block.is_some() { return start }
+    let at = start
+    if !parser.description {
+        diagram_gap(raw, mut at)
+        let description = er_take(raw, mut at, "accDescr")
+        if !description && !er_take(raw, mut at, "accTitle") { return start }
+        if at == raw.len() || raw[at..].starts_with(":::") { return start }
+        if raw.byte(at) == ':' { return raw.len() }
+        if !description || raw.byte(at) != '{' { return start }
+        parser.description = true
+        parser.start = line
+        at += 1
+    }
+    while at < raw.len() && raw.byte(at) != '}' { at += 1 }
+    if at == raw.len() { return at }
+    parser.description = false
+    at += 1
+    diagram_gap(raw, mut at)
+    if at < raw.len() && raw.byte(at) != ';' && !raw[at..].starts_with("%%") {
+        fail diagram_error(line, .Attribute)
+    }
+    at
+}
+
 priv fn er_statements(mut parser: EntityParser, raw: str, line: u64) fails { DiagramError } {
     diagram_check(raw, line)?
-    let at = 0u64
-    let start = 0u64
+    let at = er_metadata(mut parser, raw, 0, line)?
+    let start = at
     let quote = 0u8
     let label = raw.len()
     let alias = false
@@ -253,9 +271,11 @@ priv fn er_statements(mut parser: EntityParser, raw: str, line: u64) fails { Dia
         } else if b == '%' && at + 1 < raw.len() && raw.byte(at + 1) == '%' { break }
         else if b == ';' {
             er_statement(mut parser, std.text.trim_view(raw[start..at]), line)?
-            start = at + 1
+            at = er_metadata(mut parser, raw, at + 1, line)?
+            start = at
             label = raw.len()
             alias = false
+            continue
         }
         at += 1
     }
