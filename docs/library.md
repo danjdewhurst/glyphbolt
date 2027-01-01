@@ -56,12 +56,14 @@ Create an [`ImageSheet`](../lib/image_sheet.blood) with the image count, samplin
 ```blood
 let opts = glyphbolt.ImageOptions { width: 80, height: 24 }
 let sheet = glyphbolt.ImageSheet.new(2, opts, columns: 2, frame: true, labels: true)?
-sheet.add(glyphbolt.decode_image(first, true, sheet.svg_min_side(), sheet.pixels_left())?, "first.png")?
-sheet.add(glyphbolt.decode_image(second, true, sheet.svg_min_side(), sheet.pixels_left())?, "second.png")?
+let a = sheet.decode(first)?
+sheet.add(a, "first.png")?
+let b = sheet.decode(second)?
+sheet.add(b, "second.png")?
 let pair = sheet.to_text(.Plain)?
 ```
 
-Add 1–64 images in row order. Each call borrows the pixels and stores a sampled grid. Use `sheet.svg_min_side()` to scale small icons for the available tile area. Pass `sheet.pixels_left()` as the last argument to `decode_image` or `decode_tga` to check the 67,108,864-pixel total before allocating the next raster. The per-image limits still apply. The complete result must fit 4,096 columns, 16,384 rows and 1,048,576 cells.
+Add 1–64 images in row order. Each call borrows the pixels and stores a sampled grid. Use `sheet.decode(bytes)?` to sample small SVGs for the tile size and check the remaining pixel and SVG work budgets before allocating a raster. The decoder charges SVG drawing work when it runs. `sheet.add` counts the pixels against the 67,108,864-pixel total. For a known footerless TGA, call `decode_tga(bytes, sheet.pixels_left())?`. The per-image limits still apply. The complete result must fit 4,096 columns, 16,384 rows and 1,048,576 cells.
 
 Use `centre_x` and `centre_y` to centre within a tile. Set `margin_x` and `margin_y` in cells per side. The layout's `ascii` setting affects frames and labels. Choose ASCII image symbols separately. A third argument to `add` can supply an absolute local path for an OSC 8 label link. Supply it only for a terminal that accepts links. The renderer escapes the label and encodes the path. Neither string can exceed 4,096 UTF-8 bytes. Plain output always omits links.
 

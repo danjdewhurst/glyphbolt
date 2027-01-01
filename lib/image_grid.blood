@@ -51,7 +51,7 @@ pub fn ImageRenderError.message(error: ImageRenderError) -> str {
         .InvalidRepeat => "Repeat 1 to 64 printable, single-column characters of at most 16 bytes each.",
         .InvalidShapes => "Select a shape class or 1 to 64 single-column font characters with visible ink.",
         .InvalidShapeMode => "Turn off dithering and outlines to match glyph shapes.",
-        .InvalidLayout => "Leave room for each image. Increase the dimensions or reduce columns, margins or decorations.",
+        .InvalidLayout => "Leave room for each image. Increase the dimensions, change the column count or reduce margins or decorations.",
         .Limit => "Fit the image within 4096 columns, 16384 rows and 1048576 cells.",
     }
 }
@@ -199,21 +199,20 @@ priv fn image_mark(band: [ImageSample], x: u64, y: u64, width: u64, ramp: [str],
 /// keeps average brightness for glyphs. Fixed ink uses monochrome shapes.
 pub fn PixelImage.to_grid(src: view PixelImage, opts: ImageOptions = ImageOptions {})
     -> Grid fails { ImageRenderError } {
-    render_image_grid(src, opts, image_shape(src, opts)?)?
+    let shape = image_shape(src, opts)?
+    check_effects(opts)?
+    render_image_grid(src, opts, shape, image_ramp(opts.symbols)?)
 }
 
-priv fn render_image_grid(src: view PixelImage, opts: ImageOptions, shape: ImageShape)
-    -> Grid fails { ImageRenderError } {
-    if opts.palette is .Plain | .Rgb | .Greyscale { return image_grid(src, opts, opts.palette, shape)? }
+priv fn render_image_grid(src: view PixelImage, opts: ImageOptions, shape: ImageShape, ramp: [str]) -> Grid {
+    if opts.palette is .Plain | .Rgb | .Greyscale { return image_grid(src, opts, opts.palette, shape, ramp) }
     let base = opts.clone()
     base.palette = if opts.palette is .Fixed(_) { .Plain } else { .Greyscale }
-    image_grid(src, base, opts.palette, shape)?
+    image_grid(src, base, opts.palette, shape, ramp)
 }
 
-priv fn image_grid(src: view PixelImage, opts: ImageOptions, palette: ImagePalette, shape: ImageShape)
-    -> Grid fails { ImageRenderError } {
-    check_effects(opts)?
-    let ramp = image_ramp(opts.symbols)?
+priv fn image_grid(src: view PixelImage, opts: ImageOptions, palette: ImagePalette, shape: ImageShape,
+                   ramp: [str]) -> Grid {
     let grid = Grid { columns: shape.columns, lines: shape.rows }
     let sampling = shape
     if !(opts.outline is .None) {

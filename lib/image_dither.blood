@@ -13,7 +13,7 @@ priv fn use_dither(opts: ImageOptions) -> bool {
 priv fn check_effects(opts: ImageOptions) fails { ImageRenderError } {
     if opts.symbols is .Match(_) && (use_dither(opts) || !(opts.outline is .None)) { fail .InvalidShapeMode }
     if opts.grain == 0 || opts.grain > 16 || opts.intensity > 100 { fail .InvalidDither }
-    if use_dither(opts) && opts.symbols is .Blocks | .Half && !(opts.palette is .Plain) {
+    if use_dither(opts) && opts.symbols is .Blocks | .Half && !(opts.palette is .Plain | .Fixed(_)) {
         fail .InvalidDither
     }
     if opts.outline is .Sobel(0) { fail .InvalidOutline }

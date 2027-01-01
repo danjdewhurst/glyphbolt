@@ -24,6 +24,8 @@ priv struct ImageTile { grid: Grid, label: str, link: str }
 /// Stores the sampled grids, never the encoded files or decoded pixels.
 pub struct ImageSheet {
     priv options: ImageOptions
+    priv ramp: Vec<str>
+    priv svg: SvgBudget = svg_budget()
     priv layout: ImageLayout
     priv count: u64
     priv columns: u64
@@ -72,15 +74,21 @@ pub fn ImageSheet.new(count: u64, move options: ImageOptions, layout: ImageLayou
     let margins = 2 * layout.margin_y * (if stack { rows } else { 1 })
     let height = margins + rows * (row + label) + rows - 1
     check_sheet_size(columns, layout.margin_x, width, height)?
-    ImageSheet { options, layout, count, columns, width, height, heights: Vec.filled<u64>(rows, row) }
+    check_effects(options)?
+    let ramp = image_ramp(options.symbols)?
+    ImageSheet { options, ramp, layout, count, columns, width, height, heights: Vec.filled<u64>(rows, row) }
 }
 
 /// Pass this limit to decode_image or decode_tga before adding the next tile.
 pub fn ImageSheet.pixels_left(sheet: ImageSheet) -> u64 { sheet.pixels }
 
-/// Pass this hint to decode_image for SVG sampling at an individual tile's size.
-pub fn ImageSheet.svg_min_side(sheet: ImageSheet) -> u64 {
-    std.num.max(sheet.options.width * 2, sheet.options.height * 4)
+/// Decode with the remaining pixel and SVG budgets. Add the result to
+/// account for the pixels. SVG work is charged at decode time.
+pub fn ImageSheet.decode(mut sheet: ImageSheet, data: [u8], auto_orient: bool = true)
+    -> PixelImage fails { ImageError } {
+    if sheet.tiles.len() >= sheet.count { fail .Limit }
+    let side = std.num.max(sheet.options.width * 2, sheet.options.height * 4)
+    decode_bounded_image(data, auto_orient, side, sheet.pixels, mut sheet.svg)?
 }
 
 /// Add the next image in row order. Labels are plain, untrusted text.
@@ -100,7 +108,7 @@ pub fn ImageSheet.add(mut sheet: ImageSheet, src: view PixelImage, label: str = 
     let row = std.num.max(sheet.heights[index], shape.rows + border)
     let height = sheet.height + row - sheet.heights[index]
     check_sheet_size(sheet.columns, sheet.layout.margin_x, width, height)?
-    let grid = render_image_grid(src, sheet.options, shape)?
+    let grid = render_image_grid(src, sheet.options, shape, sheet.ramp.view_of())
     if sheet.layout.frame {
         grid = grid.filtered([.Border(sheet.layout.ascii)]) ?? fail .Limit
     }

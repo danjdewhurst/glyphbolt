@@ -167,20 +167,48 @@ priv fn svg_document(data: [u8]) -> SvgCost fails { ImageError } {
     total
 }
 
+priv const SVG_LAYER_PIXELS: u64 = 134_217_728
+priv const SVG_SHAPE_PIXELS: u64 = 536_870_912
+priv const SVG_PATH_WORK: u64 = 268_435_456
+
+// As with encoded bytes and raster pixels, a batch can consume four
+// single-image budgets. Charge reused subtrees at the actual render scale.
+@derive(Copy)
+priv struct SvgBudget {
+    layers: u64
+    shapes: u64
+    paths: u64
+}
+
+priv fn svg_budget() -> SvgBudget {
+    SvgBudget { layers: 4 * SVG_LAYER_PIXELS, shapes: 4 * SVG_SHAPE_PIXELS, paths: 4 * SVG_PATH_WORK }
+}
+
+priv fn charge_svg(mut budget: SvgBudget, cost: SvgCost, w: u64, h: u64) fails { ImageError } {
+    let layers = cost.layers * w * h
+    let shapes = cost.shapes * w * h
+    let paths = cost.paths * (w + h + 256)
+    if layers > budget.layers || shapes > budget.shapes || paths > budget.paths { fail .Limit }
+    budget.layers -= layers
+    budget.shapes -= shapes
+    budget.paths -= paths
+}
+
 priv fn svg_fits(cost: SvgCost, w: u64, h: u64) -> bool {
     // Limit simultaneous offscreen canvases to 64 MiB. The rasteriser
     // also charges reused layers against a cumulative 512 MiB budget.
     let pixels = w * h
     pixels <= 2_097_152 && cost.peak * pixels <= 16_777_216 &&
-        cost.layers * pixels <= 134_217_728 && cost.shapes * pixels <= 536_870_912 &&
-        cost.paths * (w + h + 256) <= 268_435_456
+        cost.layers * pixels <= SVG_LAYER_PIXELS && cost.shapes * pixels <= SVG_SHAPE_PIXELS &&
+        cost.paths * (w + h + 256) <= SVG_PATH_WORK
 }
 
 priv fn svg_error(error: svg.Error) -> ImageError {
     if error is .InvalidDimension { .Invalid } else { .Limit }
 }
 
-priv fn decode_svg(data: [u8], min_side: u64, max_pixels: u64) -> PixelImage fails { ImageError } {
+priv fn decode_svg(data: [u8], min_side: u64, max_pixels: u64, mut budget: SvgBudget)
+    -> PixelImage fails { ImageError } {
     let cost = svg_document(data)?
     let vp = svg.probe_svg_viewport(data, 0, 0) catch { e => fail svg_error(e) }
     check_image_size(vp.width, vp.height, max_pixels)?
@@ -194,6 +222,7 @@ priv fn decode_svg(data: [u8], min_side: u64, max_pixels: u64) -> PixelImage fai
         if vp.width * vp.height * factor * factor <= max_pixels &&
            svg_fits(cost, vp.width * factor, vp.height * factor) { scale = factor }
     }
+    charge_svg(mut budget, cost, vp.width * scale, vp.height * scale)?
     let result = svg.render(data, vp.width * scale, vp.height * scale) catch { e => fail svg_error(e) }
     PixelImage { width: result.width, height: result.height, rgba: move result.pixels }
 }

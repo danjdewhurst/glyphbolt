@@ -2,10 +2,10 @@ namespace cli
 
 // The version-one TGA header has no signature. Try it only when the
 // filename identifies a TGA and no other format matched the data.
-priv fn read_image(path: str, auto_orient: bool, mut bytes_left: u64, pixels_left: u64, svg_min_side: u64 = 0)
+priv fn read_image(path: str, auto_orient: bool, mut bytes_left: u64, mut sheet: glyphbolt.ImageSheet)
     -> glyphbolt.PixelImage needs { std.sys.Fs, std.sys.Stdio }
     fails { Usage, std.sys.IoError, glyphbolt.ImageError } {
-    if pixels_left == 0 { fail glyphbolt.ImageError.Limit }
+    if sheet.pixels_left() == 0 { fail glyphbolt.ImageError.Limit }
     if bytes_left == 0 { fail std.sys.io(.Invalid, path) }
     let limit = std.num.min(glyphbolt.MAX_IMAGE_BYTES, bytes_left)
     let data = if !path.is_empty() {
@@ -17,10 +17,10 @@ priv fn read_image(path: str, auto_orient: bool, mut bytes_left: u64, pixels_lef
     }
     if data.is_empty() { fail Usage { message: "Expected a non-empty image file or pipe." } }
     bytes_left -= data.len()
-    glyphbolt.decode_image(data.view_of(), auto_orient, svg_min_side, pixels_left) catch {
+    sheet.decode(data.view_of(), auto_orient) catch {
         glyphbolt.ImageError.Unsupported => {
             if std.text.ascii_lower_str(path).ends_with(".tga") {
-                return glyphbolt.decode_tga(data.view_of(), pixels_left)?
+                return glyphbolt.decode_tga(data.view_of(), sheet.pixels_left())?
             }
             fail glyphbolt.ImageError.Unsupported
         },
@@ -36,11 +36,6 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
     let options = req.image.clone()
     options.width = req.options.width
     options.height = req.options.height
-    if options.width == 0 && options.height == 0 {
-        options.width = opts.width
-        // Leave a line for the shell prompt on an automatically sized TTY.
-        if opts.viewport_height > 0 { options.height = std.num.max(1, opts.viewport_height - 1) }
-    }
     if opts.colour is .Plain { options.palette = .Plain }
     else if req.auto_symbols { options.symbols = .Half }
     if !req.font.is_empty() {
@@ -66,6 +61,15 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
         }
     } else { [] }
     let paths = if req.batch.from_list { listed.view_of() } else { req.batch.files.view_of() }
+    if options.width == 0 && options.height == 0 {
+        options.width = opts.width
+        // A multi-row sheet can scroll. Shrinking every row onto a single
+        // screen may leave too little space even for the frames and labels.
+        let columns = req.batch.layout.columns
+        if opts.viewport_height > 0 && (columns == 0 || paths.len() <= columns) {
+            options.height = std.num.max(1, opts.viewport_height - 1)
+        }
+    }
     let sheet = glyphbolt.ImageSheet.new(paths.len(), options, req.batch.layout) catch { e => {
         report(json, "image_layout", e.message())
         return 2
@@ -75,7 +79,7 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
     for i in 0..paths.len() {
         let path = paths[i].clone()
         let index = if paths.len() > 1 { i + 1 } else { 0u64 }
-        let src = try { read_image(path, req.auto_orient, mut bytes_left, sheet.pixels_left(), sheet.svg_min_side())? } catch {
+        let src = try { read_image(path, req.auto_orient, mut bytes_left, mut sheet)? } catch {
             Usage { message } => {
                 if index == 0 { fail Usage { message } }
                 report(json, "invalid_input", message, index)
@@ -101,7 +105,7 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
             },
             glyphbolt.ImageError.Limit => {
                 let detail = glyphbolt.ImageError.Limit.message()
-                if index > 0 { detail.push(" Limit the batch to 67108864 pixels.") }
+                if index > 0 { detail.push(" Limit the batch to 67108864 pixels and split complex SVGs across batches.") }
                 report(json, "image_limit", detail, index)
                 return 2
             },
@@ -147,7 +151,8 @@ allow fewer shapes, shorter paths and fewer opacity layers.
   --stretch           Fill both dimensions. Otherwise fit within the box.
   --cell-aspect W:H   Cell width to height, 1-1024 each (default 1:2).
   --ignore-terminal   Use 80 columns unless dimensions are set.
-                      Without dimensions, fit the terminal or use 80 columns.
+                      By default fit the terminal or use 80 columns.
+                      Multi-row grids can scroll. Set --height to cap them.
   --grid N            Fit one sheet with up to N columns (1-64) and one-cell
                       gaps. Without a grid, dimensions apply to each image.
   --margin N|X:Y      Reserve N cells per side or X columns and Y rows per
@@ -225,6 +230,7 @@ Shape matching (these options select --symbols match):
 Limits: 64 paths of up to 4096 bytes each. Lists up to 256 KiB.
 Each image: 16 MiB, 16384 pixels per side and 16777216 pixels total.
 Whole batch: 64 MiB, 67108864 pixels, 4096 columns, 16384 rows, 1048576 cells.
+SVG drawing work across all files: four times the single-image limit.
 Exit: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout error.
 
 Examples:

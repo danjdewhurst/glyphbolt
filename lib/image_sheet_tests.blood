@@ -5,13 +5,38 @@ test "image sheet decodes each borrowed tile within the remaining pixel budget" 
     let second = b"P3\n1 1\n1\n1 1 1\n"
     let opts = ImageOptions { width: 80, height: 24 }
     let sheet = ImageSheet.new(2, opts, columns: 2, frame: true, labels: true)?
-    // Strip the gap and borders before choosing a sampling resolution.
-    assert sheet.svg_min_side() == 84
-    sheet.add(decode_image(first, true, sheet.svg_min_side(), sheet.pixels_left())?, "first.png")?
-    sheet.add(decode_image(second, true, sheet.svg_min_side(), sheet.pixels_left())?, "second.png")?
+    let a = sheet.decode(first)?
+    sheet.add(a, "first.png")?
+    let b = sheet.decode(second)?
+    sheet.add(b, "second.png")?
+    assert (try sheet.decode(first)) is .Err(.Limit)
     let pair = sheet.to_text(.Plain)?
     assert pair.contains("first.png") && pair.contains("second.png")
     assert sheet.pixels_left() == MAX_SHEET_PIXELS - 3
+}
+
+test "decoding a sheet caps SVG work and pixels before allocation" {
+    let sheet = ImageSheet.new(2, ImageOptions { width: 80, height: 24 }, columns: 2, frame: true, labels: true)?
+    // The tile is 37 by 21. A 2 by 1 icon scales to 84 by 42.
+    let icon = "<svg width='2' height='1'><rect width='2' height='1'/></svg>"
+    sheet.svg.shapes = 84 * 42
+    assert sheet.decode(icon)?.width == 84
+    assert sheet.svg.shapes == 0
+    assert (try sheet.decode(icon)) is .Err(.Limit)
+    sheet.pixels = 1
+    assert (try sheet.decode("P2\n2 1\n1\n0 1")) is .Err(.Limit)
+    let pixels = sheet.decode("P2\n1 1\n1\n0")?
+    sheet.add(pixels)?
+    assert sheet.pixels_left() == 0
+}
+
+test "a failed SVG budget check never debits other limits" {
+    let budget = SvgBudget { layers: 8, paths: 260, shapes: 4 }
+    for cost in [SvgCost { layers: 3 }, SvgCost { shapes: 2 }, SvgCost { paths: 2 }] {
+        assert (try charge_svg(mut budget, cost, 2, 2)) is .Err(.Limit)
+    }
+    charge_svg(mut budget, SvgCost { layers: 2, shapes: 1, paths: 1 }, 2, 2)?
+    assert budget.layers == 0 && budget.paths == 0 && budget.shapes == 0
 }
 
 test "image sheet preserves independent renders in file order and retains no pixels" {

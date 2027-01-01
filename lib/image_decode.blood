@@ -126,6 +126,12 @@ priv fn decode_pixels(data: [u8], tga: bool, auto_orient: bool, max_pixels: u64)
 pub fn decode_image(data: [u8], auto_orient: bool = true, svg_min_side: u64 = 0,
                     max_pixels: u64 = MAX_IMAGE_PIXELS)
     -> PixelImage fails { ImageError } {
+    let budget = svg_budget()
+    decode_bounded_image(data, auto_orient, svg_min_side, max_pixels, mut budget)?
+}
+
+priv fn decode_bounded_image(data: [u8], auto_orient: bool, svg_min_side: u64, max_pixels: u64,
+                             mut svg_budget: SvgBudget) -> PixelImage fails { ImageError } {
     check_image_input(data)?
     let limit = std.num.min(max_pixels, MAX_IMAGE_PIXELS)
     if limit == 0 { fail .Limit }
@@ -146,7 +152,7 @@ pub fn decode_image(data: [u8], auto_orient: bool = true, svg_min_side: u64 = 0,
     if start + 1 < data.len() && data[start] == '<' && data[start + 1] > 1 &&
        !data.ends_with(b"TRUEVISION-XFILE.\x00") {
         if data.len() > 2_097_152 { fail .Limit }
-        return decode_svg(data[start..], svg_min_side, limit)?
+        return decode_svg(data[start..], svg_min_side, limit, mut svg_budget)?
     }
     decode_pixels(data, false, auto_orient, limit)?
 }

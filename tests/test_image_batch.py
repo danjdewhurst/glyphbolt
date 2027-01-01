@@ -156,7 +156,12 @@ class ImageBatchCLI(ImageCommands, unittest.TestCase):
             self.assertEqual((p.returncode, p.stderr), (0, b""), args)
             os.set_blocking(master, False)
             # The fixtures fit in one terminal buffer.
-            return os.read(master, 4096).replace(b"\r\n", b"\n")
+            output = bytearray()
+            while True:
+                try:
+                    output.extend(os.read(master, 4096))
+                except BlockingIOError:
+                    return bytes(output).replace(b"\r\n", b"\n")
         finally:
             os.close(master)
             os.close(slave)
@@ -192,6 +197,34 @@ class ImageBatchCLI(ImageCommands, unittest.TestCase):
             self.assertTrue(piped.endswith(b"stdin\n"))
             self.assertNotIn(b"\x1b]", piped)
 
+    def test_multiple_grid_rows_scroll_but_a_single_row_stays_on_screen(self):
+        args = ("--frame", "--labels", "--ascii", "--no-colour", "--grid", "2")
+        files = (self.grey,) * 9
+        auto = self.terminal("./gbolt", *args, *files, rows=24, columns=80)
+        self.assertEqual(auto, self.render(*args, *files, "--width", "80"))
+        self.assertGreater(len(auto.splitlines()), 24)
+        self.assertEqual(auto.count(b"grey levels.ppm"), 9)
+        self.error("image_layout", *args, *files, "--width", "80", "--height", "23")
+        self.assertEqual(self.terminal("./glyphbolt", *args, *files[:2], rows=8, columns=80),
+                         self.render(*args, *files[:2], "--width", "80", "--height", "7"))
+
+    def test_svg_work_is_limited_across_the_batch(self):
+        # A small shape on a large canvas has a high conservative cost.
+        svg = b"<svg width='1024' height='1024'>" + b"<rect width='2' height='1'/>" * 512 + b"</svg>"
+        path = self.make("capped.svg", svg)
+        result = run("./gbolt", "image", "--width", "8", "--json-errors", *([path] * 5))
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        error = json.loads(result.stderr)
+        self.assertEqual((error["code"], error["image"]), ("image_limit", 5))
+
+    def test_invalid_batch_ramp_does_not_blame_the_first_file(self):
+        missing = self.root / "missing"
+        result = run("./glyphbolt", "image", "--ramp", "x", "--json-errors", missing, RIDGE)
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        error = json.loads(result.stderr)
+        self.assertEqual(error["code"], "image_layout")
+        self.assertNotIn("image", error)
+
     def test_terminal_sizing_and_closed_streams(self):
         args = ("--grid", "2", "--labels", "--frame", "--centre-x", "--centre-y", "--margin", "1",
                 "--files-from", "-", "--ascii", "--no-colour")
@@ -200,7 +233,10 @@ class ImageBatchCLI(ImageCommands, unittest.TestCase):
         self.assertEqual(len(explicit.splitlines()), 13)
         self.assertLessEqual(max(map(len, explicit.splitlines())), 23)
         for name in NAMES:
-            self.assertEqual(self.terminal(name, *args, data=data, columns=23, rows=14), explicit)
+            automatic = self.render(*args, "--width", "23", data=data)
+            self.assertEqual(self.terminal(name, *args, data=data, columns=23, rows=14), automatic)
+            self.assertEqual(self.terminal(name, *args, "--height", "13", "--width", "23",
+                                           data=data, columns=23, rows=14), explicit)
             self.assertEqual(self.terminal(name, *args, "--ignore-terminal", data=data, columns=23, rows=14),
                              self.render(*args, data=data))
             reader, writer = os.pipe()

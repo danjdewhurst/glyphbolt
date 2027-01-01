@@ -22,14 +22,15 @@ test "image lists bound individual records and reject ambiguous input" {
 }
 
 test "batch reads cap encoded bytes and decoded pixels before expanding the next image" {
+    let sheet = glyphbolt.ImageSheet.new(2, glyphbolt.ImageOptions {})?
     provide { std.sys.MemFs, std.sys.Stdio.Null } {
         let ppm = "P3\n2 1\n1\n1 1 1 0 0 0\n"
         std.sys.write_text("pair", ppm)?
         let bytes = 2 * ppm.len() - 1
-        assert read_image("pair", true, mut bytes, 2)?.width == 2
+        assert read_image("pair", true, mut bytes, mut sheet)?.width == 2
         assert bytes == ppm.len() - 1
         let refused = try {
-            let _ = read_image("pair", true, mut bytes, 2)?
+            let _ = read_image("pair", true, mut bytes, mut sheet)?
             false
         } catch {
             std.sys.IoError { kind: .Invalid, .. } => true,
@@ -37,8 +38,9 @@ test "batch reads cap encoded bytes and decoded pixels before expanding the next
         }
         assert refused && bytes == ppm.len() - 1
         bytes = ppm.len()
+        std.sys.write_text("large", "P2\n4096 4097\n255\n")?
         let limited = try {
-            let _ = read_image("pair", true, mut bytes, 1)?
+            let _ = read_image("large", true, mut bytes, mut sheet)?
             false
         } catch {
             glyphbolt.ImageError.Limit => true,
