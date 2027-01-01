@@ -96,6 +96,22 @@ test "image median of lit dots weights opacity and excludes invisible colours" {
     assert src.to_grid(opts)?.to_text(.Truecolour) == "\x1b[38;2;85;53;0m⠋\x1b[0m\n"
 }
 
+test "image median reuses only identical footprints when flipping and stretching" {
+    let src = still(6, 2, [0, 0, 0, 64, 64, 255, 96, 96, 192, 32, 32, 0])
+    let opts = ImageOptions {
+        width: 2, height: 4, stretch: true, palette: .Rgb, symbols: .Blocks,
+        cell_colour: .Median, flip_x: true, flip_y: true, auto_contrast: true,
+    }
+    // Two footprints with mean 128 have different medians, 64 and 96.
+    // The colour stretch uses each median once, including cached rows.
+    let first = "\x1b[38;2;64;64;64m█\x1b[38;2;191;191;191m█\x1b[0m\n"
+    let last = "\x1b[38;2;128;128;128m█\x1b[38;2;0;0;0m█\x1b[0m\n"
+    for invert in [false, true] {
+        opts.invert = invert
+        assert src.to_grid(opts)?.to_text(.Truecolour) == "${first}${first}${last}${last}"
+    }
+}
+
 test "image median bounds repeated work at opposite extreme aspect ratios" {
     let wide = PixelImage { width: MAX_IMAGE_SIDE, height: 1, rgba: Vec.filled<u8>(MAX_IMAGE_SIDE * 4, 255) }
     let tall = PixelImage { width: 1, height: MAX_IMAGE_SIDE, rgba: wide.rgba.clone() }

@@ -54,6 +54,11 @@ priv fn adjust_channel(value: u64, opts: ImageOptions) -> u8 {
     std.num.clamp(adjusted, 0, 255).to_u8()
 }
 
+@inline
+priv fn image_luminance(r: u8, g: u8, b: u8) -> u8 {
+    ((54 * r.to_u32() + 183 * g.to_u32() + 19 * b.to_u32() + 128) >> 8).to_u8()
+}
+
 // Keep the matte and adjustment settings in the sampling loop even when
 // the opt-in median pass also calls this conversion.
 @inline(always)
@@ -66,7 +71,7 @@ priv fn image_sample(sum: Coverage, area: u64, opts: ImageOptions) -> ImageSampl
     let r = adjust_channel((sum.r + (matte >> 16) * gap + full / 2) / full, opts)
     let g = adjust_channel((sum.g + ((matte >> 8) & 255) * gap + full / 2) / full, opts)
     let b = adjust_channel((sum.b + (matte & 255) * gap + full / 2) / full, opts)
-    let light = ((54 * r.to_u32() + 183 * g.to_u32() + 19 * b.to_u32() + 128) >> 8).to_u8()
+    let light = image_luminance(r, g, b)
     if opts.palette is .Greyscale { r = light; g = light; b = light }
     ImageSample { alpha: alpha.to_u8(), level: if opts.invert { 255 - light } else { light }, r, g, b }
 }

@@ -241,6 +241,12 @@ class ImageCLI(unittest.TestCase):
         self.assertEqual(mean, self.render(*args, "--cell-colour", "average", data=stripe))
         self.assertEqual(self.render(*args, "--cell-colour", "median", data=stripe),
                          b"\x1b[38;2;64;64;64m2\x1b[0m\n")
+        # A single bright outlier raises the mean to 128. Contrast stretches
+        # the glyph to maximum brightness but only maps the median 64 to 128.
+        pair = b"P5\n6 1\n255\n\0\0\0\x40\x40\xff"
+        self.assertEqual(self.render("--width", "2", "--colour", "rgb", "--ramp", "01234",
+                                     "--auto-contrast", "--cell-colour", "median", data=pair),
+                         b"\x1b[38;2;0;0;0m0\x1b[38;2;128;128;128m4\x1b[0m\n")
         for mode in ("braille", "octants", "sextants", "ascii", "match"):
             opts = (RIDGE, "--width", "40", "--colour", "rgb", "--symbols", mode, "--auto-contrast")
             if mode != "match":
