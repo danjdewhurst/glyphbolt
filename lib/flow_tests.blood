@@ -121,6 +121,15 @@ test "flowchart open and bidirectional edges never form ambiguous junctions" {
     }
 }
 
+test "flowchart padding makes more than five distinct ports per side available" {
+    let src = "graph LR; A --- P0"
+    for i in 1..21 { src.push(" & P$i") }
+    let chart = parse_flowchart(src)?
+    assert (try chart.render(.{ padding: 0 })) is .Err(e) && e.kind == .Route
+    let art = chart.render(.{ padding: 3 })?.grid.to_text(.Plain)
+    for i in 0..21 { assert art.contains(" P$i ") }
+}
+
 test "flowchart frames enclose edge-less nodes and protect titles from incoming paths" {
     let src = "graph TD; subgraph Work; subgraph Task; A; end; D; end; A-->B"
     let text = flow_example(src)?

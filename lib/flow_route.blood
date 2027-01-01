@@ -181,12 +181,12 @@ priv fn flow_port(board: FlowBoard, index: u64, box: FlowBox, other: FlowBox, si
             }
         }
     }
-    // Prefer the centre. Move at most two cells along the same face if
-    // another arrow or a frame title blocks the connection.
+    // Prefer the centre, then try the space available with maximum padding.
+    // A long label must not turn every port probe into a full-width scan.
     let positive = if side % 2 == 0 { other.x + other.width / 2 > box.x + box.width / 2 }
         else { other.y + other.height / 2 > box.y + box.height / 2 }
     let fallback: Option<FlowPort> = .None
-    for n in 0..5 {
+    for n in 0..2 * MAX_FLOW_PADDING + 1 {
         let shift = (n + 1) / 2
         if shift >= length / 2 { break }
         let plus = (n % 2 == 1) == positive

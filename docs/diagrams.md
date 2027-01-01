@@ -33,7 +33,7 @@ printf 'flowchart TD\nA[Check] --> B{Ready?}\nB -->|yes| C(Ship)\nB -->|no| A\n'
 
 ## Output and limits
 
-Use `--width N` for a target of 1–4096 display columns. The default is the output terminal width or 80 when saved, redirected or run with `--ignore-terminal`. Set `--spacing-x` and `--spacing-y` to 1–64 cells (defaults 4 and 2). Larger labels and bends can need more space. Use `--padding 0` for tight nodes or up to 16 cells (default 1). A compact retry can reduce spacing to one cell. It preserves padding, labels and links.
+Use `--width N` for a target of 1–4096 display columns. The default is the output terminal width or 80 when saved, redirected or run with `--ignore-terminal`. Set `--spacing-x` and `--spacing-y` to 1–64 cells (defaults 4 and 2). Larger labels and bends can need more space. Use `--padding 0` for tight nodes or up to 16 cells (default 1). The router can use up to 33 connection points per side, excluding corners. A compact retry can reduce spacing to one cell. It preserves padding, labels and links.
 
 `--coordinates` adds zero-based row and column rulers for the body. The title and rulers count towards the width. `--ascii` keeps display widths with ASCII borders and substitutions for Unicode. Redirected output is plain by default. Use `--no-colour` for a plain terminal or force `--colour 16`, `--colour 256` or `--colour rgb` for ANSI. [File protection](cli.md) also applies to diagrams.
 
