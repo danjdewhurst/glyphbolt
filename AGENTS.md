@@ -40,14 +40,14 @@ Keep the renderer usable from a Blood program without starting a subprocess or t
 
 ## Working locally
 
-Use `blood --version` to identify the compiler. Respect the project's toolchain pin once one exists. Use `blood guide` and `blood <verb> --help` to check syntax against that version. Avoid changing the user's global toolchain.
+Use `blood --version` to identify the compiler. Respect the toolchain pin in `workspace.blood`. Use `blood guide` and `blood <verb> --help` to check syntax against that version. Avoid changing the user's global toolchain.
 
 Run these commands from the workspace root. When changing the compiler pin in `workspace.blood`, update the Linux archive checksum in [CI](.github/workflows/ci.yml) in the same commit.
 
 | Command | Purpose |
 | --- | --- |
 | `blood check` | Check types and ownership |
-| `blood lint` | Check for implementation issues and dead code |
+| `blood lint` | Check for implementation issues and lint warnings |
 | `blood test` | Run the tests |
 | `blood build cli.main --release -o ./glyphbolt` | Build the executable for performance checks |
 | `blood bench` | Run the project benchmarks when available |

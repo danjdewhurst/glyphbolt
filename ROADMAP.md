@@ -12,7 +12,8 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 
 ## 1. Establish the Blood library and CLI
 
-- [x] Pin the Blood toolchain. Create the library and the `glyphbolt` command with `gbolt` as its shorthand. Add build, type, lint and test checks for a clean checkout.
+- [x] Pin the Blood toolchain. Create the library and the `glyphbolt` command. Add build, type, lint and test checks for a clean checkout.
+- [ ] Add the `gbolt` shorthand and verify identical behaviour under both names.
 - [ ] Define a character grid with display widths, styles and explicit bounds. Read files and stdin, expand tabs, wrap text and position text and canvas independently. Support automatic terminal sizing, explicit dimensions and ignoring terminal size. [149–155]
 - [ ] Separate terminal detection from rendering. Support plain ASCII, no colour, forced 256 colours and safe parsing of input colours. Keep other terminal controls out of user content. [156–159]
 - [ ] Document options, defaults, short examples and exit codes in built-in help. Send artwork to stdout and diagnostics to stderr. Offer structured errors, non-interactive options and generated shell completions. [176]
