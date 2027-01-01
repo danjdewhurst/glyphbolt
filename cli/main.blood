@@ -76,11 +76,17 @@ priv fn read_input(req: Request, control: [u8]) -> str needs { std.sys.Fs, std.s
         let data = if !req.input.is_empty() {
             std.sys.Fs.read_regular_bounded(req.input, glyphbolt.MAX_INPUT)?
         } else if std.sys.Stdio.is_tty(0) {
+            if req.command is .Draw {
+                fail Usage { message: "Pipe a drawing script, use --input FILE or start draw --repl." }
+            }
             fail Usage { message: "Supply text, pipe input or use --input FILE." }
         } else {
             std.sys.Stdio.read_all_bytes(glyphbolt.MAX_INPUT)?
         }
         if plain { data.into_str()? } else { decoder.decode(data.view_of())? }
+    }
+    if source.is_empty() && req.command is .Draw {
+        fail Usage { message: "Supply a non-empty script. See glyphbolt draw --help." }
     }
     if source.is_empty() { fail Usage { message: "Expected non-empty text or --input FILE." } }
     source
@@ -97,6 +103,10 @@ priv fn run(args: Vec<str>, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Env
     try {
         render_request(req, json)?
     } catch {
+        glyphbolt.DrawError { line, kind } => {
+            drawing_error(json, glyphbolt.DrawError { line, kind })
+            2
+        },
         FontFailure { code, message, status } => {
             report(json, code, message)
             status
@@ -127,9 +137,10 @@ priv fn run(args: Vec<str>, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Env
 
 priv fn render_request(req: Request, json: bool) -> u8
     needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.os.Libc }
-    fails { Usage, FontFailure, std.sys.IoError, glyphbolt.RenderError } {
+    fails { Usage, FontFailure, std.sys.IoError, glyphbolt.RenderError, glyphbolt.DrawError } {
     let opts = resolve_options(req)?
     if req.command is .Fonts { return stdout(font_command(req, opts)?, json) }
+    if req.repl { return draw_repl(opts, json)? }
     let font: Option<glyphbolt.FigFont> = if req.font.is_empty() { .None } else { .Some(load_font(req.font, req.entry)?) }
     let control = if req.control.is_empty() { std.bytes.Bytes.new() } else {
         try {
@@ -172,7 +183,9 @@ priv fn render_request(req: Request, json: bool) -> u8
     // viewport offset and its area check until the final canvas is known.
     let anchor = opts.canvas_anchor
     if !req.filters.is_empty() { opts.canvas_anchor = .NW }
-    let grid = if font is .Some(selected) {
+    let grid = if req.command is .Draw {
+        draw_script(input, opts.ascii)?
+    } else if font is .Some(selected) {
         glyphbolt.layout_figfont(input, selected, opts, req.fig)?
     } else {
         glyphbolt.layout(input, opts)?
@@ -230,7 +243,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
         provide { std.os.Libc } { run(args, json)? }
     } catch {
         Usage { message } => {
-            report(json, "invalid_arguments", "$message See glyphbolt --help.")
+            let detail = if message.contains("--help") { message } else { "$message See glyphbolt --help." }
+            report(json, "invalid_arguments", detail)
             2
         },
     }

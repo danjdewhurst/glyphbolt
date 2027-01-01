@@ -1,0 +1,18 @@
+namespace glyphbolt
+
+/// Draw and encode an 80×24 canvas, including a tiled flood and a reflection.
+pub fn bench_canvas(mut b: std.perf.Bencher) -> u64 {
+    let total = 0u64
+    while b.step() {
+        let c = Canvas.new()
+        let side = Rect { x: 0, y: 0, width: 40, height: 24 }
+        c.rect(side, "", .{}) ?? return 0
+        c.fill(Point { x: 1, y: 1 }, ". \n .", .{}) ?? return 0
+        c.line(Point { x: 1, y: 1 }, Point { x: 22, y: 22 }, "", .{}) ?? return 0
+        c.copy_rect(side, Point { x: 40, y: 0 }, .Mirror) ?? return 0
+        c.write(Point { x: 35, y: 11 }, .E, "Glyphbolt", .{}) ?? return 0
+        let out = c.grid(false) ?? return 0
+        total += out.to_text(.Plain).len().black_box()
+    }
+    total
+}

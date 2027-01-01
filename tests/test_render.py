@@ -354,6 +354,7 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions banner --encoding) == *" cp437 "* ]] || exit 12
             [[ $(suggestions text --blank-lines) == *" squeeze "* ]] || exit 13
             [[ $(suggestions text --filter) == *" rotate-45 "* ]] || exit 14
+            [[ $(suggestions draw) == *" --repl "* ]] || exit 15
         '''
         for path in {shutil.which("bash"), "/bin/bash"}:
             if path and Path(path).is_file():
@@ -377,5 +378,6 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions banner --encoding) == *" latin1 "* ]] || exit 10
                 [[ $(suggestions text --blank-lines) == *" trim "* ]] || exit 11
                 [[ $(suggestions banner --filter) == *" metallic "* ]] || exit 12
+                [[ $(suggestions draw) == *" --repl "* ]] || exit 13
             '''
             subprocess.run(["zsh", "-f", "-c", zsh], check=True, timeout=5)

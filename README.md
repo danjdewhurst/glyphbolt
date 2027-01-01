@@ -1,6 +1,6 @@
 # Glyphbolt
 
-Glyphbolt renders UTF-8 text and banners with a built-in ASCII font, FIGlet fonts or TOIlet fonts. It is written in [Blood](https://github.com/anomalyco/blood). Use `glyphbolt` or its shorthand `gbolt`. Both commands work without a terminal.
+Glyphbolt renders UTF-8 text, banners and scripted drawings. Use the built-in ASCII font, FIGlet fonts or TOIlet fonts for banners. It is written in [Blood](https://github.com/anomalyco/blood). Use `glyphbolt` or its shorthand `gbolt`. Both commands work without a terminal.
 
 ```sh
 printf 'Glyphbolt\n' | gbolt banner --width 80 --no-colour
@@ -26,7 +26,7 @@ printf 'Glyphbolt\n' | ./gbolt banner --width 80 --no-colour | cmp "$tmp/art.txt
 LC_ALL=C awk 'length > 80 || /[^ -~]/ { exit 1 } END { if (!NR) exit 1 }' "$tmp/art.txt"
 ```
 
-The CLI refuses to overwrite an existing file unless you specify `--overwrite`. Use `--json-errors` for [machine-readable diagnostics](#cli-behaviour). See the [roadmap](ROADMAP.md) for the remaining work on drawing, images, animation and diagrams.
+The CLI refuses to overwrite an existing file unless you specify `--overwrite`. Use `--json-errors` for [machine-readable diagnostics](#cli-behaviour). See the [roadmap](ROADMAP.md) for the remaining work on images, animation and diagrams.
 
 ## Development setup
 
@@ -71,7 +71,7 @@ Errors go to stderr. Add `--json-errors` for one object with a stable `code` and
 | ---: | --- | --- |
 | 0 | Success or a closed output pipe | None |
 | 1 | Cannot read input, fonts or control files, install, save or write output | `input_error`, `font_error`, `control_error`, `output_exists`, `output_error` |
-| 2 | Bad arguments, invalid input, unsupported fonts or text that cannot fit | `invalid_arguments`, `invalid_input`, `invalid_control`, `invalid_font`, `invalid_archive`, `font_selection`, `layout_error` |
+| 2 | Bad arguments, invalid input or drawing, unsupported fonts or text that cannot fit | `invalid_arguments`, `invalid_input`, `invalid_drawing`, `invalid_control`, `invalid_font`, `invalid_archive`, `font_selection`, `layout_error` |
 
 ### External fonts
 
@@ -139,6 +139,31 @@ printf '  left\n  right\n' | ./gbolt text --filter crop --filter mirror --filter
 - **Geometry.** `mirror` reflects left to right. `flip` reflects top to bottom. Use `rotate-N` with 0, 45, 90, 135, 180, 225, 270 or 315 degrees clockwise. Directional symbols turn when an equivalent exists. A diagonal turn makes a square of side width + height − 1. Quarter turns reserve two columns for each source row containing a wide character. Repeated turns can expand these rows. A zero-width space separates graphemes that would otherwise combine.
 - **Margins.** `crop` trims all four blank margins and preserves painted backgrounds. Cropping a blank canvas gives a 0×0 grid. `border` adds a one-cell frame on each side. Use `--ascii` for an ASCII frame. Automatic width reserves space for borders and drops unused right padding with the default top-left anchors. An explicit `--width` sets the canvas size **before** filtering. Each intermediate canvas must fit the [layout limits](#cli-behaviour). The CLI positions the finished canvas in the viewport. A rotated result can exceed the terminal size. Try a smaller starting width.
 
+### Drawing on a canvas
+
+Use `gbolt draw` with one instruction per line. Run `gbolt draw --help` for the complete syntax. Try the [38×11 badge](examples/bolt.draw) or pipe a script to the CLI.
+
+```sh
+./gbolt draw --input examples/bolt.draw --colour rgb
+./glyphbolt draw --input examples/bolt.draw --ascii --no-colour | cmp - benchmarks/drawing.txt
+printf 'rect 0 0 9 3\ntext 2 1 e Hello\n' | ./gbolt draw
+printf 'rect 0 0 9 3\ntext 2 1 e Hello\nshow\nquit\n' | ./gbolt draw --repl
+```
+
+```text
+┌───────┐
+│ Hello │
+└───────┘
+```
+
+- **Coordinates.** The canvas starts at (0,0) and grows in all directions. X increases to the right and Y downwards. Dimensions count display columns and rows. Use `grow X Y W H` to reserve blank space. Output trims unpainted right margins. The terminal width does not rescale the artwork.
+- **Ink.** Use `text X Y DIR TEXT` with any of the eight compass directions, such as `ne` for northeast. `line`, `rect` and `polygon` join matching line segments automatically. Supply a brush to repeat single-column characters along an outline. `fg` and `bg` set colours for future marks. Use a JSON string to preserve spaces or include a row break (`\n`) in a tile. Lines starting with `#` are comments.
+- **Fills.** `background TILE` repeats behind the ink from (0,0). `fill X Y TILE` starts the tile at the seed and follows matching ink and style up, down, left and right. Painted spaces differ from untouched cells. Fill stays inside the canvas. Wide characters block it.
+- **Copies.** `copy X Y W H DX DY mirror` pastes a left-to-right reflection at (DX,DY). The source must contain whole glyphs and fit inside the current bounds. Copies use a snapshot, so overlap is safe. Unpainted cells leave the destination intact. Use `flip` for top-to-bottom or `rotate-90`, `rotate-180` or `rotate-270` for clockwise rotation. Omit the mode for an unchanged copy.
+- **Inspection.** `bounds` and `cell X Y` each write one JSON object to stderr. Bounds include `x`, `y`, `width` and `height`. Cells include `x`, `y`, `text` and `width`. Both halves of a wide glyph report the same text. Outside the canvas, text is null and width is zero. Inspection reports the original characters even with `--ascii`. With `--json-errors`, a failing instruction writes an `invalid_drawing` record with a one-based `line` number. A failed script publishes no artwork.
+- **Live input.** Start `gbolt draw --repl` to use the same instructions interactively. `show` prints the current canvas. `quit` or end of input prints any pending changes once. Changing pen colours alone does not repeat a snapshot. With a terminal on stdin and stderr, a prompt follows syntax and coordinate errors. A pipe or `--json-errors` disables prompts and stops at the first error. Use a script without `--repl` for file input or output.
+- **Limits.** A session accepts 1 MiB and 65,536 lines. Each grapheme can use up to 256 bytes. The [grid limits](#cli-behaviour) apply. Drawing has a budget of 8,388,608 units, including input bytes, stroke lengths, copied areas and the full canvas area per flood fill. `clear` resets artwork and colours and keeps the budget already spent. Live display is limited separately to 8,388,608 cells and 64 MiB of output across all snapshots.
+
 ### Blood library
 
 Use `glyphbolt.decode_text(bytes, .Utf8, rules)?` before layout to apply a control file. For repeated calls, compile it once with `glyphbolt.TextDecoder.new(.Utf8, rules)?`. Each `decoder.decode(bytes)?` starts with a fresh shift state. Use the renderer to filter terminal sequences before display. Set `paragraphs: true` or `blank_lines: .Trim` or `.Squeeze` in the render options.
@@ -155,6 +180,15 @@ assert grid.cell(2, 0).is_none()
 Use `glyphbolt.parse_figfont(source)?` for an in-memory font. Pass the result to `glyphbolt.render_figfont(text, font, options)?` or `glyphbolt.layout_figfont(text, font, options)?`. An optional `FigOptions` argument controls spacing, direction and hardblanks. `glyphbolt.read_font_zip(bytes)?` checks and expands a pack into names and UTF-8 source strings. Parse each source before use. For name discovery alone, call `glyphbolt.list_font_zip(bytes)?`.
 
 Transform a grid with `grid.filtered([.Crop, .Rotate(2), .Rainbow, .Border(false)])?`. This consumes the grid and returns a new one. The [filter API](lib/filters.blood) counts clockwise eighth-turns. Use `.Border(true)` for ASCII. Call `grid.fit_width()` first to discard unused right padding while keeping indentation and blank rows. Filters preserve viewport offsets. Call `grid.in_viewport(80, 24, .Centre)?` after filtering to recalculate them.
+
+Use [`Canvas.new()`](lib/canvas.blood) to draw directly or [`Drawing.new()`](lib/drawing.blood) to execute one instruction at a time. `execute` returns an optional inspection record. Pass `true` to `grid` for ASCII. The snapshot starts at the top-left of the current bounds.
+
+```blood
+let drawing = glyphbolt.Drawing.new()
+let _ = drawing.execute("rect 0 0 9 3")?
+let _ = drawing.execute("text 2 1 e Hello")?
+assert drawing.grid(true)?.to_text(.Plain) == "+-------+\n| Hello |\n+-------+\n"
+```
 
 #### Reusing fonts and rendering asynchronously
 
@@ -281,17 +315,19 @@ Use [`text --filter`](#filtering-text-and-banners) for the normal-size lettering
 | Export banners as SVG or TGA | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Export PostScript, troff or BBCode | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
 | List available export formats | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
-| Script drawings on an expandable character canvas | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
-| Print in multiple directions, including diagonals | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
-| Draw rectangles and polygons | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
-| Flood-fill regions with text | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
-| Set a repeating background pattern | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
-| Copy the canvas or overlap it with a reflection or rotation | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
-| Transform glyph shapes during reflection | ✗ | ✗ | ✓ | ✗ | ✓ | ✓ |
-| Inspect neighbouring cells in a script | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| Script drawings on an expandable character canvas | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| Print in multiple directions, including diagonals | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| Draw rectangles and polygons | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| Flood-fill regions with text | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| Set a repeating background pattern | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| Copy the canvas or overlap it with a reflection or rotation | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| Transform glyph shapes during reflection | ✓ | ✗ | ✓ | ✗ | ✓ | ✓ |
+| Inspect neighbouring cells in a script | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Animate a canvas with timed refresh loops | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Step through drawing operations with a timed delay | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
-| Experiment in a drawing REPL | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| Experiment in a drawing REPL | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ |
+
+Glyphbolt uses its own [drawing instructions](#drawing-on-a-canvas). Use `cell` with explicit coordinates to inspect neighbours. Reflections transform supported directional symbols and leave other glyphs unchanged.
 
 TOIlet can crop all four margins and apply a border. The pyfiglet option strips blank rows. Charcoal scripts can trim right padding, crop to a specified size and draw a frame manually.
 

@@ -75,3 +75,15 @@ filters and colour bytes.
 Run `blood bench -k bench_rotate_mirror --samples 31` for reversed row
 traversal and a quarter turn. Its six-column box contains a wide glyph,
 so the centre row needs two columns after rotation.
+
+## Drawing v1
+
+The CLI comparison runs `glyphbolt draw --input examples/bolt.draw --ascii --no-colour`.
+It includes reading and parsing the [script](../examples/bolt.draw), drawing a
+polygon and frame, flood filling the interior and writing the [38×11 ASCII
+result](drawing.txt). Only compare builds with identical scripts. This
+workload is informational and uses the startup sampling protocol.
+
+Run `blood bench -k bench_canvas --samples 31` for an 80×24 drawing with a
+tile fill, a diagonal, a reflected copy and text. It includes plain output
+encoding and excludes script parsing, process startup and terminal I/O.

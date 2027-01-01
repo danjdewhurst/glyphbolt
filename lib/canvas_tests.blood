@@ -1,0 +1,303 @@
+namespace glyphbolt
+
+priv fn pt(x: i64, y: i64) -> Point { Point { x, y } }
+priv fn box_at(x: i64, y: i64, width: u64, height: u64) -> Rect { Rect { x, y, width, height } }
+priv fn drawing(canvas: Canvas) -> str fails { CanvasError } { canvas.grid(false)?.to_text(.Plain) }
+
+test "canvas grows left and up without changing existing coordinates" {
+    let c = Canvas.new()
+    assert c.bounds() == box_at(0, 0, 1, 1)
+    assert c.cell(pt(1, 0)) is .None
+    c.write(pt(1, 1), .E, "abc", .{})?
+    c.write(pt(-1, -1), .W, "123", .{})?
+    assert c.bounds() == box_at(-3, -1, 7, 3)
+    assert drawing(c)? == "321\n\n    abc\n"
+    c.grow(box_at(-4, -1, 2, 3))?
+    assert drawing(c)? == " 321\n\n     abc\n"
+    assert c.cell(pt(1, 1)) is .Some(v) && v.text == "a"
+    assert c.cell(pt(-4, -1)) is .Some(v) && v.text == " "
+    assert c.cell(pt(std.i64.MIN, std.i64.MAX)) is .None
+}
+
+test "all eight canvas directions move by display columns" {
+    let directions: Vec<Direction> = [.N, .NE, .E, .SE, .S, .SW, .W, .NW]
+    let ends = [pt(0,-2), pt(2,-2), pt(2,0), pt(2,2), pt(0,2), pt(-2,2), pt(-2,0), pt(-2,-2)]
+    for i in 0..directions.len() {
+        let c = Canvas.new()
+        c.write(pt(0, 0), directions[i], "ABC", .{})?
+        assert c.cell(ends[i]) is .Some(cell) && cell.text == "C"
+    }
+    let c = Canvas.new()
+    c.write(pt(0, 0), .W, "界é", .{})?
+    assert drawing(c)? == "é界\n"
+    assert c.grid(true)?.to_text(.Plain) == "???\n"
+}
+
+test "canvas strips controls and preserves colour, graphemes and complete wide cells" {
+    let c = Canvas.new()
+    let red = Style { fg: .Indexed(1) }
+    c.write(pt(-1, 0), .E, "界\x1b[31me\x1b[ḿ\x1b]title\x07\u{202e}!\n\t", red)?
+    assert drawing(c)? == "界é!\n"
+    for x in [-1i64, 0i64] {
+        assert c.cell(pt(x, 0)) is .Some(v) && v.style == red && v.width == 2 && v.text == "界"
+    }
+    c.write(pt(0, 0), .N, "x", .{})?
+    assert drawing(c)? == " xé!\n"
+    c.write(pt(-1, 0), .E, "界界", .{})?
+    c.write(pt(0, 0), .E, "橋", .{})?
+    assert drawing(c)? == " 橋\n"
+    assert c.cell(pt(2, 0)) is .Some(empty) && empty.text == " "
+}
+
+test "failed drawing cannot grow or partly alter the canvas" {
+    let c = Canvas.new()
+    c.write(pt(0, 0), .E, "safe", .{})?
+    assert (try c.write(pt(4095, 0), .E, "AB", .{})) is .Err(.Bounds)
+    assert (try c.write(pt(std.i64.MIN, 0), .W, "?", .{})) is .Err(.Bounds)
+    assert (try c.grow(box_at(std.i64.MAX, 0, 1, 1))) is .Err(.Bounds)
+    assert (try c.grow(box_at(0, 0, std.u64.MAX, std.u64.MAX))) is .Err(.Bounds)
+    assert (try c.grow(box_at(0, 0, 1, 0))) is .Err(.InvalidSize)
+    assert (try c.grow(box_at(0, 0, MAX_WIDTH, 257))) is .Err(.Bounds)
+    assert drawing(c)? == "safe\n"
+    assert c.bounds() == box_at(0, 0, 4, 1)
+}
+
+test "repeating canvas backgrounds are anchored at zero behind explicit spaces" {
+    let c = Canvas.new()
+    c.background("ab\ncd", .{})?
+    c.grow(box_at(-1, -1, 5, 3))?
+    assert drawing(c)? == "dcdcd\nbabab\ndcdcd\n"
+    c.write(pt(0, 0), .E, " x", .{})?
+    assert drawing(c)? == "dcdcd\nb xab\ndcdcd\n"
+    assert c.cell(pt(-1, -1)) is .Some(v) && v.text == "d"
+    assert (try c.background("ab\nc", .{})) is .Err(.InvalidPattern)
+    assert (try c.background("界", .{})) is .Err(.Wide)
+    assert (try c.background("\x1b[2J", .{})) is .Err(.InvalidPattern)
+    assert drawing(c)? == "dcdcd\nb xab\ndcdcd\n"
+    c.background("", .{})?
+    assert drawing(c)? == "\n  x\n\n"
+}
+
+test "automatic rectangles, junctions and diagonals have ASCII equivalents" {
+    let c = Canvas.new()
+    c.rect(box_at(-2, -1, 5, 3), "", .{})?
+    assert drawing(c)? == "┌───┐\n│   │\n└───┘\n"
+    c.line(pt(0, -1), pt(0, 1), "", .{})?
+    assert drawing(c)? == "┌─┬─┐\n│ │ │\n└─┴─┘\n"
+    assert c.grid(true)?.to_text(.Plain) == "+-+-+\n| | |\n+-+-+\n"
+    let x = Canvas.new()
+    x.line(pt(0, 0), pt(2, 2), "", .{})?
+    x.line(pt(0, 2), pt(2, 0), "", .{})?
+    assert drawing(x)? == "╲ ╱\n ╳\n╱ ╲\n"
+    assert x.grid(true)?.to_text(.Plain) == "\\ /\n X\n/ \\\n"
+}
+
+test "stroke direction, closing corners and degenerate edges are deterministic" {
+    let c = Canvas.new()
+    c.polygon([pt(0, 0), pt(3, 0), pt(3, 2), pt(0, 2)], "0123456789", .{})?
+    assert drawing(c)? == "0123\n9  4\n8765\n"
+    c.rect(box_at(0, 1, 4, 1), "xy", .{})?
+    assert drawing(c)? == "0123\nxyxy\n8765\n"
+    c.rect(box_at(1, 0, 1, 3), "#", .{})?
+    assert drawing(c)? == "0#23\nx#xy\n8#65\n"
+    c.line(pt(0, 1), pt(0, 1), "+", .{})?
+    assert drawing(c)? == "0#23\n+#xy\n8#65\n"
+    assert (try c.polygon([pt(0, 0), pt(1, 1)], "", .{})) is .Err(.InvalidSize)
+    assert (try c.line(pt(0, 0), pt(std.i64.MAX, 0), "", .{})) is .Err(.Bounds)
+    assert (try c.rect(box_at(0, 0, 2, 2), "界", .{})) is .Err(.Wide)
+    assert (try c.line(pt(0, 0), pt(2, 1), "a\nb", .{})) is .Err(.InvalidPattern)
+}
+
+test "automatic segments have identical rasterization in both directions" {
+    for x in -4i64..5i64 {
+        for y in -4i64..5i64 {
+            let forward = Canvas.new()
+            let reverse = Canvas.new()
+            forward.line(pt(0, 0), pt(x, y), "", .{})?
+            reverse.line(pt(x, y), pt(0, 0), "", .{})?
+            assert drawing(forward)? == drawing(reverse)?
+        }
+    }
+}
+
+test "flood fill respects ink, diagonals, boundaries and a tiled background" {
+    let c = Canvas.new()
+    c.grow(box_at(0, 0, 7, 5))?
+    c.background("ab", .{})?
+    c.rect(box_at(1, 1, 5, 3), "#", .{})?
+    c.fill(pt(3, 2), "xy", .{})?
+    assert drawing(c)? == "abababa\na#####a\na#yxy#a\na#####a\nabababa\n"
+    c.fill(pt(0, 0), "01\n23", .{})?
+    assert drawing(c)? == "0101010\n2#####2\n0#yxy#0\n2#####2\n0101010\n"
+    assert (try c.fill(pt(-1, 0), ".", .{})) is .Err(.Outside)
+    let d = Canvas.new()
+    d.line(pt(0, 0), pt(2, 2), "x", .{})?
+    d.fill(pt(0, 2), ".", .{})?
+    assert drawing(d)? == "x\n.x\n..x\n"
+}
+
+test "flood fill treats equal ink from separate writes as a connected region" {
+    let c = Canvas.new()
+    c.write(pt(0, 0), .E, "aa", .{})?
+    c.write(pt(2, 0), .E, "a", .{})?
+    c.write(pt(3, 0), .E, "a", Style { fg: .Indexed(3) })?
+    c.write(pt(4, 0), .E, "界", .{})?
+    c.fill(pt(1, 0), "X", .{})?
+    assert drawing(c)? == "XXXa界\n"
+    assert (try c.fill(pt(4, 0), "x", .{})) is .Err(.Wide)
+    assert (try c.fill(pt(5, 0), "x", .{})) is .Err(.Wide)
+    assert (try c.fill(pt(3, 0), "界", .{})) is .Err(.Wide)
+    assert drawing(c)? == "XXXa界\n"
+}
+
+test "overlapping copies read a snapshot and distinguish painted spaces" {
+    let c = Canvas.new()
+    c.write(pt(0, 0), .E, "ABCDE", .{})?
+    c.copy_rect(box_at(0, 0, 4, 1), pt(1, 0), .Identity)?
+    assert drawing(c)? == "AABCD\n"
+    c.copy_rect(box_at(1, 0, 4, 1), pt(0, 0), .Identity)?
+    assert drawing(c)? == "ABCDD\n"
+    c.write(pt(0, 1), .E, "x ", .{})?
+    c.write(pt(4, 1), .E, "y", .{})?
+    c.copy_rect(box_at(0, 1, 5, 1), pt(0, 0), .Mirror)?
+    assert drawing(c)? == "yBC x\nx   y\n"
+}
+
+test "copies reflect corners, arrows and slashes and keep the source style" {
+    let c = Canvas.new()
+    let blue = Style { fg: .Indexed(4) }
+    c.write(pt(0, 0), .E, "┌─→", blue)?
+    c.write(pt(0, 1), .E, "│/x", blue)?
+    let r = c.bounds()
+    c.copy_rect(r, pt(3, 0), .Mirror)?
+    c.copy_rect(r, pt(0, 2), .Flip)?
+    c.copy_rect(r, pt(3, 2), .Rotate180)?
+    assert drawing(c)? == "┌─→←─┐\n│/xx\\│\n│\\xx/│\n└─→←─┘\n"
+    assert c.cell(pt(5, 3)) is .Some(cell) && cell.style == blue && cell.text == "┘"
+}
+
+test "clockwise and counterclockwise copies compose even on top of the source" {
+    let c = Canvas.new()
+    c.write(pt(0, 0), .E, "┌─→", .{})?
+    c.write(pt(0, 1), .E, "│/x", .{})?
+    let r = c.bounds()
+    c.copy_rect(r, pt(3, 0), .Rotate90)?
+    c.copy_rect(r, pt(5, 0), .Rotate270)?
+    assert drawing(c)? == "┌─→─┐↑x\n│/x\\││\\\n   x↓└─\n"
+    c.copy_rect(box_at(3, 0, 2, 3), pt(0, 0), .Rotate270)?
+    assert drawing(c)? == "┌─→─┐↑x\n│/x\\││\\\n   x↓└─\n"
+    c.copy_rect(r, pt(0, 0), .Mirror)?
+    assert drawing(c)? == "←─┐─┐↑x\nx\\│\\││\\\n   x↓└─\n"
+}
+
+test "copy validates complete wide glyphs and rejects bounds before changing ink" {
+    let c = Canvas.new()
+    c.write(pt(-1, 0), .E, "界a", .{})?
+    c.write(pt(-1, 1), .E, "bcd", .{})?
+    let r = c.bounds()
+    assert (try c.copy_rect(box_at(-1, 0, 1, 1), pt(0, 0), .Mirror)) is .Err(.Wide)
+    assert (try c.copy_rect(box_at(0, 0, 2, 1), pt(0, 0), .Identity)) is .Err(.Wide)
+    assert (try c.copy_rect(box_at(1, 0, 2, 1), pt(0, 0), .Flip)) is .Err(.Outside)
+    assert (try c.copy_rect(r, pt(std.i64.MIN, 0), .Flip)) is .Err(.Bounds)
+    assert (try c.copy_rect(r, pt(4094, 0), .Rotate90)) is .Err(.Bounds)
+    assert c.bounds() == r && drawing(c)? == "界a\nbcd\n"
+    c.copy_rect(r, pt(2, 0), .Mirror)?
+    c.copy_rect(r, pt(5, 0), .Rotate90)?
+    c.copy_rect(r, pt(8, 0), .Rotate270)?
+    assert drawing(c)? == "界aa界b界a d\nbcddcbc  界c\n      da   b\n"
+}
+
+test "a polygon's closing joint is independent of a repeated or rotated start vertex" {
+    let a = pt(0, 0)
+    let b = pt(0, 4)
+    let d = pt(4, 1)
+    let c = Canvas.new()
+    c.polygon([a, b, d], "", .{})?
+    let closed = Canvas.new()
+    closed.polygon([a, b, d, a], "", .{})?
+    let shifted = Canvas.new()
+    shifted.polygon([b, d, a], "", .{})?
+    assert drawing(c)? == drawing(shifted)?
+    assert drawing(c)? == drawing(closed)?
+}
+
+test "separate automatic segments preserve corners and three-way junctions" {
+    let c = Canvas.new()
+    c.line(pt(0, 0), pt(3, 0), "", .{})?
+    c.line(pt(3, 0), pt(3, 2), "", .{})?
+    c.line(pt(1, 0), pt(1, 2), "", .{})?
+    assert drawing(c)? == "─┬─┐\n │ │\n │ │\n"
+}
+
+test "a transformed line tip connects in its new physical direction" {
+    let c = Canvas.new()
+    c.line(pt(0, 0), pt(2, 0), "", .{})?
+    let r = c.bounds()
+    c.copy_rect(r, pt(0, 1), .Mirror)?
+    c.line(pt(0, 1), pt(0, 2), "", .{})?
+    c.copy_rect(r, pt(3, 0), .Rotate90)?
+    c.line(pt(3, 0), pt(4, 0), "", .{})?
+    assert drawing(c)? == "───┌─\n┌──│\n│  │\n"
+}
+
+test "canvas spending includes replacements, expansion, brush bytes and copies" {
+    let c = Canvas.new()
+    c.write(pt(0, 0), .E, "OK", .{})?
+    let area = c.bounds()
+    let too_long = std.text.repeat("\u{301}", 128)
+    assert (try c.write(pt(2, 0), .E, "x$too_long", .{})) is .Err(.Limit)
+    assert (try c.fill(pt(0, 0), "x$too_long", .{})) is .Err(.Limit)
+    assert (try c.background("x$too_long", .{})) is .Err(.Limit)
+    c.work = MAX_CANVAS_WORK - 1
+    assert (try c.copy_rect(area, pt(2, 0), .Mirror)) is .Err(.Limit)
+    assert (try c.write(pt(0, 0), .E, "A", .{})) is .Err(.Limit)
+    c.grow(area)?
+    assert (try c.grow(area)) is .Err(.Limit)
+    assert c.bounds() == area && drawing(c)? == "OK\n"
+}
+
+test "adjacent flag components stay separate in the exported grid" {
+    let c = Canvas.new()
+    c.write(pt(0, 0), .E, "🇺", .{})?
+    let x = c.bounds().width
+    c.write(pt(x.to_i64(), 0), .E, "🇸", .{})?
+    let grid = c.grid(false)?
+    assert grid.to_text(.Plain) == "🇺\u{200b}🇸\n"
+    assert grid.cell(0, 0) is .Some(a) && a.text == "🇺"
+    assert grid.cell(x, 0) is .Some(b) && b.text == "🇸"
+}
+
+test "automatic strokes reuse a pen without leaking a previous colour" {
+    let c = Canvas.new()
+    let red = Style { fg: .Indexed(1) }
+    let blue = Style { fg: .Indexed(4) }
+    c.line(pt(0, 0), pt(1, 0), "", red)?
+    let entries = c.palette.len()
+    for y in 1i64..10i64 { c.line(pt(0, y), pt(1, y), "", red)? }
+    assert c.palette.len() == entries
+    c.line(pt(0, 10), pt(1, 10), "", blue)?
+    assert c.cell(pt(0, 0)) is .Some(a) && a.style == red
+    assert c.cell(pt(0, 10)) is .Some(b) && b.style == blue
+}
+
+test "reserving a maximum canvas allocates no rows and checks either boundary" {
+    let c = Canvas.new()
+    let r = box_at(-4095, -255, 4096, 256)
+    c.grow(r)?
+    assert c.rows.is_empty()
+    assert c.cell(pt(-4095, -255)) is .Some(v) && v.text == " "
+    assert (try c.grow(box_at(1, 0, 1, 1))) is .Err(.Bounds)
+    assert (try c.grow(box_at(0, -256, 1, 1))) is .Err(.Bounds)
+    assert c.bounds() == r
+}
+
+test "the ASCII grid preserves wide columns and styles through filters" {
+    let c = Canvas.new()
+    let style = Style { fg: .Rgb { r: 80, g: 160, b: 240 } }
+    c.write(pt(-2, 0), .E, "界┌é", style)?
+    let plain = c.grid(true)?
+    assert plain.to_text(.Plain) == "??+?\n"
+    assert plain.cell(1, 0) is .Some(cell) && cell.text == "?" && cell.style == style
+    let output = c.grid(false)?.filtered([.Mirror, .Border(false)])?
+    assert output.to_text(.Plain) == "┌────┐\n│é┐界│\n└────┘\n"
+}

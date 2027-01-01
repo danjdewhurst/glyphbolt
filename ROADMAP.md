@@ -39,8 +39,9 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 ## 3. Add filters and programmable drawing
 
 - [x] Chain rainbow and metallic filters on banners or normal text. Mirror, flip, rotate in 45° increments, crop and frame the result. [29–38]
-- [ ] Add an expandable canvas with directional printing, shapes, flood fill, repeating backgrounds, copying, overlapping transformations, reflected glyphs and cell inspection. Bound canvas growth and script work. [43–50]
-- [ ] Expose the same drawing operations in a REPL. After milestone 6, add timed refresh and delayed stepping. [51–53]
+- [x] Add an expandable canvas with directional printing, shapes, flood fill, repeating backgrounds, copying, overlapping transformations, reflected glyphs and cell inspection. Bound canvas growth and script work. [43–50]
+- [x] Expose the same drawing operations in a REPL. [53]
+- [ ] After milestone 6, add timed refresh and delayed stepping. [51–52]
 
 **Exit check.** Compare a scripted drawing with its REPL equivalent. Check diagonal lines, reflected corners, overlapping copies and flood fills at the boundary. Replay timed operations with a controlled clock.
 

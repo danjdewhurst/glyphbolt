@@ -1,0 +1,231 @@
+namespace glyphbolt
+
+// Store a one-column brush or rectangular tile once. Do not change the
+// palette until every row has passed validation.
+priv fn draw_pattern(mut canvas: Canvas, pattern: str, style: Style, tiled: bool)
+    -> Tile fails { CanvasError } {
+    let clean = draw_clean(mut canvas, pattern)?
+    let ink: Vec<Cell> = []
+    let width = 0u64
+    let n = 0u64
+    let at = 0u64
+    while at < clean.len() {
+        let start = at
+        at = std.text.next_grapheme(clean, at)
+        if clean.byte(start) == '\n' {
+            if !tiled || n == 0 || (width > 0 && width != n) { fail .InvalidPattern }
+            width = n
+            n = 0
+            continue
+        }
+        if clean.byte(start) == '\t' { continue }
+        let glyph = clean[start..at]
+        let size = std.text.grapheme_width(glyph)
+        if size == 0 { continue }
+        if size != 1 { fail .Wide }
+        if glyph.len() > MAX_MARK_BYTES || canvas.palette.len() + ink.len() >= MAX_CELLS {
+            fail .Limit
+        }
+        n += 1
+        if n > MAX_HEIGHT || (tiled && n > MAX_WIDTH) ||
+           (width > 0 && ink.len() >= width * MAX_HEIGHT) { fail .Limit }
+        ink.push(Cell { text: glyph.clone(), width: 1, style })
+    }
+    if ink.is_empty() || (width > 0 && n > 0 && width != n) { fail .InvalidPattern }
+    if width == 0 { width = n }
+    let height = ink.len() / width
+    let start = (canvas.palette.len() + 2).to_u32()
+    canvas.palette.append_move(move ink)
+    Tile { start, width, height }
+}
+
+/// Repeat a rectangular tile beneath the ink, anchored at (0,0) even if the
+/// canvas later grows. Use LF between rows. An empty string clears the tile.
+pub fn Canvas.background(mut canvas: Canvas, pattern: str, style: Style) fails { CanvasError } {
+    if pattern.is_empty() {
+        draw_charge(mut canvas, 1)?
+        canvas.tile = Tile {}
+    } else {
+        let tile = draw_pattern(mut canvas, pattern, style, true)?
+        canvas.tile = tile
+    }
+}
+
+priv fn draw_enqueue(mut pending: Vec<u32>, mut seen: Vec<u8>, n: u64) {
+    if seen[n] == 0 {
+        seen[n] = 1
+        pending.push(n.to_u32())
+    }
+}
+
+// Compare the ink, not its position in the palette. An explicit painted
+// space differs from a transparent cell even if the current background is blank.
+priv fn draw_matches(canvas: Canvas, sample: Mark, ink: Cell, other: Mark) -> bool {
+    if sample == other { return true }
+    if sample.id == 0 || other.id < 2 || draw_wide(canvas, other) { return false }
+    let next = draw_cell(canvas, other)
+    next.style == ink.style && next.text == ink.text
+}
+
+/// Flood the four-connected region matching the seed's glyph and style,
+/// stopping at the current bounds. Tile coordinates start at the seed.
+pub fn Canvas.fill(mut canvas: Canvas, at: Point, pattern: str, style: Style) fails { CanvasError } {
+    let r = canvas.area
+    if !draw_inside(r, at.x, at.y) { fail .Outside }
+    let sample = draw_read(canvas, at.x, at.y)
+    if sample.id == 1 || draw_wide(canvas, sample) { fail .Wide }
+    let ink = draw_cell(canvas, sample)
+    let count = r.width * r.height
+    draw_charge(mut canvas, count)?
+    let tile = draw_pattern(mut canvas, pattern, style, true)?
+    let seen = Vec.filled<u8>(count, 0)
+    let pending: Vec<u32> = []
+    let start = (at.y - r.y).to_u64() * r.width + (at.x - r.x).to_u64()
+    draw_enqueue(mut pending, mut seen, start)
+    while pending.try_pop() is .Some(index) {
+        let n = index.to_u64()
+        let x = r.x + (n % r.width).to_i64()
+        let y = r.y + (n / r.width).to_i64()
+        if !draw_matches(canvas, sample, ink, draw_read(canvas, x, y)) { continue }
+        draw_set(mut canvas, x, y, draw_tile(tile, x - at.x, y - at.y))
+        if x > r.x { draw_enqueue(mut pending, mut seen, n - 1) }
+        if n % r.width + 1 < r.width { draw_enqueue(mut pending, mut seen, n + 1) }
+        if n >= r.width { draw_enqueue(mut pending, mut seen, n - r.width) }
+        if n + r.width < count { draw_enqueue(mut pending, mut seen, n + r.width) }
+    }
+}
+
+priv fn draw_distance(a: Point, b: Point) -> u64 {
+    std.num.max((a.x - b.x).unsigned_abs(), (a.y - b.y).unsigned_abs())
+}
+
+// Round half-column ties in the same physical direction regardless of which
+// endpoint was supplied first. The major axis moves exactly once per step.
+priv fn draw_coord(a: i64, b: i64, i: u64, steps: u64) -> i64 {
+    if steps == 0 || a == b { return a }
+    let along = if a < b { i } else { steps - i }
+    std.num.min(a, b) + (((a - b).unsigned_abs() * along + steps / 2) / steps).to_i64()
+}
+
+priv fn draw_point(a: Point, b: Point, i: u64, steps: u64) -> Point {
+    Point { x: draw_coord(a.x, b.x, i, steps), y: draw_coord(a.y, b.y, i, steps) }
+}
+
+// The first 16 glyphs are indexed by a mask of north, east, south, west.
+// Two additional bits select the diagonals and their crossing.
+priv const PEN_MARKS: str = "┼│─└││┌├─┘─┴┐┤┬┼╱╲╳"
+
+// Reuse the last automatic pen. Repeated short strokes would otherwise
+// store all nineteen joint shapes for each individual segment.
+priv fn draw_pen(mut canvas: Canvas, pattern: str, style: Style) -> Tile fails { CanvasError } {
+    if !pattern.is_empty() { return draw_pattern(mut canvas, pattern, style, false)? }
+    let start = canvas.pen.start
+    if start >= 2 && canvas.palette[start.to_u64() - 2].style == style { return canvas.pen }
+    let pen = draw_pattern(mut canvas, PEN_MARKS, style, false)?
+    canvas.pen = pen
+    pen
+}
+
+priv fn draw_arm(p: Point, other: Point) -> u32 {
+    if other == p { return 0 }
+    if other.x == p.x { return if other.y < p.y { 1 } else { 4 } }
+    if other.y == p.y { return if other.x > p.x { 2 } else { 8 } }
+    if (other.x > p.x) == (other.y > p.y) { 32 } else { 16 }
+}
+
+priv fn draw_joint(canvas: Canvas, p: Point, before: Point, after: Point) -> u32 {
+    let arms = draw_arm(p, before) | draw_arm(p, after)
+    let old = draw_read(canvas, p.x, p.y)
+    if old.tip > 0 {
+        let dir = old.tip - 1
+        if old.mirrored { dir = 4 - dir }
+        arms |= 1u32 << ((dir + old.turns) % 4).to_u32()
+    } else if old.id >= 2 {
+        let cell = draw_cell(canvas, old)
+        arms |= match cell.text {
+            "│" => 5, "─" => 10, "┌" => 6, "┐" => 12, "┘" => 9, "└" => 3,
+            "├" => 7, "┤" => 13, "┬" => 14, "┴" => 11, "┼" => 15,
+            "╱" => 16, "╲" => 32, "╳" => 48, _ => 0,
+        }
+    }
+    match arms & 48 { 16 => 16, 32 => 17, 48 => 18, _ => arms }
+}
+
+priv fn draw_stroke(mut canvas: Canvas, points: [Point], closed: bool, pattern: str, style: Style)
+    fails { CanvasError } {
+    draw_charge(mut canvas, points.len())?
+    let area = canvas.area
+    let count = 1u64
+    for i in 0..points.len() {
+        let p = points[i]
+        area = draw_union(area, Rect { x: p.x, y: p.y, width: 1, height: 1 })?
+        if i > 0 { count += draw_distance(points[i - 1], p) }
+    }
+    let last = points.len() - 1
+    if closed { count += draw_distance(points[last], points[0]) }
+    draw_charge(mut canvas, count)?
+    let auto = pattern.is_empty()
+    let tile = draw_pen(mut canvas, pattern, style)?
+    canvas.area = area
+    let pos = 0u64
+    let ends = if closed { points.len() } else { last }
+    // Join the first vertex to the final rasterized step, even when the
+    // list repeats the start or the closing edge has a shallow slope.
+    let before = points[0]
+    if closed && count > 1 {
+        let i = last
+        while i > 0 && points[i] == points[0] { i -= 1 }
+        before = draw_point(points[0], points[i], 1, draw_distance(points[0], points[i]))
+    }
+    for i in 0..ends {
+        let a = points[i]
+        let b = points[(i + 1) % points.len()]
+        let steps = draw_distance(a, b)
+        let n = if closed && count > 1 { steps } else { steps + 1 }
+        let p = a
+        for j in 0..n {
+            let k = std.num.min(j + 1, steps)
+            let next = draw_point(a, b, k, steps)
+            let mark = if auto {
+                let index = draw_joint(canvas, p, before, next)
+                let tip: u8 = match index { 1 => 1, 2 => 2, 4 => 3, 8 => 4, _ => 0 }
+                Mark { id: tile.start + index, tip }
+            } else {
+                Mark { id: tile.start + (pos % tile.width).to_u32() }
+            }
+            draw_put(mut canvas, p.x, p.y, mark)
+            before = p
+            p = next
+            pos += 1
+        }
+        if count == 1 { break }
+    }
+}
+
+/// Draw an inclusive straight segment. Empty patterns select directional
+/// line art. A non-empty sequence of one-column glyphs repeats along the path.
+pub fn Canvas.line(mut canvas: Canvas, from: Point, to: Point, pattern: str, style: Style)
+    fails { CanvasError } {
+    draw_stroke(mut canvas, [from, to], false, pattern, style)?
+}
+
+/// Draw a closed outline in vertex order. Use fill to paint the interior.
+pub fn Canvas.polygon(mut canvas: Canvas, points: [Point], pattern: str, style: Style)
+    fails { CanvasError } {
+    if points.len() < 3 { fail .InvalidSize }
+    draw_stroke(mut canvas, points, true, pattern, style)?
+}
+
+/// Trace a rectangle clockwise from the top left. One-row and one-column
+/// rectangles draw a single line without retracing any cells.
+pub fn Canvas.rect(mut canvas: Canvas, rect: Rect, pattern: str, style: Style)
+    fails { CanvasError } {
+    draw_size(rect)?
+    let a = Point { x: rect.x, y: rect.y }
+    let b = Point { x: rect.x + rect.width.to_i64() - 1, y: rect.y + rect.height.to_i64() - 1 }
+    if rect.width == 1 || rect.height == 1 {
+        return canvas.line(a, b, pattern, style)?
+    }
+    let points = [a, Point { x: b.x, y: a.y }, b, Point { x: a.x, y: b.y }]
+    canvas.polygon(points, pattern, style)?
+}
