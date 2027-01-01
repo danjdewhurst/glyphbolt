@@ -1,0 +1,54 @@
+namespace glyphbolt
+
+// TrueColor XWD and RGB DDS store channels in non-overlapping bit fields.
+@derive(Copy)
+priv struct PackedChannel { shift: u32, maximum: u32 }
+
+priv fn packed_channel(mask: u32) -> PackedChannel fails { ImageError } {
+    if mask == 0 { return PackedChannel { shift: 0, maximum: 0 } }
+    let shift = mask.trailing_zeros()
+    let maximum = mask >> shift
+    if maximum > 65535 { fail .Unsupported }
+    if maximum & (maximum + 1) != 0 { fail .Invalid }
+    PackedChannel { shift, maximum }
+}
+
+priv fn PackedChannel.sample(field: PackedChannel, word: u32) -> u32 {
+    if field.maximum == 0 { return 255 }
+    let value = (word >> field.shift) & field.maximum
+    (value * 255 + field.maximum / 2) / field.maximum
+}
+
+priv fn decode_packed(data: [u8], width: u64, height: u64, stride: u64,
+                      bits: u32, little: bool, masks: [u32; 4]) -> PixelImage fails { ImageError } {
+    if !(bits is 8 | 16 | 24 | 32) { fail .Unsupported }
+    let unit = bits.to_u64() / 8
+    if stride < width * unit || data.len() != height * stride { fail .Invalid }
+    let used = 0u32
+    for i in 0..4u64 {
+        let mask = masks[i]
+        if (mask == 0 && i != 3) || used & mask != 0 { fail .Invalid }
+        used |= mask
+    }
+    if bits < 32 && used >> bits != 0 { fail .Invalid }
+    let r = packed_channel(masks[0])?
+    let g = packed_channel(masks[1])?
+    let b = packed_channel(masks[2])?
+    let a = packed_channel(masks[3])?
+    let rgba = Vec.with_capacity_u8(width * height * 4)
+    for y in 0..height {
+        for x in 0..width {
+            let at = y * stride + x * unit
+            let word = match bits {
+                8 => data[at].to_u32(),
+                16 => if little { std.bytes.load_u16_le(data, at).to_u32() }
+                    else { std.bytes.load_u16_be(data, at).to_u32() },
+                24 => if little { std.bytes.load_u24_le(data, at) } else { std.bytes.load_u24_be(data, at) },
+                _ => if little { std.bytes.load_u32_le(data, at) } else { std.bytes.load_u32_be(data, at) },
+            }
+            rgba.push_u32_le(r.sample(word) | (g.sample(word) << 8) |
+                (b.sample(word) << 16) | (a.sample(word) << 24))
+        }
+    }
+    PixelImage { width, height, rgba }
+}

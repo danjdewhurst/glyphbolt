@@ -1,0 +1,53 @@
+namespace glyphbolt
+
+// Build a synthetic JPEG once so the timer measures just the public
+// decoder. The 1280×720 cases use identical input including the tag.
+priv fn bench_tagged_image(width: u32, height: u32) -> Vec<u8> fails { image.Error } {
+    let pixels = Vec.with_capacity_u8(width.to_u64() * height.to_u64() * 4)
+    for y in 0u32..height {
+        for x in 0u32..width {
+            let r = x * 255 / width
+            let g = y * 255 / height
+            let b = (x + y) * 255 / (width + height)
+            pixels.push_u32_le(0xff000000 | (b << 16) | (g << 8) | r)
+        }
+    }
+    let jpeg = image.jpeg_encode_420(image.Image { w: width, h: height, pixels }, 90)?
+    let data: Vec<u8> = []
+    data.push_bytes(b"\xff\xd8\xff\xe1\x00\x22Exif\x00\x00")
+    data.push_bytes(b"II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00")
+    data.push_bytes(b"\x06\x00\x00\x00\x00\x00\x00\x00")
+    data.push_bytes(jpeg[2..])
+    move data
+}
+
+priv fn bench_jpeg_decode(mut b: std.perf.Bencher, width: u32, height: u32, orient: bool) -> u64 {
+    let bytes = bench_tagged_image(width, height) ?? return 0
+    let total = 0u64
+    while b.step() {
+        let pixels = decode_image(bytes, orient) ?? return 0
+        total += pixels.rgba.len().black_box()
+    }
+    total
+}
+
+pub fn bench_exif_stored(mut b: std.perf.Bencher) -> u64 {
+    bench_jpeg_decode(mut b, 1280, 720, false)
+}
+
+pub fn bench_exif_rotated(mut b: std.perf.Bencher) -> u64 {
+    bench_jpeg_decode(mut b, 1280, 720, true)
+}
+
+pub fn bench_exif_square(mut b: std.perf.Bencher) -> u64 {
+    bench_jpeg_decode(mut b, 1024, 1024, true)
+}
+
+test "EXIF benchmark input rotates clockwise and retains stored pixels on request" {
+    let data = bench_tagged_image(32, 16)?
+    let raw = decode_image(data, false)?
+    let shown = decode_image(data)?
+    assert raw.width == 32 && raw.height == 16
+    assert shown.width == 16 && shown.height == 32
+    assert shown.rgba[..4].eq(raw.rgba[1920..1924])
+}

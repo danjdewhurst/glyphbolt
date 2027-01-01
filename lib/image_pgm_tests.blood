@@ -1,0 +1,36 @@
+namespace glyphbolt
+
+test "PGM reads plain comments, non-byte maxima and 16-bit big-endian samples" {
+    let ascii = decode_image("P2\n# gray\n2 2\n6\n0 1 # ties\n3 6\n")?
+    assert ascii.width == 2 && ascii.height == 2
+    assert ascii.rgba.view_of().eq(b"\x00\x00\x00\xff***\xff\x80\x80\x80\xff\xff\xff\xff\xff")
+    let binary = b"P5\n2 1\n65535\n\x00\x81\xff\xff"
+    let gray = decode_image(binary)?
+    assert gray.rgba.view_of().eq(b"\x01\x01\x01\xff\xff\xff\xff\xff")
+    for i in 0..binary.len() { assert (try decode_image(binary[..i])) is .Err(_) }
+    let shifted = decode_image(b"P5\n1 1\n256\n\x00\x80")?
+    assert shifted.rgba.view_of().eq(b"\x80\x80\x80\xff")
+}
+
+test "PGM preserves raw whitespace and hash samples after the delimiter" {
+    let gray = decode_image(b"P5\n3 1\n255\n# \n")?
+    assert gray.rgba.view_of().eq(b"###\xff   \xff\n\n\n\xff")
+    let crlf = b"P5\r\n1 1\r\n255\r\n\x0a"
+    let dos = decode_image(crlf)?
+    assert (try decode_image(crlf[..crlf.len() - 1])) is .Err(.Invalid)
+    assert dos.rgba.view_of().eq(b"\n\n\n\xff")
+}
+
+test "PGM rejects extra pixels, out-of-range samples and unbounded work" {
+    for bad in ["P2\n1 1\n0\n0", "P21 1 2 1", "P2 2 1 8 6", "P2 1 1 8 9",
+                "P2 1 1 8 1 2", "P2 1 1 65536 2", "P5 1 1 255", "P5 1 1 255 xx",
+                "P5 1 1 16 x", "P5 2 1 65535 abc", "P5 1 1 65534 \x7f"] {
+        assert (try decode_image(bad)) is .Err(.Invalid)
+    }
+    assert (try decode_image("P2\n16385 1\n255\n1")) is .Err(.Limit)
+    assert (try decode_image("P5 4097 4096 255\n")) is .Err(.Limit)
+    let data = "P2\n"
+    for _ in 0..MAX_IMAGE_CHUNKS + 1 { data.push("#\n") }
+    data.push("1 1 255 1")
+    assert (try decode_image(data)) is .Err(.Limit)
+}

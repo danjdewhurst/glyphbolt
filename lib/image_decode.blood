@@ -3,6 +3,7 @@ namespace glyphbolt
 pub const MAX_IMAGE_BYTES: u64 = 16_777_216
 pub const MAX_IMAGE_SIDE: u64 = 16_384
 pub const MAX_IMAGE_PIXELS: u64 = 16_777_216
+priv const MAX_IMAGE_CHUNKS: u64 = 4096
 
 @derive(Copy, Eq)
 pub enum ImageError { Unsupported, Invalid, Limit }
@@ -11,7 +12,7 @@ pub fn ImageError.message(error: ImageError) -> str {
     match error {
         .Unsupported => "Unsupported image format or encoding. Try a PNG or JPEG.",
         .Invalid => "Invalid, truncated or overly complex image. Check the original file.",
-        .Limit => "Use at most 16 MiB of input, 16384 pixels per side and 16777216 pixels in total.",
+        .Limit => "Image exceeds a size or metadata limit. Use up to 16 MiB, 16384 pixels per side and 16777216 pixels total.",
     }
 }
 
@@ -75,12 +76,15 @@ priv fn check_gif_blocks(data: [u8], max_blocks: u64) fails { ImageError } {
     fail .Invalid
 }
 
-priv fn decode_pixels(data: [u8], tga: bool) -> PixelImage fails { ImageError } {
+priv fn check_image_input(data: [u8]) fails { ImageError } {
     if data.is_empty() { fail .Invalid }
     if data.len() > MAX_IMAGE_BYTES { fail .Limit }
+}
+
+priv fn decode_pixels(data: [u8], tga: bool, auto_orient: bool) -> PixelImage fails { ImageError } {
     // Bound the header and the full decode independently. Header inspection
     // alone cannot establish that the compressed raster is complete.
-    let caps = image.Caps { max_pixels: MAX_IMAGE_PIXELS, max_chunks: 4096 }
+    let caps = image.Caps { max_pixels: MAX_IMAGE_PIXELS, max_chunks: MAX_IMAGE_CHUNKS }
     let header = if tga {
         image.tga_inspect(data, caps) catch { e => fail image_error(e) }
     } else {
@@ -104,18 +108,33 @@ priv fn decode_pixels(data: [u8], tga: bool) -> PixelImage fails { ImageError } 
         width: raster.w.to_u64(), height: raster.h.to_u64(), rgba: move raster.pixels,
     }
     result.validate()?
+    if auto_orient && header.format is .Jpeg {
+        return orient_jpeg(move result, jpeg_orientation(data))
+    }
     move result
 }
 
 /// Decode a still image by signature. GIF and WebP use the first frame,
 /// TIFF uses the first page. Later frames and pages are not decoded.
-/// EXIF orientation and colour profiles are ignored.
-pub fn decode_image(data: [u8]) -> PixelImage fails { ImageError } {
-    decode_pixels(data, false)?
+/// Apply JPEG EXIF orientation by default. Colour profiles are ignored.
+pub fn decode_image(data: [u8], auto_orient: bool = true) -> PixelImage fails { ImageError } {
+    check_image_input(data)?
+    if data.starts_with(b"P2") || data.starts_with(b"P5") { return decode_pgm(data)? }
+    if data.starts_with(b"farbfeld") { return decode_farbfeld(data)? }
+    if data.starts_with(b"#?RADIANCE") || data.starts_with(b"#?RGBE") { return decode_hdr(data)? }
+    // XWD version 7 can occur in the unused colour map fields of a TGA.
+    // The high bytes of XWD depth overlap the nonzero TGA width.
+    if data.len() >= 16 && data[0] == 0 && std.bytes.load_u32_be(data, 4) == 7 &&
+       std.bytes.load_u16_be(data, 12) == 0 { return decode_xwd(data)? }
+    if data.starts_with(b"\x00\x00\x01\x00") { return decode_ico(data)? }
+    if data.starts_with(b"\x76\x2f\x31\x01") { return decode_exr(data)? }
+    if data.starts_with(b"DDS ") { return decode_dds(data)? }
+    decode_pixels(data, false, auto_orient)?
 }
 
 /// Also accept footerless TGA 1.0 when the caller knows the input format.
 /// Its header has no magic number, so automatic detection requires TGA 2.0.
 pub fn decode_tga(data: [u8]) -> PixelImage fails { ImageError } {
-    decode_pixels(data, true)?
+    check_image_input(data)?
+    decode_pixels(data, true, false)?
 }

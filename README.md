@@ -180,12 +180,26 @@ cmp "$tmp/ridge.txt" benchmarks/image.txt
 ./gbolt image examples/ridge.png --width 80 --colour 256 --output "$tmp/ridge.ansi"
 ```
 
-- **Formats.** Read BMP, GIF, JPEG, PNG, PPM, QOI, TGA, TIFF and WebP. The decoder uses file signatures. Footerless TGA 1.0 has no signature and requires a `.tga` filename. Take the first frame of a GIF or WebP and the first page of a TIFF. Later frames and pages are not validated. This version ignores EXIF orientation and colour profiles.
+- **Formats.** Read BMP, DDS, OpenEXR, Farbfeld, GIF, Radiance HDR, ICO, JPEG, PGM, PNG, PPM, QOI, TGA, TIFF, WebP and XWD. The decoder uses file signatures. Footerless TGA 1.0 requires a `.tga` filename. Take the first frame of a GIF or WebP and the first page of a TIFF. Later frames and pages are not decoded.
+- **Orientation.** JPEG input uses the primary EXIF orientation before sizing or flipping. Use `--no-orient` for the stored pixels. Missing or malformed orientation metadata leaves the pixels unchanged. Colour profiles are ignored.
 - **Size.** Without dimensions, fit the output terminal and leave a row for the prompt. Redirected, saved and `--ignore-terminal` output defaults to 80 columns. Set `--width` or `--height` to derive the other dimension. Set both to fit inside a box. Add `--stretch` to fill it exactly. `--cell-aspect 1:2` means a cell twice as tall as it is wide. Trailing blanks are omitted.
 - **Symbols.** Plain output defaults to the `ascii` ramp. Use `--symbols dense` for more levels, `blocks` for shades, `half` for two samples per row or `braille` for eight dots per cell. `--threshold` sets the inclusive dot or monochrome half-block threshold (0–255, default 128). A custom `--ramp` has 2–64 printable single-column glyphs from least to most ink. Each can contain up to 16 bytes, including combining accents. `--ascii` rejects non-ASCII symbol choices.
 - **Colour.** With colour enabled, the default `half` uses two colours per cell. `blocks` uses a solid block per sample. Force `--colour rgb` or `--colour 256` to save ANSI. Use `--palette greyscale` for grey tones. `--invert` reverses brightness for character and dot selection. It preserves RGB colours. Use `--flip-x` and `--flip-y` to mirror the image.
 - **Sampling.** Each sample averages its source area with alpha weighting, using the encoded channel values. Fully transparent pixels contribute no colour. `--alpha-threshold` skips samples below a specified opacity (0–255, default 1). Zero opacity always stays blank. `--matte '#RRGGBB'` sets the background for partial opacity. It defaults to black or white with `--invert`. Set `--contrast` from 0 to 400 percent around mid-grey (default 100), then add `--brightness` from −255 to 255 (default 0).
 - **Limits.** Read up to 16 MiB of encoded data. Allow 16,384 pixels per side and 16,777,216 pixels in total. Off-spec, truncated and excessively complex files can fail. The [grid limits](#cli-behaviour) apply to the output. Use a smaller bounding box for an extreme aspect ratio. Run `gbolt image --help` for the full command.
+
+#### Supported image profiles
+
+| Input | What Glyphbolt reads |
+| --- | --- |
+| PGM and Farbfeld | Plain P2 or binary P5 greyscale with maximum value 1–65535. Farbfeld uses straight RGBA16. Both convert to 8-bit channels. |
+| XWD | X11 version 7 ZPixmap without an X offset. TrueColor with 8, 16, 24 or 32 bits per pixel, or an 8-bit indexed image. |
+| DDS | Top level of one 2D texture. Masked RGB(A), BC1, BC2 and BC3, including DX10 RGBA8, BGRA8, BGRX8 and BC1–3 UNORM or sRGB. Declared mip levels must fit the file. |
+| ICO | Largest icon by area, then highest declared bit depth. PNG or uncompressed 1, 4, 8, 16, 24 or 32-bit Windows bitmap with a transparency mask. |
+| Radiance HDR | RGBE, flat or run-length encoded. All scan directions. No XYZE or exposure adjustment. |
+| OpenEXR | Version 2 single-part scanlines with contiguous chunks in increasing or decreasing Y order. Uncompressed, RLE, ZIPS or ZIP. Full-resolution RGB or Y with optional alpha. HALF, FLOAT and normalised UINT channels. No tiles, extra channels or deep data. |
+
+HDR and OpenEXR assume linear sRGB, clip to the unit range and convert to sRGB bytes. OpenEXR returns the data window with straight alpha. It allows at most 4,096 attributes and 4,096 chunks. Each compressed ZIP stream allows eight DEFLATE blocks plus one per full 4 KiB of decoded data.
 
 ### Blood library
 
@@ -213,7 +227,7 @@ let _ = drawing.execute("text 2 1 e Hello")?
 assert drawing.grid(true)?.to_text(.Plain) == "+-------+\n| Hello |\n+-------+\n"
 ```
 
-Decode image bytes with [`decode_image`](lib/image_decode.blood) or use `decode_tga` for a known footerless TGA. You can also supply a `PixelImage` with width and height in pixels and a row-major vector of straight RGBA8 bytes. The [sampler](lib/image_grid.blood) checks the buffer before use and returns a grid. The library defaults to 80 columns, an ASCII ramp and no colour. Set the palette before generating a coloured grid.
+Decode image bytes with [`decode_image`](lib/image_decode.blood) or use `decode_tga` for a known footerless TGA. Use `decode_image(bytes, false)` to ignore JPEG orientation. You can also supply a `PixelImage` with width and height in pixels and a row-major vector of straight RGBA8 bytes. The [sampler](lib/image_grid.blood) checks the buffer before use and returns a grid. The library defaults to 80 columns, an ASCII ramp and no colour. Set the palette before generating a coloured grid.
 
 ```blood
 let pixels = glyphbolt.decode_image(bytes)?
@@ -379,19 +393,19 @@ TOIlet can crop all four margins and apply a border. The pyfiglet option strips 
 | BMP input | ✓ | ◐ | ✓ | ✓ | ✓ | ✓ |
 | QOI input | ✓ | ✓ | ✗ | ✓ | ✓ | ✓ |
 | PPM input | ✓ | ◐ | ✗ | ✓ | ✓ | ✓ |
-| PGM input with 16-bit samples | ✗ | ◐ | ✗ | ✓ | ✗ | ✓ |
+| PGM input with 16-bit samples | ✓ | ◐ | ✗ | ✓ | ✗ | ✓ |
 | SVG input | ✗ | ✓ | ✗ | ✗ | ◐ | ✗ |
 | AVIF and HEIF input | ✗ | ✓ | ✗ | ✗ | ◐ | ✗ |
 | JPEG XL input | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| X Window Dump input | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Apply JPEG EXIF orientation to local files | ✗ | ✓ | ✗ | ✓ | ✓ | ✗ |
+| X Window Dump input | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Apply JPEG EXIF orientation to local files | ✓ | ✓ | ✗ | ✓ | ✓ | ✗ |
 | Live refresh when input file changes | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | TGA input | ✓ | ◐ | ✗ | ✓ | ◐ | ◐ |
-| OpenEXR and Radiance HDR input | ✗ | ◐ | ✗ | ✓ | ✗ | ✗ |
-| Farbfeld input | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
-| DDS and ICO input | ✗ | ◐ | ✗ | ✓ | ✗ | ✗ |
+| OpenEXR and Radiance HDR input | ✓ | ◐ | ✗ | ✓ | ✗ | ✗ |
+| Farbfeld input | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| DDS and ICO input | ✓ | ◐ | ✗ | ✓ | ✗ | ✗ |
 
-- Glyphbolt uses the Blood 0.0.30 image package. See [formats and limits](#converting-images) for the supported still-image profiles.
+- Glyphbolt combines the Blood 0.0.30 image package with local decoders. See [formats and limits](#converting-images) and [supported image profiles](#supported-image-profiles).
 - Chafa can use optional codecs. Its macOS ImageIO fallback accounts for the ◐ marks above. ImageIO decoded sample files for each of those formats on macOS 26.7.3, including 16-bit PGM. Other system versions may differ.
 - Both Blood tools use a decoder that detects TGA 2.0 files with a footer. Bloodscii can also fall back to the browser for formats such as SVG and AVIF. HEIF support depends on the browser.
 - GIF input can mean reading only the first frame. AIC needs `--only-save` to mix GIFs with stills or process several GIFs together.

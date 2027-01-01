@@ -101,3 +101,9 @@ sample a 640×360 RGBA gradient with hard edges and partial transparency.
 The ASCII case writes 80 columns of plain text. The Braille case writes
 160 columns with 256-colour ANSI. Each includes encoding and excludes source
 generation, file decoding and terminal I/O. Compare each case across builds.
+
+Run `blood bench -k bench_exif --samples 31` for the [JPEG decoder](../lib/image_decode_bench.blood).
+The stored and rotated cases decode the same 1280×720 JPEG with an EXIF
+quarter turn. The square case exercises in-place rotation at 1024×1024.
+Each measures decoding from memory, including any rotation. Image generation,
+encoding, terminal sampling and output are outside the timer.

@@ -1,0 +1,53 @@
+namespace glyphbolt
+
+// X11 v7 always records its header and colour entries in network order.
+// The image has its own byte order. Ignore the untrusted window name.
+priv fn decode_xwd(data: [u8]) -> PixelImage fails { ImageError } {
+    if data.len() < 100 { fail .Invalid }
+    let header = std.bytes.load_u32_be(data, 0).to_u64()
+    if header < 100 || header > data.len() || (header > 100 && data[header - 1] != 0) { fail .Invalid }
+    if std.bytes.load_u32_be(data, 8) != 2 || std.bytes.load_u32_be(data, 24) != 0 { fail .Unsupported }
+    let width = std.bytes.load_u32_be(data, 16).to_u64()
+    let height = std.bytes.load_u32_be(data, 20).to_u64()
+    check_image_size(width, height)?
+    let depth = std.bytes.load_u32_be(data, 12)
+    let order = std.bytes.load_u32_be(data, 28)
+    let pad = std.bytes.load_u32_be(data, 40).to_u64()
+    let bits = std.bytes.load_u32_be(data, 44)
+    let stride = std.bytes.load_u32_be(data, 48).to_u64()
+    let visual = std.bytes.load_u32_be(data, 52)
+    let colours = std.bytes.load_u32_be(data, 76).to_u64()
+    if order > 1 || !(pad is 8 | 16 | 32) || depth == 0 || depth > bits { fail .Invalid }
+    if !(bits is 8 | 16 | 24 | 32) { fail .Unsupported }
+    if stride != (width * bits.to_u64() + pad - 1) / pad * (pad / 8) { fail .Invalid }
+    let start = header + colours * 12
+    if start + height * stride != data.len() { fail .Invalid }
+    if visual == 4 {
+        let masks = [std.bytes.load_u32_be(data, 56), std.bytes.load_u32_be(data, 60),
+                     std.bytes.load_u32_be(data, 64), 0]
+        return decode_packed(data[start..], width, height, stride, bits, order == 0, masks)?
+    }
+    if bits != 8 || visual > 3 { fail .Unsupported }
+    if colours == 0 || colours > 256 { fail .Invalid }
+    let palette = [0u32; 256]
+    for i in 0..colours {
+        let at = header + i * 12
+        let key = std.bytes.load_u32_be(data, at)
+        if key >= 1u32 << depth || palette[key] != 0 { fail .Invalid }
+        let rgba = 0xff00_0000u32
+        for c in 0..3u32 {
+            let value = std.bytes.load_u16_be(data, at + 4 + c.to_u64() * 2).to_u32()
+            rgba |= ((value + 128) / 257) << (c * 8)
+        }
+        palette[key] = rgba
+    }
+    let rgba = Vec.with_capacity_u8(width * height * 4)
+    for y in 0..height {
+        for x in 0..width {
+            let pixel = palette[data[start + y * stride + x]]
+            if pixel == 0 { fail .Invalid }
+            rgba.push_u32_le(pixel)
+        }
+    }
+    PixelImage { width, height, rgba }
+}

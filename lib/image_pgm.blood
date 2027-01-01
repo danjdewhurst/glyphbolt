@@ -1,0 +1,86 @@
+namespace glyphbolt
+
+@derive(Copy)
+priv struct PgmCursor { at: u64 = 2, comments: u64 = 0 }
+
+priv fn pgm_space(b: u8) -> bool { b == ' ' || (b >= 9 && b <= 13) }
+
+priv fn pgm_comment(data: [u8], mut pos: PgmCursor) fails { ImageError } {
+    if pos.comments == MAX_IMAGE_CHUNKS { fail .Limit }
+    pos.comments += 1
+    while pos.at < data.len() && !(data[pos.at] is '\n' | '\r') { pos.at += 1 }
+}
+
+priv fn pgm_skip(data: [u8], mut pos: PgmCursor) fails { ImageError } {
+    while pos.at < data.len() {
+        let b = data[pos.at]
+        if b == '#' { pgm_comment(data, mut pos)? }
+        else if pgm_space(b) { pos.at += 1 }
+        else { break }
+    }
+}
+
+priv fn pgm_number(data: [u8], mut pos: PgmCursor) -> u64 fails { ImageError } {
+    pgm_skip(data, mut pos)?
+    let start = pos.at
+    let value = 0u64
+    while pos.at < data.len() && std.text.is_ascii_digit(data[pos.at]) {
+        value = value * 10 + (data[pos.at] - '0').to_u64()
+        if value > 0xffff_ffff { fail .Invalid }
+        pos.at += 1
+    }
+    if pos.at == start { fail .Invalid }
+    value
+}
+
+// Match the PPM decoder's nearest-byte conversion, rounding ties to even.
+priv fn pgm_scale(value: u64, maximum: u64) -> u8 {
+    let n = value * 255
+    let q = n / maximum
+    let twice = 2 * (n % maximum)
+    if twice > maximum || (twice == maximum && q & 1 == 1) { (q + 1).to_u8() } else { q.to_u8() }
+}
+
+priv fn decode_pgm(data: [u8]) -> PixelImage fails { ImageError } {
+    if data.len() < 3 || (!pgm_space(data[2]) && data[2] != '#') { fail .Invalid }
+    let pos = PgmCursor {}
+    let width = pgm_number(data, mut pos)?
+    let height = pgm_number(data, mut pos)?
+    check_image_size(width, height)?
+    let maximum = pgm_number(data, mut pos)?
+    if maximum == 0 || maximum > 65535 { fail .Invalid }
+    let count = width * height
+    let plain = data[1] == '2'
+    if plain {
+        // At least one separator and one digit per plain sample.
+        if data.len() - pos.at < 2 * count { fail .Invalid }
+    } else {
+        // Skip exactly the header delimiter. Binary samples may themselves
+        // be '#', a space or a newline. Treat CRLF as one delimiter.
+        if pos.at < data.len() && data[pos.at] == '#' { pgm_comment(data, mut pos)? }
+        if pos.at == data.len() || !pgm_space(data[pos.at]) { fail .Invalid }
+        let needed = if maximum > 255 { count * 2 } else { count }
+        if data[pos.at..].starts_with(b"\r\n") { pos.at += 1 }
+        pos.at += 1
+        if data.len() - pos.at != needed { fail .Invalid }
+    }
+    let rgba = Vec.with_capacity_u8(count * 4)
+    for _ in 0..count {
+        let value = if plain { pgm_number(data, mut pos)? }
+            else if maximum > 255 {
+                pos.at += 2
+                std.bytes.load_u16_be(data, pos.at - 2).to_u64()
+            } else {
+                pos.at += 1
+                data[pos.at - 1].to_u64()
+            }
+        if value > maximum { fail .Invalid }
+        let gray = if maximum == 255 { value.to_u8() } else { pgm_scale(value, maximum) }
+        rgba.push_u32_le(0xff00_0000 | gray.to_u32() * 0x010101)
+    }
+    if plain {
+        pgm_skip(data, mut pos)?
+        if pos.at != data.len() { fail .Invalid }
+    }
+    PixelImage { width, height, rgba }
+}
