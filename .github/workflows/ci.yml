@@ -45,6 +45,7 @@ jobs:
           ./glyphbolt </dev/null > "$RUNNER_TEMP/out" 2> "$RUNNER_TEMP/err"
           test ! -s "$RUNNER_TEMP/err"
           diff benchmarks/startup.txt "$RUNNER_TEMP/out"
+          python3 -B -m unittest discover -s tests
 
       - name: Identify the tested merge base
         if: github.event_name == 'pull_request'
