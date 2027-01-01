@@ -105,6 +105,19 @@ test "sequence punctuation preserves replies, comments and quoted words" {
     assert quoted.message_count() == 2 && quoted.events[0].text.lines[0] == "ok; %% yes"
 }
 
+test "sequence heading punctuation cannot swallow a later message" {
+    for heading in ["opt Max\" size", "loop x\" values", "rect #abc Max\" size", "alt Max\" size"] {
+        let chart = parse_sequence("sequenceDiagram; participant A; $heading; A->>B: \"ok\"; end")?
+        assert chart.message_count() == 1 && chart.events[1].text.lines[0] == "ok"
+    }
+    let caption = parse_sequence("sequenceDiagram; rect #abc \"A; B\"; A->>B: \"ok\"; end")?
+    assert caption.events[0].text.lines[0] == "rect A; B"
+    for bad in ["A->>B: \"hello", "loop \"ready", "A->>B: \"hello; B-->>A: \"ok\""] {
+        let result = try parse_sequence("sequenceDiagram\n$bad")
+        assert result is .Err(e) && e.kind == .Label && e.line == 2
+    }
+}
+
 test "quoted sequence IDs protect operators and note delimiters" {
     let src = "sequenceDiagram; participant \"Stage as X\" as Prep; \"Input->Output\" ->> \"Stage as X\": Ready"
     let chart = parse_sequence("$src; \"Stage as X\" ->> \"D, E: F\": Go; Note over \"Input->Output\",\"D, E: F\": Shared")?

@@ -291,6 +291,7 @@ client-x->>box-x: after
     def test_invalid_sequence_has_one_safe_line_specific_diagnostic(self):
         for body, line, kind in (
             ("", 1, "sequence"), ("participant A as", 2, "participant"),
+            ('A->>B: "unfinished', 2, "label"), ('opt "unfinished', 2, "label"),
             ("box Group\nactor A", 2, "participant_box"),
             ("A->>B: start\ndeactivate B", 3, "activation"),
             ("A-->>-B: too early", 2, "activation"),

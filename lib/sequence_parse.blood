@@ -28,20 +28,21 @@ priv fn seq_text(raw: view str, line: u64) -> DiagramText fails { DiagramError }
     if text.is_empty() { return DiagramText {} }
     // A quoted phrase inside a sentence keeps its punctuation. Strip
     // delimiters only when they surround the entire label.
-    let literal = text.byte(0) == '"' && seq_quote_end(text, 0, line)? < text.len()
+    let literal = text.byte(0) == '"' && seq_quote_end(text, 0, line, .Label)? < text.len()
     diagram_text(text, line, true, literal)?
 }
 
 // Quoted participant IDs can contain arrow operators, "as", commas
 // and colons. Only scan for separators outside a complete quoted ID.
-priv fn seq_quote_end(src: view str, start: u64, line: u64) -> u64 fails { DiagramError } {
+priv fn seq_quote_end(src: view str, start: u64, line: u64, kind: DiagramProblem = .Participant)
+    -> u64 fails { DiagramError } {
     let i = start + 1
     while i < src.len() {
         if src.byte(i) == '"' { return i + 1 }
         if src.byte(i) == '\\' && i + 1 < src.len() && (src.byte(i + 1) is '\\' | '"') { i += 1 }
         i += 1
     }
-    fail diagram_error(line, .Participant)
+    fail diagram_error(line, kind)
 }
 
 priv fn seq_delimiter(src: view str, separator: u8, line: u64) -> u64 fails { DiagramError } {
@@ -387,11 +388,35 @@ priv fn seq_statement(mut parser: SeqParser, src: str, line: u64) fails { Diagra
     if parser.chart.events.len() > MAX_SEQUENCE_EVENTS { fail diagram_error(line, .Limit) }
 }
 
+// A heading starts after its keyword and optional tint. Unlike a
+// participant declaration, it does not need an arrow or a colon.
+priv fn seq_label_start(raw: str, start: u64) -> u64 {
+    let at = start
+    diagram_gap(raw, mut at)
+    let word = at
+    while at < raw.len() && std.text.is_ascii_alpha(raw.byte(at)) { at += 1 }
+    if at == raw.len() || !(raw.byte(at) is ' ' | '\t') { return raw.len() }
+    let tag = std.text.ascii_lower_str(raw[word..at].clone())
+    diagram_gap(raw, mut at)
+    match tag {
+        "loop" | "opt" | "alt" | "par" | "critical" | "break" | "else" | "and" | "option" => at,
+        "box" | "rect" => {
+            let end = at
+            while end < raw.len() && raw.byte(end) != ';' { end += 1 }
+            let (_, skip) = seq_tint(raw[at..end])
+            at += skip
+            diagram_gap(raw, mut at)
+            at
+        },
+        _ => raw.len(),
+    }
+}
+
 priv fn seq_statements(mut parser: SeqParser, raw: str, line: u64) fails { DiagramError } {
     diagram_check(raw, line)?
     let at = 0u64
     let start = 0u64
-    let label = raw.len()
+    let label = seq_label_start(raw, start)
     while at < raw.len() {
         let b = raw.byte(at)
         if b == '\\' && at + 1 < raw.len() && raw.byte(at + 1) is '\\' | '"' {
@@ -407,14 +432,25 @@ priv fn seq_statements(mut parser: SeqParser, raw: str, line: u64) fails { Diagr
         }
         if b == '"' && (at == label || (at < label &&
             (at == start || raw.byte(at - 1) is ' ' | '\t' | ',' | '>' | ')' | 'x' | '+' | '-'))) {
-            at = seq_quote_end(raw, at, line)?
+            let kind: DiagramProblem = if at == label { .Label } else { .Participant }
+            let end = seq_quote_end(raw, at, line, kind)?
+            // Do not consume a subsequent statement or comment when an
+            // opening quote is only closed inside that later statement.
+            if at == label && (raw[at..end].contains(";") || raw[at..end].contains("%%")) {
+                let next = end
+                diagram_gap(raw, mut next)
+                if next < raw.len() && raw.byte(next) != ';' && !raw[next..].starts_with("%%") {
+                    fail diagram_error(line, .Label)
+                }
+            }
+            at = end
             continue
         }
         if b == '%' && at + 1 < raw.len() && raw.byte(at + 1) == '%' { break }
         if b == ';' {
             seq_statement(mut parser, std.text.trim_view(raw[start..at]), line)?
             start = at + 1
-            label = raw.len()
+            label = seq_label_start(raw, start)
         }
         at += 1
     }
