@@ -105,10 +105,12 @@ def print_summary(title, result):
         print(f"| {key} | {before} | {value:.3f} | {delta} |")
 
 
-def comparable_builds(paths, fixture, source=None):
+def comparable_builds(paths, fixture, *sources):
     builds = {k: path for k, path in paths.items()
               if (path.parent / "benchmarks" / fixture).exists()}
-    if source and "base" in builds and "candidate" in builds:
+    for source in sources:
+        if "base" not in builds or "candidate" not in builds:
+            break
         before = builds["base"].parent / source
         after = builds["candidate"].parent / source
         if not before.is_file() or before.read_bytes() != after.read_bytes():
@@ -129,22 +131,25 @@ def main():
     # Compare the same input, with each revision's own expected output.
     banner = ("banner", "--width", "80", "--no-colour")
     workloads = {
-        "banner": ("ASCII banner (80 columns)", None, (*banner, "Glyphbolt")),
-        "keycaps": ("TOIlet file and banner (80 columns)", "examples/keycaps.tlf",
+        "banner": ("ASCII banner (80 columns)", (), (*banner, "Glyphbolt")),
+        "keycaps": ("TOIlet file and banner (80 columns)", ("examples/keycaps.tlf",),
                     (*banner, "--font", "examples/keycaps.tlf", "Glyphbolt")),
-        "drawing": ("Drawing script (38 × 11)", "examples/bolt.draw",
+        "drawing": ("Drawing script (38 × 11)", ("examples/bolt.draw",),
                     ("draw", "--input", "examples/bolt.draw", "--ascii", "--no-colour")),
-        "image": ("PNG to ASCII (80 × 20)", "examples/ridge.png",
+        "image": ("PNG to ASCII (80 × 20)", ("examples/ridge.png",),
                   ("image", "examples/ridge.png", "--width", "80", "--ascii", "--no-colour")),
-        "diffusion": ("PNG with automatic contrast and diffusion (80 × 20)", "examples/ridge.png",
+        "diffusion": ("PNG with automatic contrast and diffusion (80 × 20)", ("examples/ridge.png",),
                       ("image", "examples/ridge.png", "--width", "80", "--ramp", " @",
                        "--auto-contrast", "--dither", "diffusion", "--no-colour")),
+        "truetype": ("PNG with TrueType shapes (64 × 16)", ("examples/ridge.png", "tests/images/shapes.ttf"),
+                     ("image", "examples/ridge.png", "--font", "tests/images/shapes.ttf",
+                      "--glyphs", " .AILORT", "--width", "64", "--no-colour")),
     }
-    for name, (_, source, arguments) in workloads.items():
+    for name, (_, sources, arguments) in workloads.items():
         fixture = f"{name}.txt"
-        builds = comparable_builds(paths, fixture, source)
+        builds = comparable_builds(paths, fixture, *sources)
         if "candidate" in builds:
-            flags = tuple(str(paths["candidate"].parent / arg) if arg == source else arg
+            flags = tuple(str(paths["candidate"].parent / arg) if arg in sources else arg
                           for arg in arguments)
             result[name] = benchmark(builds, f"{name}-v1", fixture, flags)
     Path("performance.json").write_text(json.dumps(result, indent=2) + "\n")

@@ -68,6 +68,12 @@ priv fn read_fonts(path: str, mode: FontRead, entry: str = "")
         return files
     }
     let data = std.sys.Fs.read_regular_bounded(path, glyphbolt.MAX_FONT_ZIP_BYTES)?
+    unpack_fonts(move data, path, mode, entry)?
+}
+
+priv fn unpack_fonts(move data: std.bytes.Bytes, path: str, mode: FontRead, entry: str)
+    -> Vec<glyphbolt.ArchivedFont> fails { FontFailure } {
+    let files: Vec<glyphbolt.ArchivedFont> = []
     if data.len() >= 2 && data.byte(0) == 'P' && data.byte(1) == 'K' {
         if mode is .Names {
             let names = glyphbolt.list_font_zip(data.view_of()) catch { e => fail archive_failure(e) }
@@ -96,7 +102,10 @@ priv fn read_fonts(path: str, mode: FontRead, entry: str = "")
 
 priv fn load_font(path: str, entry: str) -> glyphbolt.FigFont
     needs { std.sys.Fs } fails { FontFailure, std.sys.IoError } {
-    let files = read_fonts(path, .File, entry)?
+    single_font(read_fonts(path, .File, entry)?)?
+}
+
+priv fn single_font(files: [glyphbolt.ArchivedFont]) -> glyphbolt.FigFont fails { FontFailure } {
     if files.len() == 1 { return parse_font(files[0])? }
     fail FontFailure { code: "font_selection", message: "Select --font-entry NAME from glyphbolt fonts list FILE." }
 }

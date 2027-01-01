@@ -116,6 +116,14 @@ matching silhouettes and filling smooth areas. It prepares the 128 built-in
 shapes before the timer starts. Compare each case with the same workload
 in another build.
 
+The **TrueType v1** CLI workload runs the image guide's
+[test font example](../docs/images.md#shape-matching-and-repeated-text)
+with `--no-colour` for a [64×16 result](truetype.txt). It includes parsing
+the 964-byte font, rasterising the selected outlines and matching shapes.
+Compare builds only when both the font and PNG match. For a library client
+that reuses the masks, measure `ImageShapes.from_truetype` separately from
+`PixelImage.to_grid`.
+
 Three additional cases use the Braille source and size. `bench_image_median`
 changes only the sampling method. `bench_image_din99d` changes only the
 distance metric for indexed output. `bench_image_ansi_amber` applies an

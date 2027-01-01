@@ -123,6 +123,21 @@ pub fn ImageShapes.from_classes(include: [ImageClass], exclude: [ImageClass] = [
     move set
 }
 
+// Glyph lists are shared by cell fonts and outline fonts. Keep the
+// first occurrence so ties in the matcher follow the caller's order.
+priv fn shape_codes(characters: str) -> Vec<u32> fails { ImageRenderError } {
+    let names = image_glyphs(characters, 1) ?? fail .InvalidShapes
+    let codes: Vec<u32> = []
+    for name in names {
+        let scalar = std.text.decode_char(name, 0)
+        if scalar.len != name.len() { fail .InvalidShapes }
+        let code: u32 = scalar.c
+        if !codes.contains(code) { codes.push(code) }
+    }
+    if codes.len() == 1 && codes[0] == 32 { fail .InvalidShapes }
+    move codes
+}
+
 /// Import up to 64 printable, single-column scalar characters from a
 /// parsed FIGlet or TOIlet font. Spaces and hardblanks leave holes.
 /// Only the output character and a 32-bit silhouette are retained.
@@ -132,16 +147,9 @@ pub fn ImageShapes.from_font(font: view FigFont, characters: str) -> ImageShapes
         fail .InvalidShapes
     }
     if std.text.decode_char(font.hardblank, 0).len != font.hardblank.len() { fail .InvalidShapes }
-    let names = image_glyphs(characters, 1) ?? fail .InvalidShapes
+    let codes = shape_codes(characters)?
     let set = ImageShapes {}
-    for name in names {
-        let scalar = std.text.decode_char(name, 0)
-        if scalar.len != name.len() { fail .InvalidShapes }
-        let code: u32 = scalar.c
-        let duplicate = for glyph in set.glyphs {
-            if glyph.code == code { break true }
-        } else { false }
-        if duplicate { continue }
+    for code in codes {
         let .Some(glyph) = font.glyph(code.to_i32()) else { fail .InvalidShapes }
         if glyph.rows.len() != font.height || glyph.width == 0 { fail .InvalidShapes }
         let areas = [0u64; 32]
@@ -154,7 +162,6 @@ pub fn ImageShapes.from_font(font: view FigFont, characters: str) -> ImageShapes
         if (mask == 0) != (code == 32) { fail .InvalidShapes }
         set.glyphs.push(ShapeGlyph { code, mask })
     }
-    if set.len() == 1 && set.glyphs[0].mask == 0 { fail .InvalidShapes }
     move set
 }
 

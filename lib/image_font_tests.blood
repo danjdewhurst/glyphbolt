@@ -1,0 +1,47 @@
+namespace glyphbolt
+
+// Coordinates in a synthetic 32×64 cell, baseline at its bottom edge.
+priv fn mask_rectangle(mut sink: MaskSink, left: f32, right: f32, bottom: f32, top: f32) {
+    text.font.OutlineSink.move_to(mut sink, left, bottom)
+    text.font.OutlineSink.line_to(mut sink, left, top)
+    text.font.OutlineSink.line_to(mut sink, right, top)
+    text.font.OutlineSink.line_to(mut sink, right, bottom)
+    text.font.OutlineSink.close(mut sink)
+}
+
+test "TrueType fill clips overhangs, counts overlaps and cuts reversed holes" {
+    let sink = MaskSink { ascent: 64.0, sx: 1.0, sy: 1.0 }
+    mask_rectangle(mut sink, -100.0, 24.0, -10.0, 70.0)
+    mask_rectangle(mut sink, 8.0, 36.0, -1.0, 68.0)
+    assert mask_coverage(mut sink) == 0xffffffff
+    mask_rectangle(mut sink, 0.0, 32.0, 0.0, 64.0)
+    mask_rectangle(mut sink, 24.0, 8.0, 8.0, 56.0)
+    assert mask_coverage(mut sink) == 0xf999999f
+    assert mask_coverage(mut sink) == 0
+    mask_rectangle(mut sink, -16.0, -1.0, 4.0, 16.0)
+    mask_rectangle(mut sink, 32.0, 48.0, 0.0, 12.0)
+    assert mask_coverage(mut sink) == 0
+}
+
+test "TrueType quadratic coverage uses the control point and respects the edge budget" {
+    let sink = MaskSink { ascent: 64.0, sx: 1.0, sy: 1.0 }
+    text.font.OutlineSink.move_to(mut sink, 0.0, 0.0)
+    text.font.OutlineSink.quad_to(mut sink, 16.0, 64.0, 32.0, 0.0)
+    text.font.OutlineSink.close(mut sink)
+    let mask = mask_coverage(mut sink)
+    assert mask >> 28 == 15
+    assert mask & 0x0000ffff == 0
+    assert (mask >> 16) & 15 == 6
+    sink.remaining = 1
+    mask_rectangle(mut sink, 0.0, 32.0, 0.0, 64.0)
+    assert sink.remaining == 0
+}
+
+test "TrueType import rejects malformed outlines and invalid glyph lists" {
+    let junk = [0u8; 64]
+    assert (try ImageShapes.from_truetype(junk, "X")).is_err()
+    for text in ["", " ", "   ", "A\x1b", "界", "e\u{301}", std.text.repeat("B", 65)] {
+        assert (try shape_codes(text)).is_err()
+    }
+    assert shape_codes("BBA")? == [66u32, 65]
+}

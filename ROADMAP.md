@@ -70,7 +70,7 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 - [ ] Add still decoding for SVG, AVIF, HEIF and JPEG XL. [66–68]
 - [x] Map brightness to presets or custom characters. Render Braille with a configurable threshold. [77–79, 84–85]
 - [x] Add glyph shape matching, symbol classes, fill symbols and repeated text. Extend block symbols with sextant and octant shapes. [76, 80–81, 83, 86]
-- [ ] Extend runtime glyph import to outline fonts. FIGlet and TOIlet shapes already work. [82]
+- [x] Import runtime glyph shapes from FIGlet, TOIlet and TrueType outline fonts. [82]
 - [x] Adjust brightness and contrast independently, reverse the ramp and flip images. [93, 95–96]
 - [x] Add ordered, error diffusion and noise dithering with grain and intensity controls. Implement outlines, hysteresis and histogram stretching. [87–92, 94]
 - [x] Support indexed and RGB output, sampled cell backgrounds, plain text, greyscale and adjustable transparency. [97, 99, 101–102, 106]
