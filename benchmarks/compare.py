@@ -1,0 +1,101 @@
+"""Benchmark prebuilt Glyphbolt binaries. Run from the repository root."""
+import argparse
+import json
+import math
+import os
+import platform
+import statistics
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+# A breach must exceed both thresholds. Times are in ms, sizes in KiB.
+LIMITS = {"median_ms": (0.25, 0.15), "rss_kib": (0.25, 512), "binary_kib": (0.10, 32)}
+ROUNDS = 3
+SAMPLES = 50
+
+
+def measure(binary):
+    # The files avoid blocking if a broken CLI writes more than a pipe can hold.
+    with open(os.devnull, "rb") as stdin, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        actions = [(os.POSIX_SPAWN_DUP2, f.fileno(), n) for n, f in enumerate((stdin, out, err))]
+        start = time.perf_counter_ns()
+        pid = os.posix_spawn(str(binary), ["glyphbolt"], os.environ, file_actions=actions)
+        _, status, usage = os.wait4(pid, 0)
+        ms = (time.perf_counter_ns() - start) / 1e6
+        out.seek(0)
+        if status or err.tell() or out.read(64) != b"Glyphbolt (development build)\n":
+            raise RuntimeError(f"Invalid startup output or exit status from {binary}")
+        return ms, usage.ru_maxrss / (1024 if sys.platform == "darwin" else 1)
+
+
+def summarize(samples, size):
+    times, memory = zip(*samples)
+    return {
+        "median_ms": statistics.median(times),
+        "p95_ms": sorted(times)[math.ceil(len(times) * 0.95) - 1],
+        "rss_kib": statistics.median(memory),
+        "binary_kib": size / 1024,
+    }
+
+
+def regressions(rounds):
+    def exceeded(pair, key, ratio, floor):
+        base = pair["base"][key]
+        return pair["candidate"][key] - base > max(base * ratio, floor)
+
+    return [key for key, (ratio, floor) in LIMITS.items()
+            if sum(exceeded(r, key, ratio, floor) for r in rounds) >= 2]
+
+
+def benchmark(paths):
+    samples = {name: [] for name in paths}
+    rounds = []
+    order = list(paths)
+    for name in order:
+        for _ in range(5):
+            measure(paths[name])
+    for _ in range(ROUNDS):
+        for i in range(SAMPLES):
+            for name in (order if i % 2 == 0 else order[::-1]):
+                samples[name].append(measure(paths[name]))
+        rounds.append({k: summarize(v[-SAMPLES:], paths[k].stat().st_size)
+                       for k, v in samples.items()})
+    return {
+        "workload": "startup-v1",
+        "platform": platform.platform(),
+        "samples_ms_kib": samples,
+        "rounds": rounds,
+        "summary": {k: summarize(v, paths[k].stat().st_size) for k, v in samples.items()},
+        "regressions": regressions(rounds) if "base" in paths else [],
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("candidate", type=Path)
+    parser.add_argument("--base", type=Path)
+    args = parser.parse_args()
+    paths = {"base": args.base} if args.base else {}
+    paths["candidate"] = args.candidate
+    result = benchmark(paths)
+    result.update(revision=os.getenv("GITHUB_SHA"), base=os.getenv("BASE_SHA"),
+                  compiler=os.getenv("BLOOD_VERSION"))
+    Path("performance.json").write_text(json.dumps(result, indent=2) + "\n")
+    print("### CLI startup · 150 launches per build")
+    print("\n| Metric | Base | Candidate | Change |")
+    print("| --- | ---: | ---: | ---: |")
+    summary = result["summary"]
+    for key, value in summary["candidate"].items():
+        base = summary.get("base", {}).get(key)
+        before, delta = (f"{base:.3f}", f"{value / base - 1:+.1%}") if base else ("—", "—")
+        print(f"| {key} | {before} | {value:.3f} | {delta} |")
+    if result["regressions"]:
+        print("\nRegression in " + ", ".join(result["regressions"]))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
