@@ -1,0 +1,29 @@
+namespace glyphbolt
+
+test "every printable ASCII character has a distinct rectangular glyph" {
+    let shapes = Set.new<str>()
+    for c in 32u8..127u8 {
+        let width = glyph_width(c)
+        assert width >= 1 && width <= 5
+        let shape = ""
+        for row in 0..FONT_HEIGHT {
+            let line = glyph_row(c, row)
+            assert line.len() == width
+            for i in 0..width {
+                assert line.byte(i) == ' ' || line.byte(i) == '#'
+            }
+            shape.push(line)
+        }
+        assert shape.contains("#") == (c != ' ')
+        assert shapes.insert(move shape)
+    }
+}
+
+test "non-printable and non-ASCII bytes use the question mark" {
+    for c in [0u8, 31, 127, 128, 255] {
+        assert glyph_width(c) == glyph_width('?')
+        for row in 0..FONT_HEIGHT {
+            assert glyph_row(c, row) == glyph_row('?', row)
+        }
+    }
+}

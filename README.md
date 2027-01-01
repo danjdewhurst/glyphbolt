@@ -1,19 +1,32 @@
 # Glyphbolt
 
-Glyphbolt is a planned [Blood](https://github.com/anomalyco/blood) toolkit for rendering text, images, animations and diagrams in the terminal. **People and AI agents are both first-class users.** The command is `glyphbolt`, with `gbolt` as shorthand.
+Glyphbolt renders UTF-8 text and ASCII banners in the terminal. It is written in [Blood](https://github.com/anomalyco/blood). Use `glyphbolt` or its shorthand `gbolt`. Both commands work without a terminal.
+
+```sh
+printf 'Glyphbolt\n' | gbolt banner --width 80 --no-colour
+```
+
+```text
+ ### #            #    #         #   #
+#    #  #  # ###  ###  ###   ##  #  ###
+# ## #  #  # #  # #  # #  # #  # #   #
+#  # #   ### ###  #  # #  # #  # #   #
+ ### ## ###  #    #  # ###   ##  ##  ##
+```
 
 ## Designed for AI agents
 
-An agent should be able to discover a command, run it without supervision and check the result. For example, it should be able to render a banner for a README, verify that it fits in 80 columns and save it without terminal escape codes.
+Build the [CLI](#development-setup), then run this example from the repository root. It saves the banner once, compares it with stdout and checks that it contains only printable ASCII, newlines and at most 80 columns per line.
 
-Our design goals are to make that workflow predictable.
+```sh
+set -eu
+tmp=$(mktemp -d)
+printf 'Glyphbolt\n' | ./glyphbolt banner --width 80 --no-colour --output "$tmp/art.txt"
+printf 'Glyphbolt\n' | ./gbolt banner --width 80 --no-colour | cmp "$tmp/art.txt" -
+LC_ALL=C awk 'length > 80 || /[^ -~]/ { exit 1 } END { if (!NR) exit 1 }' "$tmp/art.txt"
+```
 
-- **Discover** commands, options and defaults through built-in help with short examples.
-- **Run unattended** with piped input, explicit options and a frame limit for animations.
-- **Reproduce output** by fixing dimensions, colour settings and random seeds.
-- **Check results** using documented exit codes and machine-readable diagnostics. Keep the artwork on stdout and errors on stderr.
-
-See the [agent-friendly CLI guidelines](AGENTS.md#agent-friendly-cli) for how we plan to test these behaviours.
+The CLI refuses to overwrite an existing file unless you specify `--overwrite`. Use `--json-errors` for [machine-readable diagnostics](#cli-behaviour). See the [roadmap](ROADMAP.md) for the remaining work on fonts, images, animation and diagrams.
 
 ## Development setup
 
@@ -33,13 +46,46 @@ blood build cli.main --release -o ./glyphbolt
 
 ### CLI behaviour
 
-Both names accept the same options. Run with no arguments or `--version` to print the build description. Use `-h` or `--help` for usage. The CLI reads no stdin yet. Rendering is [planned](ROADMAP.md).
+Run either name with no arguments or `--version` to print the build description. Use `--help` or `-h` for commands. Run `gbolt banner --help` or `gbolt text --help` for rendering options. Supply one text argument, `--input FILE` or a pipe. Use `--` before text that starts with a dash. Empty input and missing interactive input fail without a prompt.
 
-Success exits with 0. A closed output pipe also stops quietly. Other stdout failures exit with 1 (`output_error`). Unknown arguments or combining help with version exit with 2 (`invalid_arguments`). Errors go to stderr as plain text by default. Add `--json-errors` anywhere to get one JSON object with a stable `code` and a human-readable `message`. For example, `./gbolt --json-errors --unknown` leaves stdout empty and exits with 2.
+```sh
+./gbolt text 'wide 界 and narrow i' --width 12
+./glyphbolt text --input README.md --tab-width 4 --wrap char --ascii
+./gbolt banner 'Hello!' --width 40 --text-anchor n
+./gbolt banner 'Hello!' --fg '#ff8040' --bg blue --colour rgb
+./glyphbolt completions bash
+./gbolt completions zsh
+```
+
+- **Layout.** Width follows the output terminal or defaults to 80 columns. Set `--width` explicitly or use `--ignore-terminal` for stable dimensions. Height grows to fit unless you set `--height`. Tabs use input display columns before wrapping. The default `--wrap word` splits long words between graphemes. Use `char` to wrap at each character or `none` to reject overflow. Output omits trailing spaces.
+- **Position.** `--text-anchor` places lines inside the canvas. `--canvas-anchor` positions the canvas inside the output terminal or an explicit `--viewport 80x24`. Both accept `nw`, `n`, `ne`, `w`, `c`, `e`, `sw`, `s` and `se`. The default is top left (`nw`). The viewport adds leading space without clipping or filling the rest of the terminal.
+- **Limits.** Use UTF-8 input up to 1 MiB. Use 1–4096 columns, 1–16384 rows, up to 1,048,576 cells and tab stops every 1–32 columns (default 4). The original [MIT](LICENSE) [banner font](lib/font.blood) covers printable ASCII. Banners and `text --ascii` replace other visible graphemes with `?`.
+- **Colour.** Redirected and saved output defaults to plain text. `--no-colour` forces plain output. `--colour 256` and `--colour rgb` force indexed and truecolour ANSI output. Automatic colour respects `NO_COLOR` and `TERM=dumb`. Set `--fg` or `--bg` to a named ANSI colour or a quoted `#RRGGBB` value. Input controls are removed. `--preserve-colour` reads the foreground and background from ANSI SGR sequences. An SGR reset restores the terminal default, including when the initial foreground or background was set with an option. Raw escapes never pass through.
+- **Files.** `--output FILE` saves instead of writing to stdout. A new file requires a filesystem with hard links for atomic creation. `--overwrite` can replace a regular file and preserves its POSIX permission bits. New files use mode 0666 subject to umask. Input aliases and symbolic destinations are protected.
+- **Completions.** Use `eval "$(gbolt completions bash)"` in Bash or `source <(gbolt completions zsh)` in Zsh after `compinit`. Each script registers both names.
+
+Errors go to stderr. Add `--json-errors` for one object with a stable `code` and a human-readable `message`. For example, `./gbolt --json-errors --unknown` leaves stdout empty and exits with 2.
+
+| Exit | Meaning | JSON codes |
+| ---: | --- | --- |
+| 0 | Success or a closed output pipe | None |
+| 1 | Cannot read input or save or write output | `input_error`, `output_exists`, `output_error` |
+| 2 | Bad arguments, invalid input or text that cannot fit | `invalid_arguments`, `invalid_input`, `layout_error` |
+
+### Blood library
+
+The [library](lib) has no host capabilities. Call `glyphbolt.render` to get text or `glyphbolt.layout` to inspect the grid. Coordinates start at zero. The two columns of a wide glyph refer to the same cell. Out-of-bounds lookups return `None`.
+
+```blood
+let art = glyphbolt.render("Glyphbolt", font: .Banner, width: 80)?
+let grid = glyphbolt.layout("界", width: 2)?
+assert grid.width() == 2
+assert grid.cell(2, 0).is_none()
+```
 
 ## Feature comparison
 
-Glyphbolt supports built-in help and JSON errors under both command names. It has no rendering features yet. Speed, memory use and rendering quality still need benchmarks.
+The tables describe the verified commands and library. See the [performance checks](benchmarks/README.md) for reproducible measurements.
 
 [Banners and drawing](#banners-and-drawing) · [Images](#images) · [Animation](#animation) · [Diagrams](#diagrams) · [Sources](#sources)
 
@@ -49,7 +95,7 @@ The overview compares shared features. The tables below compare tools within eac
 
 | Project | Main use | Standard input | Auto width | RGB | Animation | HTML export | Animated GIF export |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Glyphbolt** | Planned toolkit | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| **Glyphbolt** | Text and banners | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
 | FIGlet.js | Text banners | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | pyfiglet | Text banners | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
 | FIGlet | Text banners | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
@@ -77,7 +123,7 @@ AIC = ascii-image-converter. TTE = TerminalTextEffects. Mermaid = mermaid-ascii.
 
 | Feature | Glyphbolt | FIGlet.js | pyfiglet | FIGlet | TOIlet | Charcoal |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Render arbitrary text as large banners | ✗ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| Render arbitrary text as large banners | ◐ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Load external FIGlet (.flf) fonts | ✗ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Load TOIlet (.tlf) fonts | ✗ | ◐ | ✓ | ✓ | ✓ | ✗ |
 | Read ZIP-compressed font files directly | ✗ | ✗ | ✓ | ✓ | ✓ | ✗ |
@@ -91,6 +137,8 @@ AIC = ascii-image-converter. TTE = TerminalTextEffects. Mermaid = mermaid-ascii.
 | Load fonts in a browser | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Render banners synchronously or asynchronously | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 
+Glyphbolt uses its own five-row ASCII font. Other visible graphemes use the question mark glyph.
+
 FIGlet enables TLF by default. FIGlet.js parses uncompressed TLF data, but its loader looks for `.flf` files. TOIlet uses libcaca for spacing and needs zlib support in libcaca for ZIP fonts. The pyfiglet preview script ships in the source tree only.
 
 #### Text layout
@@ -103,15 +151,15 @@ FIGlet enables TLF by default. FIGlet.js parses uncompressed TLF data, but its l
 | Adjust vertical fitting and smushing between lines | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Show hardblank markers in rendered output | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Override left-to-right or right-to-left banner direction | ✗ | ✓ | ✓ | ✓ | ✗ | ✗ |
-| Align banners left, centre or right | ✗ | ✗ | ✓ | ✓ | ✗ | ✗ |
-| Wrap banners to a specified column count | ✗ | ✓ | ✓ | ✓ | ✓ | ✗ |
-| Switch between word and character wrapping | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Align banners left, centre or right | ✓ | ✗ | ✓ | ✓ | ✗ | ✗ |
+| Wrap banners to a specified column count | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| Switch between word and character wrapping | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Join line breaks within paragraphs before rendering | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | Remap characters with .flc control files | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | Read HZ, Shift-JIS and ISO 2022 input | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | Strip or normalise blank lines around a banner | ✗ | ✗ | ✓ | ✗ | ✓ | ✗ |
-| Set banner foreground and background with RGB values | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Set named ANSI foreground and background colours | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Set banner foreground and background with RGB values | ✓ | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Set named ANSI foreground and background colours | ✓ | ✗ | ✓ | ✗ | ✗ | ✗ |
 
 #### Filters and drawing
 
@@ -290,19 +338,21 @@ AIC supports background alpha for PNG and RGB backgrounds for GIF. When stdout i
 
 | Feature | Glyphbolt | TTE | Mermaid | Drip | bloodflame |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| Read text from a file | ✗ | ✓ | ✓ | ✗ | ✗ |
-| Set canvas width or graph width target | ✗ | ✓ | ✓ | ✗ | ✗ |
-| Set canvas height | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Set text and canvas anchors independently | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Wrap input text | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Set tab width | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Ignore terminal dimensions | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Disable colour via CLI flag | ✗ | ✓ | ✗ | ✓ | ✗ |
-| Force ASCII drawing characters via CLI | ✗ | ✗ | ✓ | ✓ | ✗ |
-| Force xterm 256-colour output | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Preserve ANSI colours from input | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Read text from a file | ✓ | ✓ | ✓ | ✗ | ✗ |
+| Set canvas width or graph width target | ✓ | ✓ | ✓ | ✗ | ✗ |
+| Set canvas height | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Set text and canvas anchors independently | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Wrap input text | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Set tab width | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Ignore terminal dimensions | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Disable colour via CLI flag | ✓ | ✓ | ✗ | ✓ | ✗ |
+| Force ASCII drawing characters via CLI | ✓ | ✗ | ✓ | ✓ | ✗ |
+| Force xterm 256-colour output | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Preserve ANSI colours from input | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Declare the terminal background colour for fades | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Choose gradient stops, step counts and direction | ✗ | ✓ | ✗ | ✗ | ✗ |
+
+Glyphbolt exposes these controls for static text and banners. Input colour support covers standard, bright, indexed and RGB foreground and background SGR with semicolon or colon separators.
 
 #### Playback and effects
 
@@ -322,7 +372,7 @@ AIC supports background alpha for PNG and RGB backgrounds for GIF. When stdout i
 | Suppress the final newline | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Use an interactive effect picker | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Edit text and step through frames interactively | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Generate shell completions | ✗ | ✓ | ✓ | ✗ | ✗ |
+| Generate shell completions | ✓ | ✓ | ✓ | ✗ | ✗ |
 | Load custom effect plugins | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Configure effects through generated CLI flags | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Iterate rendered frames from a library | ✗ | ✓ | ✗ | ✗ | ✗ |

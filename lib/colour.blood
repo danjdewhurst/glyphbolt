@@ -1,0 +1,271 @@
+namespace glyphbolt
+
+@derive(Copy, Eq)
+pub enum Colour {
+    Default,
+    Indexed { index: u8 },
+    Rgb { r: u8, g: u8, b: u8 },
+}
+
+@derive(Copy, Eq)
+pub struct Style {
+    pub fg: Colour = .Default,
+    pub bg: Colour = .Default,
+}
+
+@derive(Copy, Eq)
+pub enum ColourMode { Plain, Indexed, Truecolour }
+
+/// Parse an ANSI name, its bright- variant, default, or #RRGGBB.
+pub fn parse_colour(s: str) -> Option<Colour> {
+    if s.len() == 7 && s.starts_with("#") {
+        let rgb: Option<Vec<u8>> = try std.text.from_hex(s[1..])
+        let .Some(v) = rgb else { return .None }
+        return .Some(.Rgb { r: v[0], g: v[1], b: v[2] })
+    }
+    if s.len() > 14 { return .None } // bright-magenta
+    let name = std.text.ascii_lower_str(s)
+    if name == "default" { return .Some(.Default) }
+    let bright = name.starts_with("bright-")
+    let start: u64 = if bright { 7 } else { 0 }
+    let index: u8 = match name[start..] {
+        "black" => 0, "red" => 1, "green" => 2, "yellow" => 3,
+        "blue" => 4, "magenta" => 5, "cyan" => 6, "white" => 7,
+        _ => { return .None },
+    }
+    .Some(.Indexed(if bright { index + 8 } else { index }))
+}
+
+priv fn sgr_parameter(s: str, mut at: u64) -> Option<u8> {
+    if at >= s.len() || !std.text.is_ascii_digit(s.byte(at)) { return .None }
+    let value = 0u64
+    while at < s.len() && s.byte(at) != ';' {
+        let b = s.byte(at)
+        if !std.text.is_ascii_digit(b) { return .None }
+        value = value * 10 + (b - '0').to_u64()
+        if value > 255 { return .None }
+        at += 1
+    }
+    at += 1
+    .Some(value.to_u8())
+}
+
+// Commit a style only after validating the whole SGR. Never replay raw bytes.
+priv fn apply_sgr(s: str, mut style: Style) {
+    if !s.contains(":") { return apply_parameters(s, mut style) }
+    // Colon syntax groups a colour and its components into one parameter.
+    // Accept an omitted or zero RGB colour space. Reject unrelated subfields.
+    if s.len() > 256 { return }
+    let parts = s.split(";")
+    for part in mut parts {
+        if !part.contains(":") { continue }
+        let fields = part.split(":")
+        if !(fields[0] is "38" | "48" | "58") { return }
+        if fields[1] == "5" && fields.len() == 3 {
+            part = std.text.join(fields, ";")
+        } else if fields[1] == "2" && fields.len() == 5 {
+            part = std.text.join(fields, ";")
+        } else if fields[1] == "2" && fields.len() == 6 && (fields[2].is_empty() || fields[2] == "0") {
+            part = "${fields[0]};2;${fields[3]};${fields[4]};${fields[5]}"
+        } else { return }
+    }
+    apply_parameters(std.text.join(parts, ";"), mut style)
+}
+
+priv fn apply_parameters(s: str, mut style: Style) {
+    let next = style
+    let at = 0u64
+    while at <= s.len() {
+        if at == s.len() || s.byte(at) == ';' {
+            next = Style {}
+            at += 1
+            continue
+        }
+        let .Some(code) = sgr_parameter(s, mut at) else { return }
+        if code == 0 { next = Style {} }
+        if code == 39 { next.fg = .Default }
+        if code == 49 { next.bg = .Default }
+        if code >= 30 && code <= 37 { next.fg = .Indexed(code - 30) }
+        if code >= 40 && code <= 47 { next.bg = .Indexed(code - 40) }
+        if code >= 90 && code <= 97 { next.fg = .Indexed(code - 90 + 8) }
+        if code >= 100 && code <= 107 { next.bg = .Indexed(code - 100 + 8) }
+        // Consume underline colour (58) so its parameters cannot set other channels.
+        if code == 38 || code == 48 || code == 58 {
+            let .Some(kind) = sgr_parameter(s, mut at) else { return }
+            let col: Colour = match kind {
+                5 => {
+                    let .Some(n) = sgr_parameter(s, mut at) else { return }
+                    .Indexed(n)
+                },
+                2 => {
+                    let .Some(r) = sgr_parameter(s, mut at) else { return }
+                    let .Some(g) = sgr_parameter(s, mut at) else { return }
+                    let .Some(b) = sgr_parameter(s, mut at) else { return }
+                    .Rgb { r, g, b }
+                },
+                _ => { return },
+            }
+            if code == 38 { next.fg = col }
+            if code == 48 { next.bg = col }
+        }
+    }
+    style = next
+}
+
+priv fn skip_string(src: str, start: u64, osc: bool) -> u64 {
+    // OSC accepts BEL as well as ST. Discard an unterminated payload to EOF.
+    let i = start
+    while i < src.len() {
+        let b = src.byte(i)
+        if osc && b == 7 { return i + 1 }
+        if i + 1 < src.len() && ((b == 27 && src.byte(i + 1) == '\\') ||
+                                 (b == 0xc2 && src.byte(i + 1) == 0x9c)) {
+            return i + 2
+        }
+        i += 1
+    }
+    i
+}
+
+/// Return the next UTF-8 boundary after a control sequence, or at for visible text.
+priv fn skip_control(src: str, at: u64, preserve: bool, mut style: Style) -> u64 {
+    if at >= src.len() { return at }
+    let b = src.byte(at)
+    if b >= 32 && b < 127 { return at }
+    let d = std.text.decode_char(src, at)
+    let c: u32 = d.c
+    let i = at + d.len
+    // Strip bidi controls and line separators. Keep joiners and combining marks.
+    if c > 0x9f {
+        if c == 0x61c || c == 0x200e || c == 0x200f ||
+           (c >= 0x2028 && c <= 0x202e) || (c >= 0x2066 && c <= 0x206f) { return i }
+        return at
+    }
+    // Treat ESC followed by a byte in @.._ like the corresponding C1 control.
+    if c == 27 && i < src.len() {
+        let marker = src.byte(i)
+        if marker < 0x40 || marker > 0x5f {
+            while i < src.len() && src.byte(i) >= 0x20 && src.byte(i) <= 0x2f { i += 1 }
+            if i < src.len() && src.byte(i) >= 0x30 && src.byte(i) <= 0x7e { i += 1 }
+            return i
+        }
+        c = marker.to_u32() + 0x40
+        i += 1
+    }
+    if c == 0x9b {
+        let start = i
+        while i < src.len() && src.byte(i) >= 0x20 && src.byte(i) <= 0x3f { i += 1 }
+        if i < src.len() && src.byte(i) >= 0x40 && src.byte(i) <= 0x7e {
+            if preserve && src.byte(i) == 'm' { apply_sgr(src[start..i], mut style) }
+            return i + 1
+        }
+    }
+    // DCS, SOS, OSC, PM and APC carry opaque strings.
+    if c == 0x90 || c == 0x98 || c == 0x9d || c == 0x9e || c == 0x9f {
+        return skip_string(src, i, c == 0x9d)
+    }
+    i
+}
+
+@derive(Copy)
+priv struct StyleChange { at: u64, style: Style }
+
+// Remove controls before finding grapheme boundaries. A style change inside
+// a cluster starts at the next whole glyph, even across a variation selector.
+priv fn clean_text(src: str, preserve: bool, initial: Style, mut changes: Vec<StyleChange>) -> str {
+    let out = ""
+    let style = initial
+    let start = 0u64
+    let at = 0u64
+    while at < src.len() {
+        let byte = src.byte(at)
+        if (byte >= 32 && byte < 127) || byte == '\t' || byte == '\n' {
+            at += 1
+            continue
+        }
+        let old = style
+        let next = skip_control(src, at, preserve, mut style)
+        if next == at {
+            at += std.text.decode_char(src, at).len
+            continue
+        }
+        out.push(src[start..at])
+        if old != style { changes.push(StyleChange { at: out.len(), style }) }
+        start = next
+        at = next
+    }
+    out.push(src[start..])
+    out
+}
+
+// Only use the fixed xterm palette. Indices 0..15 depend on the terminal theme.
+priv fn cube_index(n: i32) -> i32 {
+    if n < 48 { 0 } else if n < 115 { 1 } else { (n - 35) / 40 }
+}
+
+priv fn cube_value(n: i32) -> i32 {
+    if n == 0 { 0 } else { n * 40 + 55 }
+}
+
+priv fn square(n: i32) -> i32 { n * n }
+
+priv fn indexed(col: Colour) -> Colour {
+    let .Rgb { r, g, b } = col else { return col }
+    let x = cube_index(r.to_i32())
+    let y = cube_index(g.to_i32())
+    let z = cube_index(b.to_i32())
+    let cube = square(r.to_i32() - cube_value(x)) + square(g.to_i32() - cube_value(y)) +
+               square(b.to_i32() - cube_value(z))
+    let grey = std.num.clamp((r.to_i32() + g.to_i32() + b.to_i32() - 9) / 30, 0, 23)
+    let v = grey * 10 + 8
+    if square(r.to_i32() - v) + square(g.to_i32() - v) + square(b.to_i32() - v) < cube {
+        return .Indexed((232 + grey).to_u8())
+    }
+    .Indexed((16 + 36 * x + 6 * y + z).to_u8())
+}
+
+priv fn push_colour(mut out: str, col: Colour, bg: bool, mode: ColourMode) {
+    let base = if bg { 40u64 } else { 30u64 }
+    match col {
+        .Default => std.text.push_u64(mut out, base + 9),
+        .Indexed(n) => {
+            if mode is .Truecolour && n < 16 {
+                let code = if n < 8 { base + n.to_u64() } else { base + 60 + n.to_u64() - 8 }
+                std.text.push_u64(mut out, code)
+            } else {
+                out.push(if bg { "48;5;" } else { "38;5;" })
+                std.text.push_u64(mut out, n.to_u64())
+            }
+        },
+        .Rgb { r, g, b } => {
+            out.push(if bg { "48;2;" } else { "38;2;" })
+            std.text.push_u64(mut out, r.to_u64())
+            out.push(";")
+            std.text.push_u64(mut out, g.to_u64())
+            out.push(";")
+            std.text.push_u64(mut out, b.to_u64())
+        },
+    }
+}
+
+priv fn change_style(mut out: str, old: Style, next: Style, mode: ColourMode) {
+    if mode is .Plain || old == next { return }
+    if next == (Style {}) {
+        out.push("\x1b[0m")
+        return
+    }
+    let from = old
+    let to = next
+    if mode is .Indexed {
+        from = Style { fg: indexed(old.fg), bg: indexed(old.bg) }
+        to = Style { fg: indexed(next.fg), bg: indexed(next.bg) }
+        if from == to { return }
+    }
+    out.push("\x1b[")
+    if from.fg != to.fg { push_colour(mut out, to.fg, false, mode) }
+    if from.bg != to.bg {
+        if from.fg != to.fg { out.push(";") }
+        push_colour(mut out, to.bg, true, mode)
+    }
+    out.push("m")
+}

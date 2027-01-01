@@ -1,0 +1,128 @@
+namespace cli
+
+priv fn help_text(command: Command) -> str {
+    if command is .Completions {
+        return "Usage: glyphbolt completions bash|zsh
+Write completions for glyphbolt and gbolt to stdout. Load after compinit in zsh.
+Example: eval \"$$(gbolt completions bash)\"
+"
+    }
+    if command is .Text | .Banner {
+        let name = if command is .Text { "text" } else { "banner" }
+        return "Usage: glyphbolt $name [OPTIONS] [--] [TEXT]
+       gbolt $name [OPTIONS] [--] [TEXT]
+
+Supply one quoted argument, a UTF-8 file or a pipe (up to 1 MiB).
+Use -- before a literal starting with -. No prompts. Output ends in LF.
+Banners use five-row ASCII lettering. Unsupported characters become ?.
+
+  --input FILE       Read a regular file instead of stdin.
+  --output FILE      Save instead of writing to stdout. Default: create only.
+  --overwrite        Allow replacement of a different regular file.
+  --width N          Canvas columns 1..4096 (stdout terminal width or 80).
+  --height N         Canvas rows 1..16384 (default: fit all lines).
+  --wrap MODE        word (default), char or none. Overflow is an error.
+  --tab-width N      Tab stops every N input columns, 1..32 (default: 4).
+  --text-anchor POS  Align text inside the canvas (default: nw).
+  --canvas-anchor POS  Position the canvas in the viewport (default: nw).
+  --viewport WxH     Set viewport columns and rows (default: terminal or canvas).
+  --ignore-terminal  Ignore terminal dimensions. The fallback width is 80.
+  --ascii            Replace non-ASCII graphemes with ?.
+  --colour MODE      auto (plain when redirected), none, 256 or rgb.
+  --no-colour        Same as --colour none.
+  --preserve-colour  Read ANSI foreground and background colours from input.
+  --fg COLOUR        Set foreground (default: default).
+  --bg COLOUR        Set background (default: default).
+  --json-errors      Report errors on stderr as JSON with code and message.
+  -h, --help         Print this help.
+
+Positions: nw n ne w c e sw s se (c is centre). Limit: 1,048,576 cells.
+Colours: #RRGGBB, default, black, red, green, yellow, blue, magenta, cyan,
+white or a bright- name. Quote hex values. Force 256 or rgb for ANSI files.
+Exit: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout error.
+
+Examples:
+  printf 'Glyphbolt\\n' | gbolt $name --width 80 --no-colour
+  glyphbolt $name 'Hello!' --text-anchor n --output art.txt
+"
+    }
+    "Usage: glyphbolt [--json-errors] COMMAND [OPTIONS]
+       gbolt     [--json-errors] COMMAND [OPTIONS]
+
+  banner [TEXT]        Render a five-row ASCII banner.
+  text [TEXT]          Wrap and position Unicode or ASCII text.
+  completions SHELL    Generate bash or zsh completions for both names.
+
+Pass text as one argument, pipe it or use --input FILE.
+Use COMMAND --help for options, defaults and examples.
+
+  -h, --help           Print help.
+      --version        Print the build description (also with no arguments).
+      --json-errors    Write code and message as JSON on stderr (default: text).
+
+Exit codes: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout error.
+
+  printf 'Glyphbolt\\n' | gbolt banner --width 80
+  glyphbolt text 'hello world' --width 5
+"
+}
+
+priv fn completions(shell: str) -> str fails { Usage } {
+    let flags = "--input --output --overwrite --width --height --wrap --tab-width --text-anchor --canvas-anchor --viewport --ignore-terminal --ascii --colour --no-colour --preserve-colour --fg --bg --json-errors --help"
+    let commands = "text banner completions --help --version --json-errors"
+    let positions = "nw n ne w c e sw s se"
+    let colours = "default black red green yellow blue magenta cyan white bright-black bright-red bright-green bright-yellow bright-blue bright-magenta bright-cyan bright-white"
+    if shell == "bash" {
+        return "_glyphbolt() {
+    local words='$commands' i file cur=\"$${COMP_WORDS[COMP_CWORD]}\"
+    COMPREPLY=()
+    for ((i=1; i<COMP_CWORD; i++)); do
+        case \"$${COMP_WORDS[i]}\" in
+            text|banner) words='$flags'; break ;;
+            completions) words='bash zsh'; break ;;
+            --help|-h|--version|--) return ;;
+        esac
+    done
+    case \"$${COMP_WORDS[COMP_CWORD-1]}\" in
+        --input|--output)
+            while IFS= read -r file; do COMPREPLY+=(\"$$file\"); done < <(compgen -f -- \"$$cur\")
+            return ;;
+        --width|--height|--tab-width|--viewport|--|bash|zsh) return ;;
+        --wrap) words='word char none' ;;
+        --colour) words='auto none 256 rgb' ;;
+        --fg|--bg) words='$colours' ;;
+        --text-anchor|--canvas-anchor) words='$positions' ;;
+    esac
+    COMPREPLY=( $$(compgen -W \"$$words\" -- \"$$cur\") )
+}
+complete -o filenames -F _glyphbolt glyphbolt gbolt
+"
+    }
+    if shell == "zsh" {
+        return "#compdef glyphbolt gbolt
+_glyphbolt() {
+    local -a choices
+    local i
+    choices=($commands)
+    for ((i=2; i<CURRENT; i++)); do
+        case $$words[i] in
+            text|banner) choices=($flags); break ;;
+            completions) choices=(bash zsh); break ;;
+            --help|-h|--version|--) return ;;
+        esac
+    done
+    case $$words[CURRENT-1] in
+        --input|--output) _files; return ;;
+        --width|--height|--tab-width|--viewport|--|bash|zsh) return ;;
+        --wrap) choices=(word char none) ;;
+        --colour) choices=(auto none 256 rgb) ;;
+        --fg|--bg) choices=($colours) ;;
+        --text-anchor|--canvas-anchor) choices=($positions) ;;
+    esac
+    compadd -- $$choices
+}
+compdef _glyphbolt glyphbolt gbolt
+"
+    }
+    fail Usage { message: "Expected completions bash or completions zsh." }
+}

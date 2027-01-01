@@ -1,0 +1,43 @@
+namespace cli
+
+// Compare file identities so aliases, hard links and redirected stdin get the
+// same protection as the literal input path. Never replace a symlink or device.
+priv fn can_replace(path: str, source: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let input = if source.is_empty() {
+        std.sys.stdin_stat()
+    } else {
+        Option.Some(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(source))?)
+    }
+    let target = try { std.sys.Fs.lstat(path)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return false,
+        _ => ?
+    }
+    if !(target.kind is .File) { fail std.sys.io(.Invalid, path) }
+    if input is .Some(file) && file.kind is .File {
+        let original = file.file_id()
+        let existing = target.file_id()
+        if original.is_none() || existing.is_none() || original == existing {
+            fail std.sys.io(.Invalid, path)
+        }
+    }
+    true
+}
+
+priv fn save_file(path: str, bytes: [u8], overwrite: bool, source: str)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if overwrite && can_replace(path, source)? {
+        // Blood's durable replacement preserves the target's POSIX mode bits.
+        return std.sys.Fs.write(path, bytes.to_vec())?
+    }
+    let staged = std.sys.AtomicFile.create(path, 0o666)?
+    {
+        errdefer std.sys.AtomicFile.abort(move staged)
+        staged.write_all(bytes)?
+    }
+    // Publish only the complete file. A hard link creates a new directory
+    // entry atomically and fails with Exists if another writer won.
+    let (temp, fd) = std.sys.AtomicFile.into_parts(move staged)
+    defer std.sys.Fs.remove_os(temp)?
+    std.sys.Fs.close(move fd)?
+    std.sys.Fs.link_os(temp, std.path.OsPath.from_str(path))?
+}

@@ -4,25 +4,6 @@ priv fn startup_message() -> str {
     "${glyphbolt.NAME} (development build)\n"
 }
 
-priv fn help_text() -> str {
-    "Usage: glyphbolt [--json-errors] [--help | --version]
-       gbolt     [--json-errors] [--help | --version]
-
-With no options, print the build description. No input is read.
-
-  -h, --help         Show this help.
-      --version      Print the build description.
-      --json-errors  Write errors as JSON on stderr (default: plain text).
-
-JSON fields: code and message. Exit codes:
-  0  Success or closed output pipe
-  1  Cannot write to stdout (output_error)
-  2  Invalid arguments (invalid_arguments)
-
-Example: gbolt --json-errors --version
-"
-}
-
 priv fn report(json: bool, code: str, message: str) needs { std.sys.Stdio } {
     // Only fixed, JSON-safe diagnostics reach this function.
     let line = if json {
@@ -38,26 +19,9 @@ priv fn report(json: bool, code: str, message: str) needs { std.sys.Stdio } {
     }
 }
 
-priv fn run(args: std.Vec<str>) -> u8 needs { std.sys.Stdio } {
-    let json = false
-    let help = false
-    let version = false
-    let invalid = false
-    for arg in args {
-        match arg {
-            "--json-errors" => { json = true },
-            "--help" | "-h" => { help = true },
-            "--version" => { version = true },
-            _ => { invalid = true },
-        }
-    }
-    if invalid || (help && version) {
-        report(json, "invalid_arguments", "Expected --help or --version with optional --json-errors. See glyphbolt --help.")
-        return 2
-    }
-    let output = if help { help_text() } else { startup_message() }
+priv fn stdout(text: str, json: bool) -> u8 needs { std.sys.Stdio } {
     try {
-        std.sys.Stdio.write_out_no_sigpipe(output)?
+        std.sys.Stdio.write_out_no_sigpipe(text)?
     } catch {
         std.sys.IoError { kind, .. } => {
             if kind is .BrokenPipe { return 0 }
@@ -68,8 +32,111 @@ priv fn run(args: std.Vec<str>) -> u8 needs { std.sys.Stdio } {
     0
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
-    run(std.os.args())
+// Only query the output descriptor. Piped stdin says nothing about the display.
+priv fn resolve_options(req: Request) -> glyphbolt.Options needs { std.sys.Stdio, std.sys.Env, std.os.Libc } {
+    let o = req.options
+    let tty = req.output.is_empty() && std.sys.Stdio.is_tty(1)
+    if tty && !req.ignore_terminal && o.viewport_width == 0 {
+        let size: Option<std.sys.Winsize> = try std.os.term_winsize(1)
+        if size is .Some(dims) {
+            o.viewport_width = std.num.min(dims.cols.to_u64(), glyphbolt.MAX_WIDTH)
+            o.viewport_height = std.num.min(dims.rows.to_u64(), glyphbolt.MAX_HEIGHT)
+        }
+    }
+    if o.width == 0 { o.width = if o.viewport_width > 0 { o.viewport_width } else { 80 } }
+    if req.auto_colour && tty && (std.sys.Env.var("NO_COLOR") ?? "").is_empty() &&
+       std.sys.Env.var("TERM") != .Some("dumb") {
+        let capability = std.sys.Env.var("COLORTERM") ?? ""
+        o.colour = if capability == "truecolor" || capability == "24bit" { .Truecolour } else { .Indexed }
+    }
+    o
+}
+
+priv fn read_input(req: Request) -> str needs { std.sys.Fs, std.sys.Stdio }
+    fails { Usage, std.sys.IoError, std.Malformed } {
+    let source = if req.operand is .Some(value) {
+        value.clone()
+    } else if !req.input.is_empty() {
+        std.sys.Fs.read_regular_bounded(req.input, glyphbolt.MAX_INPUT)?.into_str()?
+    } else if std.sys.Stdio.is_tty(0) {
+        fail Usage { message: "Supply text, pipe UTF-8 input or use --input FILE." }
+    } else {
+        std.sys.Stdio.read_all_bytes(glyphbolt.MAX_INPUT)?.into_str()?
+    }
+    if source.is_empty() { fail Usage { message: "Expected non-empty text or --input FILE." } }
+    source
+}
+
+priv fn run(args: Vec<str>, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.os.Libc }
+    fails { Usage } {
+    let req = parse(args)?
+    if req.help { return stdout(help_text(req.command), json) }
+    if req.command is .Default | .Version { return stdout(startup_message(), json) }
+    if req.command is .Completions {
+        return stdout(completions(req.operand ?? "")?, json)
+    }
+    let input = try { read_input(req)? } catch {
+        std.sys.IoError { kind: .Invalid, .. } => {
+            report(json, "invalid_input", "Use a regular file or piped text up to 1 MiB.")
+            return 2
+        },
+        std.sys.IoError { .. } => {
+            report(json, "input_error", "Could not read input. Check stdin or --input FILE.")
+            return 1
+        },
+        std.Malformed { .. } => {
+            report(json, "invalid_input", "Expected UTF-8 text.")
+            return 2
+        },
+        _ => ?
+    }
+    let output = try { glyphbolt.render(input, resolve_options(req))? } catch {
+        glyphbolt.RenderError.TooWide => {
+            report(json, "layout_error", "Text does not fit. Increase --width or enable wrapping.")
+            return 2
+        },
+        glyphbolt.RenderError.TooTall => {
+            report(json, "layout_error", "Text does not fit. Increase or omit --height.")
+            return 2
+        },
+        glyphbolt.RenderError.Limit | glyphbolt.RenderError.InvalidSize => {
+            report(json, "layout_error", "Reduce input or dimensions. See glyphbolt banner --help.")
+            return 2
+        },
+    }
+    if req.output.is_empty() { return stdout(output, json) }
+    try {
+        save_file(req.output, output, req.overwrite, req.input)?
+    } catch {
+        std.sys.IoError { kind: .Exists, .. } => {
+            report(json, "output_exists", "File exists. Use --overwrite to replace it.")
+            return 1
+        },
+        std.sys.IoError { .. } => {
+            report(json, "output_error", "Cannot save. Choose a writable path distinct from the input.")
+            return 1
+        },
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let args: Vec<str> = []
+    let malformed = false
+    for arg in move std.os.args_bytes() {
+        let value: Option<str> = try arg.into_str()
+        if value is .Some(s) { args.push(s.clone()) } else { malformed = true }
+    }
+    let json = wants_json(args)
+    try {
+        if malformed { fail Usage { message: "Expected UTF-8 arguments." } }
+        provide { std.os.Libc } { run(args, json)? }
+    } catch {
+        Usage { message } => {
+            report(json, "invalid_arguments", "$message See glyphbolt --help.")
+            2
+        },
+    }
 }
 
 test "the CLI identifies the library in one plain text line" {
