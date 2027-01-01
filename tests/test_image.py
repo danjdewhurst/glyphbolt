@@ -54,7 +54,7 @@ class ImageCLI(unittest.TestCase):
 
     def test_formats_and_help(self):
         self.assertEqual(self.render("--formats").decode().splitlines(),
-                         "bmp dds exr farbfeld gif hdr ico jpeg pgm png ppm qoi tga tiff webp xwd".split())
+                         "bmp dds exr farbfeld gif hdr ico jpeg pgm png ppm qoi svg tga tiff webp xwd".split())
         help_text = self.render("--help")
         for flag in (b"--width", b"--height", b"--symbols", b"--colour", b"--ramp", b"--formats"):
             self.assertIn(flag, help_text)
@@ -89,6 +89,27 @@ class ImageCLI(unittest.TestCase):
                 self.assertEqual(self.render(path, "--width", "2", "--ramp", ".#"), b"#.\n")
                 path.write_bytes(tga[:-1])
                 self.error("invalid_image", path)
+                # 60 is both the image ID length and an XML opening angle bracket.
+                path.write_bytes(b"<" + tga[1:18] + b"A" * 60 + tga[18:])
+                self.assertEqual(self.render(path, "--width", "2", "--ramp", ".#"), b"#.\n")
+
+    def test_svg_signatures_transparency_and_limits(self):
+        icon = (b"\xef\xbb\xbf  <!-- original -->\n<svg viewBox='0 0 4 2'>"
+                b"<path d='M1 0H3V2H1Z' fill='white'/></svg>")
+        self.assertEqual(self.render("--width", "4", "--ascii", data=icon), b" @@\n")
+        source = Path("examples/beacon.svg")
+        for width in (40, 80, 160):
+            args = ("--width", str(width), "--symbols", "half", "--colour", "rgb")
+            result = self.render(source, *args)
+            self.assertEqual(len(result.splitlines()), width // 4)
+            self.assertEqual(result, self.render(*args, data=source.read_bytes()))
+        self.error("invalid_image", data=icon[:-1])
+        self.error("invalid_image", data=icon + b"<svg/>")
+        for tag in (b"<image href='file:example'/>", b"<script/>", b"<text>Hello</text>",
+                    b"<use href='https://example.invalid/path'/>"):
+            self.error("unsupported_image", data=b"<svg>" + tag + b"</svg>")
+        self.error("image_limit", data=b"<svg width='4096' height='513'/>")
+        self.error("image_limit", data=b"<svg/>" + b" " * (2 << 20))
 
     def test_jpeg_orientation_before_sizing_and_override(self):
         # APP1 with a little-endian IFD0. Rotate the F 90 degrees clockwise.
@@ -300,7 +321,7 @@ class ImageCLI(unittest.TestCase):
     def test_errors_and_limits(self):
         self.error("invalid_arguments")
         self.error("input_error", "missing\x1b[2J", status=1)
-        self.error("unsupported_image", data=b"<svg></svg>")
+        self.error("unsupported_image", data=b"<html></html>")
         self.error("invalid_image", data=RIDGE.read_bytes()[:-1])
         self.error("invalid_input", data=b"x" * (16 * 1024 * 1024 + 1))
         for dims in (b"16385 1", b"4097 4096"):

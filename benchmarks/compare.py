@@ -144,6 +144,8 @@ def main():
         "truetype": ("PNG with TrueType shapes (64 × 16)", ("examples/ridge.png", "tests/images/shapes.ttf"),
                      ("image", "examples/ridge.png", "--font", "tests/images/shapes.ttf",
                       "--glyphs", " .AILORT", "--width", "64", "--no-colour")),
+        "svg": ("SVG to ASCII (72 × 18)", ("examples/beacon.svg",),
+                ("image", "examples/beacon.svg", "--width", "72", "--ascii", "--no-colour")),
     }
     for name, (_, sources, arguments) in workloads.items():
         fixture = f"{name}.txt"

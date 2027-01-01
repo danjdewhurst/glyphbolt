@@ -124,6 +124,13 @@ Compare builds only when both the font and PNG match. For a library client
 that reuses the masks, measure `ImageShapes.from_truetype` separately from
 `PixelImage.to_grid`.
 
+The **SVG v1** CLI workload runs
+`glyphbolt image examples/beacon.svg --width 72 --ascii --no-colour`.
+It scans the [lighthouse](../examples/beacon.svg), rasterises paths,
+translucent shapes, a linear gradient and three local references at 360×180,
+then checks the [72×18 result](svg.txt). Compare builds with identical SVG
+input. This workload uses the startup protocol and is informational.
+
 Three additional cases use the Braille source and size. `bench_image_median`
 changes only the sampling method. `bench_image_din99d` changes only the
 distance metric for indexed output. `bench_image_ansi_amber` applies an

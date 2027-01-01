@@ -1,0 +1,50 @@
+namespace glyphbolt
+
+test "SVG reads a UTF-8 prologue and renders the viewBox with straight alpha" {
+    let xml = "\u{feff} <?xml version='1.0'?>\n<!-- icon --><svg viewBox='10 20 2 1'><rect x='10' y='20' width='1' height='1' fill='#f00' opacity='.5'/></svg>"
+    let src = decode_image(xml)?
+    assert src.width == 2 && src.height == 1
+    assert src.rgba == [255u8, 0, 0, 128, 0, 0, 0, 0]
+    assert decode_image("<svg/>")?.width == 300
+    assert decode_image("<svg/>")?.height == 150
+}
+
+test "SVG reuses a local definition and honours transforms and gradients" {
+    let copy = "<svg width='5' height='2'><defs><rect id='a' width='2' height='2' fill='white'/></defs><use href='#a'/><g transform='translate(3 0)'><use xlink:href='#a'/></g></svg>"
+    assert decode_image(copy)?.to_grid(width: 5)?.to_text(.Plain) == "@@ @@\n"
+    let ramp = "<svg width='4' height='1'><defs><linearGradient id='s'><stop stop-color='red'/><stop offset='1' stop-color='blue'/></linearGradient></defs><path d='M0 0H4V1H0Z' fill='url(#s)'/></svg>"
+    let image = decode_image(ramp)?
+    assert image.rgba[0] > image.rgba[4] && image.rgba[4] > image.rgba[8]
+    assert image.rgba[10] < image.rgba[14] && image.rgba[15] == 255
+}
+
+test "SVG rejects partial XML and outside content before drawing" {
+    for bad in [
+        "<svg><rect width='4' height='4'/>", "<svg><g></svg>", "<svg></g></svg>",
+        "<svg a='1' a='2'/>", "<svg/><svg/>", "<svg/>trailer", "<svg/><!--",
+    ] {
+        assert (try decode_image(bad)) is .Err(.Invalid)
+    }
+    for bad in [
+        "<html/>", "<!DOCTYPE svg><svg/>", "<svg><image href='file:example'/></svg>",
+        "<svg><use href='other.svg#art'/></svg>", "<svg><script/></svg>",
+        "<svg><g id='a'><use href='#a'/></g></svg>",
+    ] {
+        assert (try decode_image(bad)) is .Err(.Unsupported)
+    }
+}
+
+test "SVG dimensions and XML complexity are bounded before rasterisation" {
+    for bad in ["<svg width='50000'/>", "<svg width='16384' height='129'/>", "<svg viewBox='0 0 1920 1200'/>"] {
+        assert (try decode_image(bad)) is .Err(.Limit)
+    }
+    let deep = std.text.repeat("<g>", 64)
+    let broad = std.text.repeat("<path/>", 8192)
+    assert (try decode_image("<svg>$deep</svg>")) is .Err(.Limit)
+    assert (try decode_image("<svg>$broad</svg>")) is .Err(.Limit)
+    let layers = std.text.repeat("<g opacity='.9'>", 8)
+    let ends = std.text.repeat("</g>", 8)
+    assert (try decode_image("<svg viewBox='0 0 2048 1024'>$layers$ends</svg>")) is .Err(.Limit)
+    let edges = std.text.repeat("V4096V0", 10000)
+    assert (try decode_image("<svg width='16' height='4096'><path d='M0 0$edges'/></svg>")) is .Err(.Limit)
+}

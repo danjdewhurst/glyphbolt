@@ -1,0 +1,112 @@
+namespace glyphbolt
+
+// The SVG renderer accepts an XML prefix after a scanner error. Scan the
+// whole document first to catch malformed tokens and unbalanced elements.
+priv fn svg_whitespace_only(data: [u8]) -> bool {
+    for c in data {
+        if !(c is ' ' | '\n' | '\r' | '\t') { return false }
+    }
+    true
+}
+
+// Inline styles may set opacity. Each open group can require a canvas.
+priv fn svg_group(t: xml.Token, data: [u8]) -> bool {
+    (t.named(data, "g") || t.named(data, "svg") || t.named(data, "a") || t.named(data, "symbol")) &&
+        (t.attr(data, "opacity").is_some() || t.attr(data, "style").is_some())
+}
+
+priv fn check_svg(data: [u8], width: u64, height: u64) fails { ImageError } {
+    let pixels = width * height
+    if pixels > 2_097_152 { fail .Limit }
+    let scanner = xml.Scanner.with_options(xml.Options { max_attributes: 256 })
+    scanner.push(data)
+    scanner.finish()
+    let stack: Vec<xml.Token> = []
+    let elements = 0u64
+    let attrs = 0u64
+    let copies = 0u64
+    let inside_id = 0u64
+    let path_bytes = 0u64
+    let layers = 0u64
+    let peak = 0u64
+    loop {
+        let step = scanner.next() catch {
+            xml.Error.TooLarge { .. } | xml.Error.TooManyAttributes { .. } => fail .Limit,
+            _ => fail .Invalid,
+        }
+        let .Token(t) = step else { break }
+        match t.kind {
+            .Comment | .Pi => {},
+            .Declaration => fail .Unsupported,
+            .Text | .Cdata => {
+                if stack.is_empty() && (t.kind is .Cdata || !svg_whitespace_only(t.content(data))) {
+                    fail .Invalid
+                }
+            },
+            .EndTag => {
+                let n = stack.len()
+                if n == 0 || !std.bytes.eq(t.qualified(data), stack[n - 1].qualified(data)) { fail .Invalid }
+                if inside_id == n { inside_id = 0 }
+                if svg_group(stack[n - 1], data) { layers -= 1 }
+                stack.truncate(n - 1)
+            },
+            .StartTag | .EmptyTag => {
+                if stack.is_empty() {
+                    if elements != 0 { fail .Invalid }
+                    if !t.named(data, "svg") { fail .Unsupported }
+                }
+                elements += 1
+                attrs += t.attr_count
+                if elements > 8192 || attrs > 32768 || stack.len() >= 64 { fail .Limit }
+                let target = t.attr(data, "id").is_some()
+                if t.named(data, "path") {
+                    if t.attr(data, "d") is .Some(d) { path_bytes += d.raw_value(data).len() }
+                } else if t.named(data, "polyline") || t.named(data, "polygon") {
+                    if t.attr(data, "points") is .Some(p) { path_bytes += p.raw_value(data).len() }
+                }
+                if t.named(data, "use") {
+                    // A target cannot itself contain a use. This rules out
+                    // recursion and bounds repeated subtree expansion.
+                    let .Some(link) = t.attr(data, "href") else { fail .Unsupported }
+                    if inside_id != 0 || target || !link.raw_value(data).starts_with(b"#") { fail .Unsupported }
+                    copies += 1
+                }
+                for name in ["script", "text", "tspan", "image", "foreignObject", "style",
+                             "filter", "pattern", "mask", "clipPath", "radialGradient",
+                             "animate", "animateMotion", "animateTransform", "set", "marker"] {
+                    if t.named(data, name) { fail .Unsupported }
+                }
+                if t.kind is .StartTag {
+                    stack.push(t)
+                    if target && inside_id == 0 { inside_id = stack.len() }
+                    if svg_group(t, data) {
+                        layers += 1
+                        if layers > peak { peak = layers }
+                    }
+                }
+            },
+        }
+    }
+    if elements == 0 || !stack.is_empty() { fail .Invalid }
+    // A use can nest one subtree and its own layer inside the current
+    // groups. Reserve a further layer for a shape with fill and stroke.
+    let extra = if copies > 0 { peak * 2 + 2 } else { peak + 1 }
+    if extra > 16 || pixels * extra > 16_777_216 { fail .Limit }
+    // Bound repeated work, including long edges across many scanlines.
+    let visits = elements * (copies + 1)
+    if visits > 32768 || data.len() * (copies + 1) > 4_194_304 ||
+       visits * pixels > 536_870_912 ||
+       path_bytes * (copies + 1) * (width + height + 256) > 268_435_456 { fail .Limit }
+}
+
+priv fn svg_error(error: svg.Error) -> ImageError {
+    if error is .InvalidDimension { .Invalid } else { .Limit }
+}
+
+priv fn decode_svg(data: [u8]) -> PixelImage fails { ImageError } {
+    let vp = svg.probe_svg_viewport(data, 0, 0) catch { e => fail svg_error(e) }
+    check_image_size(vp.width, vp.height)?
+    check_svg(data, vp.width, vp.height)?
+    let result = svg.render(data, vp.width, vp.height) catch { e => fail svg_error(e) }
+    PixelImage { width: result.width, height: result.height, rgba: move result.pixels }
+}
