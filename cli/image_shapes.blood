@@ -1,0 +1,57 @@
+namespace cli
+
+priv struct ShapeOptions {
+    matching: bool = false
+    include: Vec<glyphbolt.ImageClass> = []
+    exclude: Vec<glyphbolt.ImageClass> = []
+    fill: str = ""
+    glyphs: str = ""
+}
+
+priv fn image_classes(value: str) -> Vec<glyphbolt.ImageClass> fails { Usage } {
+    if value.len() > 128 { fail Usage { message: "Use a short comma-separated list of image classes." } }
+    let classes: Vec<glyphbolt.ImageClass> = []
+    for name in value.split(",") {
+        let group: glyphbolt.ImageClass = match name {
+            "ascii" => .Ascii, "letters" => .Letters, "digits" => .Digits,
+            "punctuation" => .Punctuation, "lines" => .Lines, "blocks" => .Blocks,
+            _ => fail Usage { message: "Separate ascii, letters, digits, punctuation, lines or blocks with commas." },
+        }
+        if !classes.contains(group) { classes.push(group) }
+    }
+    classes
+}
+
+priv fn check_shape_options(mut req: Request) fails { Usage } {
+    if !(req.image.outline is .None) || (!(req.image.dither is .None) && req.image.intensity > 0) {
+        fail Usage { message: "Turn off dithering and outlines to match glyph shapes." }
+    }
+    if req.options.ascii && (!std.text.is_ascii(req.shapes.glyphs) || !std.text.is_ascii(req.shapes.fill)) {
+        fail Usage { message: "--ascii requires ASCII characters in --fill and --glyphs." }
+    }
+    if !req.font.is_empty() {
+        if req.shapes.glyphs.is_empty() || !req.shapes.include.is_empty() || !req.shapes.exclude.is_empty() {
+            fail Usage { message: "Use --font FILE with --glyphs TEXT instead of --classes or --exclude." }
+        }
+        // Resolve the file at the CLI boundary before reading any image.
+        return
+    }
+    if !req.entry.is_empty() || !req.shapes.glyphs.is_empty() {
+        fail Usage { message: "--font-entry and --glyphs require --font FILE." }
+    }
+    if req.shapes.include.is_empty() {
+        req.shapes.include = if req.options.ascii { [.Ascii] } else { [.Ascii, .Lines, .Blocks] }
+    }
+    if req.options.ascii {
+        for group in req.shapes.include {
+            if (group is .Lines | .Blocks) && !req.shapes.exclude.contains(group) {
+                fail Usage { message: "--ascii excludes lines and blocks. Use ASCII symbol classes." }
+            }
+        }
+    }
+    let set = glyphbolt.ImageShapes.from_classes(req.shapes.include, req.shapes.exclude) ?? fail Usage {
+        message: "Select at least one symbol class after exclusions.",
+    }
+    if !req.shapes.fill.is_empty() { set.fill = req.shapes.fill.clone() }
+    req.image.symbols = .Match(move set)
+}

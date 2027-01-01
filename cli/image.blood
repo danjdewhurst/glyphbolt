@@ -24,7 +24,7 @@ priv fn read_image(path: str, auto_orient: bool) -> glyphbolt.PixelImage needs {
 }
 
 priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
-    needs { std.sys.Fs, std.sys.Stdio } fails { Usage } {
+    needs { std.sys.Fs, std.sys.Stdio } fails { Usage, FontFailure, std.sys.IoError } {
     if req.formats {
         return stdout("bmp\ndds\nexr\nfarbfeld\ngif\nhdr\nico\njpeg\npgm\npng\nppm\nqoi\ntga\ntiff\nwebp\nxwd\n", json)
     }
@@ -38,6 +38,14 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
     }
     if opts.colour is .Plain { options.palette = .Plain }
     else if req.auto_symbols { options.symbols = .Half }
+    if !req.font.is_empty() {
+        let font = load_font(req.font, req.entry)?
+        let set = glyphbolt.ImageShapes.from_font(font, req.shapes.glyphs) ?? fail Usage {
+            message: "Use --glyphs with 1 to 64 printable single-column characters drawn by the font.",
+        }
+        if !req.shapes.fill.is_empty() { set.fill = req.shapes.fill.clone() }
+        options.symbols = .Match(move set)
+    }
     let src = try { read_image(req.input, req.auto_orient)? } catch {
         std.sys.IoError { kind: .Invalid, .. } => {
             report(json, "invalid_input", "Use a regular image file or pipe up to 16 MiB.")
@@ -86,13 +94,29 @@ Take the first frame or page, the largest icon or the top mip level.
   --ignore-terminal   Use 80 columns unless dimensions are set.
                       Without dimensions, fit the terminal or use 80 columns.
 
-  --symbols NAME      ascii, dense, blocks, half or braille. Default: half
-                      with colour and ascii without. Half samples twice per row.
-  --ascii             Require ASCII symbols, also in a custom ramp.
+  --symbols NAME      ascii, dense, blocks, half, braille, sextants, octants
+                      or match. Default: half with colour and ascii without.
+                      Half samples twice per row. Sextants use 2x3 subcells,
+                      Braille and octants 2x4. Check terminal font support.
+  --ascii             Require ASCII symbols, including ramps and repeated text.
   --ramp TEXT         Replace --symbols with 2-64 single-column glyphs,
                       from least to most ink. Quote leading spaces.
-  --threshold N       Braille or plain half block cut-off (0-255, default 128).
+  --repeat TEXT       Instead of --symbols, cycle 1-64 single-column glyphs
+                      across rows. Blank positions also advance the cycle.
+  --threshold N       Dot, subcell or repeated text cut-off (0-255, default 128).
                       A threshold makes half blocks monochrome.
+
+Shape matching (these options select --symbols match):
+  --classes LIST      Combine ascii, letters, digits, punctuation, lines and
+                      blocks with commas. Default: ascii,lines,blocks or just
+                      ascii with --ascii. Match 4x8 shapes without outlines
+                      or active dithering.
+  --exclude LIST      Remove classes after combining (default none).
+  --font FILE         Use a FIGlet, TOIlet or ZIP font instead of classes.
+  --font-entry NAME   Select a file in a multi-font ZIP.
+  --glyphs TEXT       Required with --font. Use 1-64 single-column characters.
+  --fill TEXT         Use a separate ramp for low contrast (default ' .:-=+*#%@').
+
   --alpha-threshold N Hide samples below this opacity (0-255, default 1).
                       Fully transparent samples are always blank.
   --matte '#RRGGBB'   Blend partial alpha over black or white with --invert.
@@ -128,5 +152,7 @@ Examples:
   gbolt image examples/ridge.png --symbols braille --threshold 96
   gbolt image examples/ridge.png --symbols braille --outline 12:32
   gbolt image examples/ridge.png --ramp ' @' --dither diffusion
+  gbolt image examples/ridge.png --classes ascii,lines --exclude digits
+  gbolt image examples/ridge.png --repeat Glyphbolt --threshold 90
 "
 }

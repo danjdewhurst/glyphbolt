@@ -356,6 +356,9 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions text --filter) == *" rotate-45 "* ]] || exit 14
             [[ $(suggestions draw) == *" --repl "* ]] || exit 15
             [[ $(suggestions image --symbols) == *" braille "* ]] || exit 16
+            [[ $(suggestions image --symbols) == *" octants "* ]] || exit 20
+            [[ $(suggestions image --classes) == *" letters "* ]] || exit 21
+            [[ $(suggestions image --exclude) == *" blocks "* ]] || exit 22
             [[ $(suggestions image --palette) == *" greyscale "* ]] || exit 17
             [[ $(suggestions image --dither) == *" diffusion "* ]] || exit 19
             for command in image draw; do
@@ -388,6 +391,9 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions banner --filter) == *" metallic "* ]] || exit 12
                 [[ $(suggestions draw) == *" --repl "* ]] || exit 13
                 [[ $(suggestions image --symbols) == *" half "* ]] || exit 14
+                [[ $(suggestions image --symbols) == *" match "* ]] || exit 18
+                [[ $(suggestions image --classes) == *" lines "* ]] || exit 19
+                [[ $(suggestions image --exclude) == *" digits "* ]] || exit 20
                 [[ $(suggestions image --palette) == *" rgb "* ]] || exit 15
                 [[ $(suggestions image --dither) == *" noise "* ]] || exit 17
                 _files() { print -r -- "files $PREFIX" }

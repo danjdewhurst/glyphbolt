@@ -3,7 +3,7 @@ namespace cli
 // Negative adjustments, a dash for stdin and ramps like "-+#" are values.
 priv fn image_dash_value(flag: str, value: str) -> bool {
     flag == "--brightness" || (flag == "--input" && value == "-") ||
-    (flag == "--ramp" && !value.starts_with("--"))
+    ((flag is "--ramp" | "--repeat" | "--fill" | "--glyphs") && !value.starts_with("--"))
 }
 
 priv fn image_amount(value: str, maximum: u64) -> u64 fails { Usage } {
@@ -19,9 +19,11 @@ priv fn set_image_value(mut opts: glyphbolt.ImageOptions, key: str, value: str)
             opts.symbols = match value {
                 "ascii" => .Ascii, "dense" => .Dense, "blocks" => .Blocks,
                 "half" => .Half, "braille" => .Braille,
-                _ => fail Usage { message: "Use --symbols ascii, dense, blocks, half or braille." },
+                "sextants" => .Sextants, "octants" => .Octants,
+                _ => fail Usage { message: "Use --symbols ascii, dense, blocks, half, braille, sextants, octants or match." },
             }
         },
+        "--repeat" => { opts.symbols = .Repeat(value.clone()) },
         "--ramp" => { opts.symbols = .Custom(value.clone()) },
         "--palette" => {
             opts.palette = match value {
@@ -81,7 +83,8 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
     for flag in seen.items_view() {
         if flag is "--no-orient" | "--input" | "--output" | "--overwrite" | "--ignore-terminal" |
                    "--width" | "--height" | "--ascii" | "--colour" | "--stretch" |
-                   "--invert" | "--flip-x" | "--flip-y" | "--symbols" | "--ramp" |
+                   "--invert" | "--flip-x" | "--flip-y" | "--symbols" | "--ramp" | "--repeat" |
+                   "--classes" | "--exclude" | "--fill" | "--font" | "--font-entry" | "--glyphs" |
                    "--palette" | "--threshold" | "--alpha-threshold" | "--brightness" |
                    "--dither" | "--grain" | "--intensity" | "--seed" | "--outline" | "--auto-contrast" |
                    "--contrast" | "--matte" | "--cell-aspect" { continue }
@@ -98,10 +101,11 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
     if req.image.stretch && (req.options.width == 0 || req.options.height == 0) {
         fail Usage { message: "--stretch requires both --width and --height." }
     }
-    if seen.contains("--symbols") && seen.contains("--ramp") {
-        fail Usage { message: "Choose --symbols or --ramp." }
+    let custom = seen.contains("--ramp") || seen.contains("--repeat")
+    if (custom && seen.contains("--symbols")) || (seen.contains("--ramp") && seen.contains("--repeat")) {
+        fail Usage { message: "Choose one of --symbols, --ramp or --repeat." }
     }
-    req.auto_symbols = !req.options.ascii && !seen.contains("--symbols") && !seen.contains("--ramp")
+    req.auto_symbols = !req.options.ascii && !seen.contains("--symbols") && !custom
     if req.image.dither is .Noise(_) { req.image.dither = .Noise(req.seed) }
     else if seen.contains("--seed") { fail Usage { message: "Use --seed with --dither noise." } }
     if req.image.dither is .None {
@@ -119,18 +123,28 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
             req.auto_colour = false
         }
     }
-    if seen.contains("--threshold") && !(req.image.symbols is .Braille) {
+    let matching = req.shapes.matching
+    if matching || seen.contains("--classes") || seen.contains("--exclude") || seen.contains("--fill") ||
+       seen.contains("--font") || seen.contains("--font-entry") || seen.contains("--glyphs") {
+        if custom || (seen.contains("--symbols") && !matching) {
+            fail Usage { message: "Use shape options with --symbols match." }
+        }
+        req.auto_symbols = false
+        check_shape_options(mut req)?
+    }
+    if seen.contains("--threshold") && !(req.image.symbols is .Braille | .Octants | .Sextants | .Repeat(_)) {
         if !(req.image.symbols is .Half) || !(req.options.colour is .Plain) {
-            fail Usage { message: "Use --threshold with braille or monochrome half blocks." }
+            fail Usage { message: "Use --threshold with dots, sextants, octants, repeated text or plain half blocks." }
         }
         req.auto_colour = false
     }
     if req.options.ascii {
         let ascii = match req.image.symbols {
             .Ascii | .Dense => true,
-            .Custom(text) => std.text.is_ascii(text),
+            .Custom(text) | .Repeat(text) => std.text.is_ascii(text),
+            .Match(_) => true, // Checked when the alphabet is selected.
             _ => false,
         }
-        if !ascii { fail Usage { message: "--ascii requires ASCII symbols or a printable ASCII ramp." } }
+        if !ascii { fail Usage { message: "--ascii requires printable ASCII symbols." } }
     }
 }

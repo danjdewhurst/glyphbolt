@@ -34,7 +34,13 @@ let plain = pixels.to_grid(width: 80)?.to_text(.Plain)
 let colour = pixels.to_grid(width: 80, symbols: .Half, palette: .Rgb)?.to_text(.Indexed)
 let edges = pixels.to_grid(width: 72, symbols: .Braille, outline: .Hysteresis { low: 12, high: 32 })?.to_text(.Plain)
 let dots = pixels.to_grid(width: 80, dither: .Noise(42), auto_contrast: true)?.to_text(.Plain)
+let shapes = glyphbolt.ImageShapes.from_classes([.Ascii, .Lines], [.Digits])?
+shapes.fill = " .#"
+let matched = pixels.to_grid(width: 72, symbols: .Match(move shapes))?.to_text(.Plain)
+let words = pixels.to_grid(width: 72, symbols: .Repeat("Glyphbolt"), threshold: 96)?.to_text(.Plain)
 ```
+
+Prepare [shapes](../lib/image_shapes.blood) once for repeated conversions. For a parsed font, call `glyphbolt.ImageShapes.from_font(font, "ABCD")?`. The set owns its masks. You can release the font before rendering.
 
 ## Reusing fonts and rendering asynchronously
 
