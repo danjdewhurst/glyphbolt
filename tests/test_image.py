@@ -111,6 +111,17 @@ class ImageCLI(unittest.TestCase):
         self.error("image_limit", data=b"<svg width='4096' height='513'/>")
         self.error("image_limit", data=b"<svg/>" + b" " * (2 << 20))
 
+    def test_svg_reuses_small_shapes_and_samples_small_icons(self):
+        large = (b"<svg width='1920' height='1080' id='root'><defs>"
+                 b"<rect id='star' width='24' height='48' fill='white'/></defs>"
+                 + b"<g/>" * 300 + b"<use href='#star'/>" * 20 + b"</svg>")
+        out = self.render("--width", "80", "--ascii", data=large)
+        self.assertTrue(out.startswith(b"@"))
+        small = b"<svg viewBox='0 0 12 12'><path d='M0 0L12 12H0Z' fill='white'/></svg>"
+        flags = ("--width", "48", "--symbols", "half", "--colour", "rgb")
+        explicit = small.replace(b"<svg ", b"<svg width='96' height='96' ")
+        self.assertEqual(self.render(*flags, data=small), self.render(*flags, data=explicit))
+
     def test_jpeg_orientation_before_sizing_and_override(self):
         # APP1 with a little-endian IFD0. Rotate the F 90 degrees clockwise.
         src = (IMAGES / "f-progressive.jpg").read_bytes()

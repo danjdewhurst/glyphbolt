@@ -26,7 +26,7 @@ let _ = drawing.execute("text 2 1 e Hello")?
 assert drawing.grid(true)?.to_text(.Plain) == "+-------+\n| Hello |\n+-------+\n"
 ```
 
-Decode image bytes with [`decode_image`](../lib/image_decode.blood) or use `decode_tga` for a known footerless TGA. Use `decode_image(bytes, false)` to ignore JPEG orientation. Pass [static SVG](images.md#static-svg) as UTF-8 bytes to rasterise it at the document size. You can also supply a `PixelImage` with width and height in pixels and a row-major vector of straight RGBA8 bytes. The [sampler](../lib/image_grid.blood) checks the buffer before use and returns a grid. The library defaults to 80 columns, an ASCII ramp and no colour. Set the palette before generating a coloured grid.
+Decode image bytes with [`decode_image`](../lib/image_decode.blood) or use `decode_tga` for a known footerless TGA. Use `decode_image(bytes, false)` to ignore JPEG orientation. Pass [static SVG](images.md#static-svg) as UTF-8 bytes to rasterise it at the document size. For small icons, call `decode_image(bytes, true, 160)` to request at least 160 pixels on the longer side within the work limits. You can also supply a `PixelImage` with width and height in pixels and a row-major vector of straight RGBA8 bytes. The [sampler](../lib/image_grid.blood) checks the buffer before use and returns a grid. The library defaults to 80 columns, an ASCII ramp and no colour. Set the palette before generating a coloured grid.
 
 ```blood
 let pixels = glyphbolt.decode_image(bytes)?

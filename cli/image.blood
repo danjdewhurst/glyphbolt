@@ -2,7 +2,7 @@ namespace cli
 
 // The version-one TGA header has no signature. Try it only when the
 // filename identifies a TGA and no other format matched the data.
-priv fn read_image(path: str, auto_orient: bool) -> glyphbolt.PixelImage needs { std.sys.Fs, std.sys.Stdio }
+priv fn read_image(path: str, auto_orient: bool, svg_min_side: u64) -> glyphbolt.PixelImage needs { std.sys.Fs, std.sys.Stdio }
     fails { Usage, std.sys.IoError, glyphbolt.ImageError } {
     let data = if !path.is_empty() {
         std.sys.Fs.read_regular_bounded(path, glyphbolt.MAX_IMAGE_BYTES)?
@@ -12,7 +12,7 @@ priv fn read_image(path: str, auto_orient: bool) -> glyphbolt.PixelImage needs {
         std.sys.Stdio.read_all_bytes(glyphbolt.MAX_IMAGE_BYTES)?
     }
     if data.is_empty() { fail Usage { message: "Expected a non-empty image file or pipe." } }
-    glyphbolt.decode_image(data.view_of(), auto_orient) catch {
+    glyphbolt.decode_image(data.view_of(), auto_orient, svg_min_side) catch {
         glyphbolt.ImageError.Unsupported => {
             if std.text.ascii_lower_str(path).ends_with(".tga") {
                 return glyphbolt.decode_tga(data.view_of())?
@@ -43,7 +43,8 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
         if !req.shapes.fill.is_empty() { set.fill = req.shapes.fill.clone() }
         options.symbols = .Match(move set)
     }
-    let src = try { read_image(req.input, req.auto_orient)? } catch {
+    let svg_min_side = std.num.max(options.width * 2, options.height * 4)
+    let src = try { read_image(req.input, req.auto_orient, svg_min_side)? } catch {
         std.sys.IoError { kind: .Invalid, .. } => {
             report(json, "invalid_input", "Use a regular image file or pipe up to 16 MiB.")
             return 2
@@ -81,9 +82,10 @@ Convert a still image. Supply a file, --input FILE or a pipe (also -).
 Read BMP, DDS, OpenEXR, Farbfeld, GIF, Radiance HDR, ICO, JPEG, PGM, PNG,
 PPM, QOI, SVG, TGA, TIFF, WebP and XWD. Use .tga for footerless TGA.
 Take the first frame or page, the largest icon or the top mip level.
-SVG reads static paths, shapes and linear gradients at the document size.
-Use a viewBox or width and height. No text, external assets, CSS sheets
-or filters. Limit SVG to 2 MiB, 2097152 pixels and 8192 elements.
+SVG reads static paths, shapes and linear gradients. Small icons use
+extra samples. No text, external assets, stylesheets, DTD subsets or
+filters. Up to 2 MiB, 2097152 pixels and 8192 elements. Large canvases
+allow fewer shapes, shorter paths and fewer opacity layers.
 
   --formats           List input formats built into this version, one per line.
   --no-orient         Ignore JPEG EXIF orientation (applied by default).

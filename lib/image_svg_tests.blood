@@ -26,9 +26,11 @@ test "SVG rejects partial XML and outside content before drawing" {
         assert (try decode_image(bad)) is .Err(.Invalid)
     }
     for bad in [
-        "<html/>", "<!DOCTYPE svg><svg/>", "<svg><image href='file:example'/></svg>",
+        "<html/>", "<!DOCTYPE svg [<!ENTITY a 'b'>]><svg/>", "<svg><image href='file:example'/></svg>",
         "<svg><use href='other.svg#art'/></svg>", "<svg><script/></svg>",
         "<svg><g id='a'><use href='#a'/></g></svg>",
+        "<svg id='root'><use href='#root'/></svg>",
+        "<svg><use href='#a'/><g id='a'><use href='#b'/></g><g id='b'/></svg>",
     ] {
         assert (try decode_image(bad)) is .Err(.Unsupported)
     }
@@ -42,9 +44,34 @@ test "SVG dimensions and XML complexity are bounded before rasterisation" {
     let broad = std.text.repeat("<path/>", 8192)
     assert (try decode_image("<svg>$deep</svg>")) is .Err(.Limit)
     assert (try decode_image("<svg>$broad</svg>")) is .Err(.Limit)
-    let layers = std.text.repeat("<g opacity='.9'>", 8)
-    let ends = std.text.repeat("</g>", 8)
+    let layers = std.text.repeat("<g opacity='.9'>", 9)
+    let ends = std.text.repeat("</g>", 9)
     assert (try decode_image("<svg viewBox='0 0 2048 1024'>$layers$ends</svg>")) is .Err(.Limit)
     let edges = std.text.repeat("V4096V0", 10000)
     assert (try decode_image("<svg width='16' height='4096'><path d='M0 0$edges'/></svg>")) is .Err(.Limit)
+}
+
+test "SVG accounts for forward references and protects cumulative compositing" {
+    let copies = std.text.repeat("<use href='#dot'/>", 20)
+    let head = "<!DOCTYPE svg PUBLIC '-//W3C//DTD SVG 1.1//EN' 'https://example.invalid/svg11.dtd'>"
+    let body = "<svg id='drawing' width='4' height='2'><g id='tiles'>$copies</g>"
+    let dot = "<defs><rect id='dot' width='1' height='1' fill='white'/></defs>"
+    assert decode_image("$head$body$dot</svg>")?.rgba[0] == 255
+    for invalid in ["<svg><use href='#missing'/></svg>", "<svg><g id='a'/><g id='a'/></svg>"] {
+        assert (try decode_image(invalid)) is .Err(.Invalid)
+    }
+    let root = "<svg width='1920' height='1080'>"
+    let groups = std.text.repeat("<g opacity='.5'></g>", 64)
+    let layer = "<g style='opacity:0.5'><path/><path/></g>"
+    assert (try decode_image("$root$groups$layer</svg>")) is .Err(.Limit)
+    let reuse = std.text.repeat("<use href='#layer'/>", 64)
+    assert (try decode_image("$root<defs><g id='layer'>$layer</g></defs>$reuse</svg>")) is .Err(.Limit)
+}
+
+test "SVG sampling scales icons by whole factors without changing native defaults" {
+    let icon = "<svg viewBox='0 0 12 6'><path d='M0 0L12 6H0Z' fill='white'/></svg>"
+    assert decode_image(icon)?.width == 12
+    let large = decode_image(icon, true, 95)?
+    assert large.width == 96 && large.height == 48
+    assert decode_image(icon, true, std.u64.MAX)?.width == 264
 }
