@@ -18,12 +18,12 @@ test "font ZIP rejects unsafe paths anywhere and duplicate installation names" {
         let archive = zip.Archive.new()
         archive.put("good.flf", "ok", .Stored)?
         archive.put(path, "", .Stored)?
-        assert (try read_font_zip(archive.to_bytes())) is .Err(.UnsafePath)
+        assert (try read_font_zip(archive.to_bytes())) is .Err(.UnsafePath) | .Err(.InvalidName(2))
     }
     let archive = zip.Archive.new()
     archive.put("x/Demo.flf", "one", .Stored)?
     archive.put("y/demo.FLF", "two", .Deflated)?
-    assert (try read_font_zip(archive.to_bytes())) is .Err(.Duplicate)
+    assert (try read_font_zip(archive.to_bytes())) is .Err(.DuplicateName(2))
 }
 
 test "font ZIP refuses symlinks, devices and mismatched directory metadata" {
@@ -49,6 +49,7 @@ test "font ZIP checks payload integrity even for ignored files" {
     })?
     assert (try read_font_zip(archive.to_bytes())) is .Err(.Invalid)
     assert (try read_font_zip(archive.to_bytes(), "bad.flf")) is .Err(.Invalid)
+    assert (try list_font_zip(archive.to_bytes())) is .Err(.Invalid)
     assert (try read_font_zip("PK")) is .Err(.Invalid)
 }
 

@@ -69,10 +69,7 @@ def benchmark(paths, workload="startup-v2", fixture_name="startup.txt", args=())
     order = list(paths)
     expected = {}
     for name, path in paths.items():
-        # Keycaps uses the candidate's font for both binaries. Keep its
-        # expected art paired with that input if the sample font changes.
-        owner = paths["candidate"] if workload == "keycaps-v1" else path
-        fixture = owner.parent / "benchmarks" / fixture_name
+        fixture = path.parent / "benchmarks" / fixture_name
         # The first baseline predates the fixture.
         if name == "base" and workload == "startup-v2" and not fixture.exists():
             expected[name] = b"Glyphbolt (development build)\n"
@@ -108,6 +105,17 @@ def print_summary(title, result):
         print(f"| {key} | {before} | {value:.3f} | {delta} |")
 
 
+def comparable_builds(paths, fixture, source=None):
+    builds = {k: path for k, path in paths.items()
+              if (path.parent / "benchmarks" / fixture).exists()}
+    if source and "base" in builds and "candidate" in builds:
+        before = builds["base"].parent / source
+        after = builds["candidate"].parent / source
+        if not before.is_file() or before.read_bytes() != after.read_bytes():
+            del builds["base"]
+    return builds
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("candidate", type=Path)
@@ -118,14 +126,13 @@ def main():
     result = benchmark(paths)
     result.update(revision=os.getenv("GITHUB_SHA"), base=os.getenv("BASE_SHA"),
                   compiler=os.getenv("BLOOD_VERSION"))
-    # Both builds read the same input. A workload is comparable once both
-    # revisions include its expected output.
+    # Compare the same input, with each revision's own expected output.
     titles = {"banner": "ASCII banner", "keycaps": "TOIlet file and banner"}
-    for name, flags in (("banner", ()), ("keycaps", ("--font", "examples/keycaps.tlf"))):
+    for name, source in (("banner", None), ("keycaps", "examples/keycaps.tlf")):
         fixture = f"{name}.txt"
-        builds = {k: path for k, path in paths.items()
-                  if (path.parent / "benchmarks" / fixture).exists()}
+        builds = comparable_builds(paths, fixture, source)
         if "candidate" in builds:
+            flags = ("--font", str(builds["candidate"].parent / source)) if source else ()
             result[name] = benchmark(builds, f"{name}-v1", fixture,
                                      ("banner", "--width", "80", "--no-colour", *flags, "Glyphbolt"))
     Path("performance.json").write_text(json.dumps(result, indent=2) + "\n")

@@ -121,6 +121,7 @@ pub fn layout_figfont(input: str, font: FigFont, opts: Options, fig: FigOptions 
 
 /// Share a work budget between several renders. Counts expanded row bytes
 /// and positioned cells including overlaps. Each render retains its own cap.
+/// Stop the batch on error. Only completed layouts debit the shared budget.
 pub fn layout_figfont_bounded(input: str, font: FigFont, opts: Options, fig: FigOptions, mut remaining: u64)
     -> Grid fails { RenderError } {
     validate(input, opts)?

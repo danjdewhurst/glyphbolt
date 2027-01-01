@@ -4,7 +4,12 @@ pub const MAX_FONT_ZIP_BYTES: u64 = 16_777_216
 priv const MAX_ZIP_ENTRIES: u64 = 512
 
 @derive(Eq)
-pub enum FontZipError { Invalid, UnsafePath, Duplicate, Limit, NoFonts, MissingEntry, InvalidUtf8 { name: str } }
+pub enum FontZipError {
+    Invalid, UnsafePath, Duplicate, Limit, NoFonts, MissingEntry
+    InvalidName { position: u64 }
+    DuplicateName { position: u64 }
+    InvalidUtf8 { name: str }
+}
 
 /// A portable basename, including its extension, and the original UTF-8 file.
 /// The caller must parse the source as a font before using or installing it.
@@ -51,6 +56,19 @@ priv fn zip_error(error: zip.Error) -> FontZipError {
 /// Check every entry (even non-font metadata) before returning any files.
 /// An exact selection only needs to decode the requested font as UTF-8.
 pub fn read_font_zip(data: [u8], select: str = "") -> Vec<ArchivedFont> fails { FontZipError } {
+    scan_font_zip(data, select, false)?
+}
+
+/// List portable font basenames without decoding font text. The same ZIP
+/// path, entry type, checksum and decompression limits apply to every file.
+pub fn list_font_zip(data: [u8]) -> Vec<str> fails { FontZipError } {
+    let names: Vec<str> = []
+    let files = scan_font_zip(data, "", true)?
+    for file in move files { names.push(move file.name) }
+    names
+}
+
+priv fn scan_font_zip(data: [u8], select: str, listing: bool) -> Vec<ArchivedFont> fails { FontZipError } {
     let limits = zip.Options {
         max_entries: MAX_ZIP_ENTRIES,
         max_archive_bytes: MAX_FONT_ZIP_BYTES,
@@ -82,9 +100,16 @@ pub fn read_font_zip(data: [u8], select: str = "") -> Vec<ArchivedFont> fails { 
         // Finder stores resource forks in AppleDouble files alongside its
         // actual fonts. Ignore their contents after checking type and CRC.
         if entry.path.starts_with("__MACOSX/") && name.starts_with("._") { continue }
-        if !names.insert(std.text.ascii_lower_str(name)) { fail .Duplicate }
+        if !names.insert(std.text.ascii_lower_str(name)) { fail .DuplicateName(i + 1) }
         if !select.is_empty() && name != select { continue }
-        if !is_font_name(name) { fail .UnsafePath }
+        if !is_font_name(name) {
+            if listing { continue }
+            fail .InvalidName(i + 1)
+        }
+        if listing {
+            fonts.push(ArchivedFont { name, source: "" })
+            continue
+        }
         let source = bytes.into_str() catch { std.Malformed { .. } => fail .InvalidUtf8(name) }
         fonts.push(ArchivedFont { name, source })
     }

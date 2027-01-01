@@ -6,7 +6,9 @@ priv struct FontFailure { code: str = "invalid_font", message: str, status: u8 =
 priv fn archive_failure(error: glyphbolt.FontZipError) -> FontFailure {
     let message = match error {
         .Invalid => "Invalid or unsupported ZIP. Use stored or deflated files with valid checksums.",
-        .InvalidUtf8(name) => "Expected UTF-8 data in $name.",
+        .InvalidUtf8(name) => "Expected UTF-8 data in $name. Use --font-entry to render a different font.",
+        .InvalidName(i) => "ZIP entry $i needs a portable font filename. See glyphbolt fonts --help.",
+        .DuplicateName(i) => "ZIP entry $i repeats an earlier font filename. Check case and nested paths.",
         .MissingEntry => return FontFailure { code: "font_selection", message: "No matching --font-entry NAME. Check the exact filename." },
         .Limit => "ZIP exceeds the 512-entry, 1 MiB per entry or 16 MiB total limit.",
         .NoFonts => "ZIP has no .flf or .tlf files.",
@@ -32,21 +34,29 @@ priv fn parse_font(file: glyphbolt.ArchivedFont) -> glyphbolt.FigFont fails { Fo
     }
 }
 
+@derive(Copy)
+priv enum FontRead { Names, Collection, File }
+
 // Read by signature. Some tools distribute ZIP files with an .flf suffix.
-priv fn read_fonts(path: str, allow_directory: bool, entry: str = "")
+priv fn read_fonts(path: str, mode: FontRead, entry: str = "")
     -> Vec<glyphbolt.ArchivedFont> needs { std.sys.Fs } fails { FontFailure, std.sys.IoError } {
     let files: Vec<glyphbolt.ArchivedFont> = []
-    if allow_directory && std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind is .Dir {
+    if !(mode is .File) && std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind is .Dir {
         let bytes = 0u64
         for item in std.sys.Fs.list(path)? {
             if !(item.kind is .File) || !glyphbolt.is_font_name(item.name) { continue }
             let name = item.name.clone()
+            if files.len() >= 512 { fail FontFailure { message: "Choose a directory of up to 512 fonts." } }
+            if mode is .Names {
+                files.push(glyphbolt.ArchivedFont { name, source: "" })
+                continue
+            }
             let raw = std.sys.Fs.read_regular_bounded_nofollow(std.path.join(path, name), glyphbolt.MAX_INPUT) catch {
                 std.sys.IoError { kind: .Invalid, .. } => fail FontFailure { message: "Use a regular file up to 1 MiB for $name." },
                 std.sys.IoError { .. } => fail FontFailure { code: "font_error", status: 1, message: "Cannot read $name." },
             }
             bytes += raw.len()
-            if files.len() >= 512 || bytes > glyphbolt.MAX_FONT_ZIP_BYTES {
+            if bytes > glyphbolt.MAX_FONT_ZIP_BYTES {
                 fail FontFailure { message: "Choose a directory of up to 512 fonts and 16 MiB." }
             }
             let source = raw.into_str() catch {
@@ -59,14 +69,24 @@ priv fn read_fonts(path: str, allow_directory: bool, entry: str = "")
     }
     let data = std.sys.Fs.read_regular_bounded(path, glyphbolt.MAX_FONT_ZIP_BYTES)?
     if data.len() >= 2 && data.byte(0) == 'P' && data.byte(1) == 'K' {
+        if mode is .Names {
+            let names = glyphbolt.list_font_zip(data.view_of()) catch { e => fail archive_failure(e) }
+            for name in move names { files.push(glyphbolt.ArchivedFont { name, source: "" }) }
+            return files
+        }
         return glyphbolt.read_font_zip(data.view_of(), entry) catch { e => fail archive_failure(e) }
     }
     if !entry.is_empty() { fail FontFailure { code: "font_selection", message: "--font-entry requires a ZIP font." } }
     if data.len() > glyphbolt.MAX_INPUT { fail FontFailure { message: "Use a font up to 1 MiB." } }
+    let name = std.path.file_name(path) catch { std.NotFound => "font" }
+    if mode is .Names {
+        if !glyphbolt.is_font_name(name) { fail FontFailure { message: "Expected a portable .flf or .tlf name." } }
+        files.push(glyphbolt.ArchivedFont { name, source: "" })
+        return files
+    }
     let source = data.into_str() catch {
         std.Malformed { .. } => fail FontFailure { message: "Expected a UTF-8 font or a ZIP file." },
     }
-    let name = std.path.file_name(path) catch { std.NotFound => "font" }
     // Never print a raw path. Unusual names are fine for direct rendering,
     // but the generic label cannot become a destination during install.
     if !glyphbolt.is_font_name(name) { name = "font" }
@@ -76,7 +96,7 @@ priv fn read_fonts(path: str, allow_directory: bool, entry: str = "")
 
 priv fn load_font(path: str, entry: str) -> glyphbolt.FigFont
     needs { std.sys.Fs } fails { FontFailure, std.sys.IoError } {
-    let files = read_fonts(path, false, entry)?
+    let files = read_fonts(path, .File, entry)?
     if files.len() == 1 { return parse_font(files[0])? }
     fail FontFailure { code: "font_selection", message: "Select --font-entry NAME from glyphbolt fonts list FILE." }
 }
@@ -133,13 +153,15 @@ priv fn font_command(req: Request, opts: glyphbolt.Options) -> str
         }
         return builtin
     }
-    let files = read_fonts(path, !(action is .Install))?
+    let mode: FontRead = if action is .List { .Names } else if action is .Install { .File } else { .Collection }
+    let files = read_fonts(path, mode)?
     let out = ""
     let work = 32u64 * glyphbolt.MAX_INPUT
     for file in files {
-        let font = parse_font(file)?
         out.push(file.name)
         out.push("\n")
+        if action is .List { continue }
+        let font = parse_font(file)?
         if action is .Inspect { out.push(describe_font(font)) }
         if action is .Preview {
             let grid = glyphbolt.layout_figfont_bounded(req.sample, font, opts, .{}, mut work) catch {

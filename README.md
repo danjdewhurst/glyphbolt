@@ -94,7 +94,7 @@ tmp=$(mktemp -d)
 ╰───╯╰───╯╰───╯╰───╯
 ```
 
-Use `fonts list`, `inspect` or `preview` without a path for the built-in font. With a path, each command reads a file, ZIP pack or one directory of unpacked fonts. You may name a symlink to a directory explicitly. Directory scans skip links inside it, subdirectories and names outside the installation rules. A preview defaults to `Glyphbolt` and accepts up to 256 bytes of sample text. It limits output to 16 MiB and shares a budget of 33,554,432 expanded row bytes and positioned cells across all fonts. Validation stops at the first error. A structural error includes the affected line number.
+Use `fonts list`, `inspect` or `preview` without a path for the built-in font. With a path, each command reads a file, ZIP pack or one directory of unpacked fonts. You may name a symlink to a directory explicitly. Directory scans skip links inside it, subdirectories and names outside the installation rules. Listing returns portable names without decoding the font text. Use `validate` to check the contents. A preview defaults to `Glyphbolt` and accepts up to 256 bytes of sample text. It limits output to 16 MiB and shares a budget of 33,554,432 expanded row bytes and positioned cells across all fonts. Validation stops at the first error. A structural error includes the affected line number.
 
 Pass the path directly to `banner --font`. Glyphbolt detects ZIP data even in files named `.flf` or `.tlf`. For a pack, use `fonts list pack.zip`, then select an exact name with `banner --font pack.zip --font-entry NAME`. An explicit selection can render one UTF-8 font even if another uses a legacy encoding. The CLI never searches system directories or installs fonts implicitly.
 
@@ -114,7 +114,7 @@ assert grid.width() == 2
 assert grid.cell(2, 0).is_none()
 ```
 
-Use `glyphbolt.parse_figfont(source)?` for an in-memory font. Pass the result to `glyphbolt.render_figfont(text, font, options)?` or `glyphbolt.layout_figfont(text, font, options)?`. An optional `FigOptions` argument controls spacing, direction and hardblanks. `glyphbolt.read_font_zip(bytes)?` checks and expands a pack into names and UTF-8 source strings. Parse each source before use.
+Use `glyphbolt.parse_figfont(source)?` for an in-memory font. Pass the result to `glyphbolt.render_figfont(text, font, options)?` or `glyphbolt.layout_figfont(text, font, options)?`. An optional `FigOptions` argument controls spacing, direction and hardblanks. `glyphbolt.read_font_zip(bytes)?` checks and expands a pack into names and UTF-8 source strings. Parse each source before use. For name discovery alone, call `glyphbolt.list_font_zip(bytes)?`.
 
 ## Feature comparison
 
