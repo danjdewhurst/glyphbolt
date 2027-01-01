@@ -6,19 +6,28 @@ Start with the [feature comparison](README.md#feature-comparison). The project i
 
 ## What makes Glyphbolt special?
 
-### 1. Good output on the first run
+### Agent-friendly CLI
+
+Treat AI agents as first-class users alongside people. For every new command, consider how an agent will discover it, supply inputs, bound the work and verify the result in a shell without a terminal.
+
+- Make built-in help self-contained. Show accepted values, defaults and a small example. Keep examples in sync with the executable.
+- Give interactive choices an explicit command-line equivalent. When required input is missing in unattended use, fail promptly with an actionable error. Never wait for a keypress or assume consent to overwrite a file.
+- Make output reproducible with explicit dimensions, colour mode and a seed where relevant. Give animations a finite frame or duration limit that can be set without user interaction.
+- Document exit codes and provide machine-readable diagnostics for automation. Keep diagnostic fields stable so callers can handle errors without matching prose. Preserve the requested artwork format on stdout.
+
+### Good output on the first run
 
 Choose defaults that produce legible art at the available width. Preserve proportions and important edges. Check the result at the size a user will actually see. A logo that looks good at 160 columns can lose its lettering at 40.
 
-### 2. A good Unix citizen
+### A good Unix citizen
 
 People should be able to use Glyphbolt in an interactive shell, a pipeline or a script. Keep rendered output on stdout and diagnostics on stderr. A redirected banner should be ready to paste into a README without stripping terminal controls.
 
-### 3. Performance you can reproduce
+### Performance you can reproduce
 
 Protect startup time for a short banner, time to first frame for a large image and steady memory use during long animations. Measure each path separately. A faster conversion that drops detail or emits twice as many bytes needs an explanation.
 
-### 4. Open and reusable
+### Open and reusable
 
 Keep the renderer usable from a Blood program without starting a subprocess or taking control of a terminal. Make examples and benchmarks reproducible with small, redistributable inputs. Check the licences of fonts, artwork and fixtures separately from the licence of the tool that ships them.
 
@@ -70,7 +79,8 @@ Reproduce a defect before fixing it. Add a focused regression test where it will
 | Banners and diagrams | Narrow, exact-fit and wide layouts. Check wrapping, alignment and trailing spaces. |
 | Image conversion | Use a gradient, a high-contrast shape and a transparent image. Check aspect ratio, edges and colour fallback. |
 | Animation | Check fixed frames, resize, interruption and terminal restoration. Look for flicker and drift. |
-| CLI and exports | Compare interactive output with pipes and files. Check stdout, stderr, exit status and malformed input. |
+| CLI and exports | Compare interactive output with pipes and files. Check stdout, stderr and exit status on success and failure. |
+| Agent workflows | Run without a TTY under a timeout. Try piped input and closed stdin. Repeat a fixed render and compare bytes. Parse structured errors for invalid input. |
 | Library | Render without a terminal. Check repeated calls with different settings for leaked state. |
 
 For visible changes, capture matching **Before** and **After** views with the same fixture, dimensions and colour settings. New views need only **After**. Use safe test data. Inspect the captures and explain any verification gaps.

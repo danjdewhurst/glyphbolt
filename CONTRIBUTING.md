@@ -4,6 +4,10 @@ Glyphbolt is planning its first release. You can help now by checking a feature 
 
 Please follow the [code of conduct](CODE_OF_CONDUCT.md). Use the [security policy](SECURITY.md) for vulnerabilities.
 
+## Design for people and AI agents
+
+For CLI changes, show how an agent could complete the task without a terminal or a prompt. Give a small example and explain how the caller can tell whether it worked. Include any limits needed to keep the run finite. See the [CLI guidelines](AGENTS.md#agent-friendly-cli).
+
 ## Check a comparison
 
 1. Find the row in the [feature comparison](README.md#feature-comparison) and the revision in [Sources](README.md#sources).

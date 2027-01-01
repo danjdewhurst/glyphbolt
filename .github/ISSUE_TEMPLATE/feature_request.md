@@ -10,4 +10,5 @@ labels: enhancement
 
 ## Example
 
-<!-- Show a small input and the output you expect. Link a related comparison row or upstream example if available. -->
+<!-- Show a small input and the output you expect. For CLI features, explain how an agent could run the task unattended and verify the result.
+Link a related comparison row or upstream example if available. -->

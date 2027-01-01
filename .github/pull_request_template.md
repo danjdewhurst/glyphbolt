@@ -7,5 +7,6 @@
 ## How did you verify it?
 
 <!-- Include relevant checks, upstream references and any gaps.
+For CLI changes, describe the agent workflow you tested without a TTY and how you checked success and failure.
 For visible changes, add safe before and after captures.
 For performance changes, compare equivalent inputs and builds. -->

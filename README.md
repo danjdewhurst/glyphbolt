@@ -1,6 +1,19 @@
 # Glyphbolt
 
-Glyphbolt is a planned terminal art toolkit written in [Blood](https://github.com/anomalyco/blood). The intended command is `glyphbolt`, with `gbolt` as shorthand.
+Glyphbolt is a planned [Blood](https://github.com/anomalyco/blood) toolkit for rendering text, images, animations and diagrams in the terminal. **People and AI agents are both first-class users.** The intended command is `glyphbolt`, with `gbolt` as shorthand.
+
+## Designed for AI agents
+
+An agent should be able to discover a command, run it without supervision and check the result. For example, it should be able to render a banner for a README, verify that it fits in 80 columns and save it without terminal escape codes.
+
+Our design goals are to make that workflow predictable.
+
+- **Discover** commands, options and defaults through built-in help with short examples.
+- **Run unattended** with piped input, explicit options and a frame limit for animations.
+- **Reproduce output** by fixing dimensions, colour settings and random seeds.
+- **Check results** using documented exit codes and machine-readable diagnostics. Keep the artwork on stdout and errors on stderr.
+
+See the [agent-friendly CLI guidelines](AGENTS.md#agent-friendly-cli) for how we plan to test these behaviours.
 
 ## Feature comparison
 
@@ -19,20 +32,22 @@ The overview compares shared features. The tables below compare tools within eac
 | pyfiglet | Text banners | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
 | FIGlet | Text banners | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | TOIlet | Banner filters | ✓ | ✓ | ✗ | ✗ | ✓ | ✗ |
-| Charcoal | Scripted drawing | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| Charcoal | Scripted drawing | ◐ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | Chafa | Terminal graphics | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
 | AIC | Image conversion | ✓ | ✓ | ✓ | ◐ | ✗ | ◐ |
 | Artem | Image conversion | ✗ | ✓ | ✓ | ✗ | ✓ | ✗ |
 | bloodscii | Image conversion | ✗ | ✓ | ✓ | ✓ | ◐ | ◐ |
 | bloodascii | Image conversion | ✓ | ✗ | ✓ | ✗ | ✗ | ✗ |
 | TTE | Text animation | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ |
-| Mermaid | Diagrams | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Mermaid | Diagrams | ✓ | ✓ | ✓ | ✗ | ◐ | ✗ |
 | Drip | Dripping banner | ✗ | ✗ | ✓ | ✓ | ✗ | ✗ |
 | bloodflame | Fire simulation | ✗ | ✓ | ✓ | ✓ | ✗ | ✗ |
 
 AIC = ascii-image-converter. TTE = TerminalTextEffects. Mermaid = mermaid-ascii. Drip = blood-lang-drip-demo.
 
-AIC rejects GIFs that require partial-frame placement. Bloodscii exports files in the browser. TTE includes development features such as the interactive editor and GIF/WebP export. TTE image export needs extra dependencies.
+- Charcoal scripts can read piped answers, but prompts appear on stdout. Mermaid’s web and library renderers can emit HTML colour spans for graph labels, not a complete document.
+- AIC rejects GIFs with frames of different sizes. Bloodscii exports files in the browser.
+- The TTE revision includes features absent from 0.15.0, including the editor, recording and playback, repeat, hold, alternate screen, PowerShell completion and GIF/WebP export. Image export needs extra dependencies.
 
 ### Banners and drawing
 
@@ -42,11 +57,11 @@ AIC rejects GIFs that require partial-frame placement. Bloodscii exports files i
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
 | Render arbitrary text as large banners | ✗ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Load external FIGlet (.flf) fonts | ✗ | ✓ | ✓ | ✓ | ✓ | ✗ |
-| Load TOIlet (.tlf) fonts | ✗ | ✗ | ✓ | ◐ | ✓ | ✗ |
-| Read ZIP-compressed font files directly | ✗ | ✗ | ✓ | ✓ | ? | ✗ |
+| Load TOIlet (.tlf) fonts | ✗ | ◐ | ✓ | ✓ | ✓ | ✗ |
+| Read ZIP-compressed font files directly | ✗ | ✗ | ✓ | ✓ | ✓ | ✗ |
 | List available fonts | ✗ | ✓ | ✓ | ✓ | ✗ | ✗ |
 | Inspect font metadata or comments | ✗ | ✓ | ✓ | ✗ | ✗ | ✗ |
-| Preview a sample in every font | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| Preview a sample in every font | ✗ | ✗ | ◐ | ✓ | ✗ | ✗ |
 | Check font files for structural errors with a dedicated utility | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | Install individual fonts or font packs from the CLI | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Parse a font from an in-memory string | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
@@ -54,7 +69,7 @@ AIC rejects GIFs that require partial-frame placement. Bloodscii exports files i
 | Load fonts in a browser | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Render banners synchronously or asynchronously | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 
-FIGlet needs a build with TLF support. TOIlet delegates compressed font loading to libcaca, so ZIP support remains unverified.
+FIGlet enables TLF by default. FIGlet.js parses uncompressed TLF data, but its loader looks for `.flf` files. TOIlet uses libcaca for spacing and needs zlib support in libcaca for ZIP fonts. The pyfiglet preview script ships in the source tree only.
 
 #### Text layout
 
@@ -69,10 +84,12 @@ FIGlet needs a build with TLF support. TOIlet delegates compressed font loading 
 | Align banners left, centre or right | ✗ | ✗ | ✓ | ✓ | ✗ | ✗ |
 | Wrap banners to a specified column count | ✗ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Switch between word and character wrapping | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Reflow paragraph breaks before rendering | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| Join line breaks within paragraphs before rendering | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | Remap characters with .flc control files | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
-| Strip or normalise blank lines around a banner | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Read HZ, Shift-JIS and ISO 2022 input | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| Strip or normalise blank lines around a banner | ✗ | ✗ | ✓ | ✗ | ✓ | ✗ |
 | Set banner foreground and background with RGB values | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Set named ANSI foreground and background colours | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
 
 #### Filters and drawing
 
@@ -81,26 +98,30 @@ FIGlet needs a build with TLF support. TOIlet delegates compressed font loading 
 | Apply a rainbow colour filter | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Apply a metallic colour filter | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Chain named filters in a specified order | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
+| Filter normal-size text using the `term` font | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Mirror output horizontally | ✗ | ✗ | ✓ | ✗ | ✓ | ✓ |
 | Flip output vertically | ✗ | ✗ | ✓ | ✗ | ✓ | ✓ |
 | Rotate output by a quarter turn | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ |
-| Trim empty canvas margins | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ |
+| Rotate the canvas in 45° increments | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| Trim empty canvas margins | ✗ | ✗ | ◐ | ✗ | ✓ | ◐ |
 | Add a border to rendered output | ✗ | ✗ | ✗ | ✗ | ✓ | ◐ |
 | Export IRC colour codes | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
-| List output encodings from libcaca | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
+| Export banners as SVG or TGA | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
+| Export PostScript, troff or BBCode | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
+| List available export formats | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Script drawings on an expandable character canvas | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Print in multiple directions, including diagonals | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Draw rectangles and polygons | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Flood-fill regions with text | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Set a repeating background pattern | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
-| Copy, reflect or rotate regions with overlap | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| Copy the canvas or overlap it with a reflection or rotation | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Transform glyph shapes during reflection | ✗ | ✗ | ✓ | ✗ | ✓ | ✓ |
 | Inspect neighbouring cells in a script | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Animate a canvas with timed refresh loops | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
-| Step through drawings interactively | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| Step through drawing operations with a timed delay | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Experiment in a drawing REPL | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 
-Charcoal can draw a frame manually. TOIlet has a border filter.
+TOIlet can crop all four margins and apply a border. The pyfiglet option strips blank rows. Charcoal scripts can trim right padding, crop to a specified size and draw a frame manually.
 
 ### Images
 
@@ -109,27 +130,31 @@ Charcoal can draw a frame manually. TOIlet has a border filter.
 | Feature | Glyphbolt | Chafa | AIC | Artem | bloodscii | bloodascii |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
 | Raster images to ASCII | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Documented image conversion library API | ✗ | ✓ | ✓ | ✓ | ✗ | ✗ |
 | Multiple input files per invocation | ✗ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Fetch HTTP or HTTPS images | ✗ | ✗ | ✓ | ✓ | ✗ | ✗ |
 | Read file lists with newline or NUL separators | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | PNG and JPEG input | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| GIF input | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| GIF input | ✗ | ✓ | ◐ | ✓ | ✓ | ✓ |
 | WebP and TIFF input | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| BMP input | ✗ | ? | ✓ | ✓ | ✓ | ✓ |
+| BMP input | ✗ | ◐ | ✓ | ✓ | ✓ | ✓ |
 | QOI input | ✗ | ✓ | ✗ | ✓ | ✓ | ✓ |
-| PPM input | ✗ | ✗ | ✗ | ✓ | ✓ | ✓ |
-| PGM input with 16-bit samples | ✗ | ✗ | ✗ | ✓ | ✗ | ✓ |
-| SVG input | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| AVIF and HEIF input | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| PPM input | ✗ | ◐ | ✗ | ✓ | ✓ | ✓ |
+| PGM input with 16-bit samples | ✗ | ◐ | ✗ | ✓ | ✗ | ✓ |
+| SVG input | ✗ | ✓ | ✗ | ✗ | ◐ | ✗ |
+| AVIF and HEIF input | ✗ | ✓ | ✗ | ✗ | ◐ | ✗ |
 | JPEG XL input | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | X Window Dump input | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Apply JPEG EXIF orientation to local files | ✗ | ✓ | ✗ | ✓ | ✓ | ✗ |
 | Live refresh when input file changes | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| TGA input | ✗ | ✗ | ✗ | ✓ | ✓ | ✓ |
-| OpenEXR, Radiance HDR and Farbfeld input | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
-| DDS and ICO input | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| TGA input | ✗ | ◐ | ✗ | ✓ | ◐ | ◐ |
+| OpenEXR and Radiance HDR input | ✗ | ◐ | ✗ | ✓ | ✗ | ✗ |
+| Farbfeld input | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| DDS and ICO input | ✗ | ◐ | ✗ | ✓ | ✗ | ✗ |
 
-Format support depends on the decoder and build. Chafa’s optional macOS decoder may accept BMP. GIF input alone can mean reading just the first frame.
+- Chafa can use optional codecs. Its macOS ImageIO fallback accounts for the ◐ marks above. ImageIO decoded sample files for each of those formats on macOS 26.7.3, including 16-bit PGM. Other system versions may differ.
+- Both Blood tools use a decoder that detects TGA 2.0 files with a footer. Bloodscii can also fall back to the browser for formats such as SVG and AVIF. HEIF support depends on the browser.
+- GIF input can mean reading only the first frame. AIC needs `--only-save` to mix GIFs with stills or process several GIFs together.
 
 #### Characters and detail
 
@@ -153,8 +178,11 @@ Format support depends on the decoder and build. Chafa’s optional macOS decode
 | Outline extraction | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | Hysteresis filter for outlines | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | Adjust brightness and contrast independently | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
+| Stretch contrast automatically using a histogram | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Reverse brightness or adapt to a light background | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Flip horizontally or vertically | ✗ | ✗ | ✓ | ✓ | ✗ | ✗ |
+
+For custom character sets, bloodscii reduces text to printable ASCII. Bloodascii indexes bytes and AIC uses byte offsets, so use ASCII for reliable results in both.
 
 Bloodscii uses ordered dithering for Braille. AIC offers Floyd–Steinberg dithering for Braille.
 
@@ -165,13 +193,15 @@ Bloodscii uses ordered dithering for Braille. AIC offers Floyd–Steinberg dithe
 | 256-colour terminal output | ✗ | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Basic ANSI palette (8 or 16 colours) | ✗ | ✓ | ✗ | ✓ | ✓ | ✗ |
 | Colour the cell background from the image | ✗ | ✓ | ✓ | ✓ | ✗ | ✗ |
-| Fixed foreground colour | ✗ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Fixed foreground colour | ✗ | ◐ | ✓ | ✗ | ✗ | ✗ |
+| Render without colour | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Greyscale RGB output | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Green, amber and sepia palettes | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Choose average or median cell colour | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | RGB or DIN99d quantisation | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Adjustable transparency threshold | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Set width or maximum output columns | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Set height and derive width from the aspect ratio | ✗ | ✓ | ✓ | ◐ | ✗ | ✗ |
 | Set both width and height in cells | ✗ | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Stretch without preserving aspect ratio | ✗ | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Set character cell aspect ratio | ✗ | ✓ | ✗ | ✓ | ✗ | ✗ |
@@ -180,6 +210,8 @@ Bloodscii uses ordered dithering for Braille. AIC offers Floyd–Steinberg dithe
 | Filename labels with optional links | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Reserve terminal margins | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Decorative frame around image | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
+
+Chafa’s `--fg` describes the display palette in two-colour and uncoloured modes. It does not force the terminal foreground colour. Artem defaults to 80 columns. Its `--width` and `--height` options use terminal dimensions and require a detectable terminal size.
 
 #### Playback and files
 
@@ -197,7 +229,9 @@ Bloodscii uses ordered dithering for Braille. AIC offers Floyd–Steinberg dithe
 | Export ANSI file without shell redirection | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | Export SVG | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | Export PNG | ✗ | ✗ | ✓ | ✗ | ◐ | ✗ |
-| Choose font and RGBA background for raster exports | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Choose font and background colour for raster exports | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
+
+AIC supports background alpha for PNG and RGB backgrounds for GIF. When stdout is redirected, Artem may need `CLICOLOR_FORCE=1` to retain colour in ANSI and SVG files.
 
 #### Terminal protocols and performance
 
@@ -216,12 +250,14 @@ Bloodscii uses ordered dithering for Braille. AIC offers Floyd–Steinberg dithe
 | Clear the screen before each file | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Set viewport dimensions separately from image dimensions | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Toggle image preprocessing | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Provide shell completion scripts | ✗ | ✓ | ✗ | ✓ | ✗ | ✗ |
 
 #### Browser tools
 
 | Feature | Glyphbolt | Chafa | AIC | Artem | bloodscii | bloodascii |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
 | Local browser renderer using WebAssembly | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
+| Paste or drop an image in the browser | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Live camera conversion in browser | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Record camera as animated ASCII GIF in browser | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Copy text to clipboard in browser | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
@@ -243,7 +279,7 @@ Bloodscii uses ordered dithering for Braille. AIC offers Floyd–Steinberg dithe
 | Force ASCII drawing characters via CLI | ✗ | ✗ | ✓ | ✓ | ✗ |
 | Force xterm 256-colour output | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Preserve ANSI colours from input | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Override terminal background colour | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Declare the terminal background colour for fades | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Choose gradient stops, step counts and direction | ✗ | ✓ | ✗ | ✗ | ✗ |
 
 #### Playback and effects
@@ -254,15 +290,17 @@ Bloodscii uses ordered dithering for Braille. AIC offers Floyd–Steinberg dithe
 | Choose a random seed via CLI | ✗ | ✓ | ✗ | ✓ | ✗ |
 | Run continuously | ✗ | ✓ | ✗ | ✓ | ✓ |
 | Limit frame count via CLI | ✗ | ✗ | ✗ | ✓ | ✗ |
-| Render one mid-animation snapshot | ✗ | ✗ | ✗ | ✓ | ✗ |
+| Render one mid-animation snapshot via the CLI | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Animate inline without switching screens | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Animate in the alternate screen | ✗ | ✓ | ✗ | ✓ | ✓ |
 | Select a random effect from an inclusion or exclusion list | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Repeat effects a set number of times | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Reuse the canvas for successive effects | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Hold the final frame | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Suppress the final newline | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Use an interactive effect picker | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Generate shell completions | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Edit text and step through frames interactively | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Generate shell completions | ✗ | ✓ | ✓ | ✗ | ✗ |
 | Load custom effect plugins | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Configure effects through generated CLI flags | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Iterate rendered frames from a library | ✗ | ✓ | ✗ | ✗ | ✗ |
@@ -283,9 +321,10 @@ Drip renders inline only for a single snapshot. Its banner text is fixed. Bloodf
 | --- | :---: | :---: | :---: | :---: | :---: |
 | Pulse a fixed BLOOD banner with a heartbeat | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Simulate stretching drips and falling droplets | ✗ | ✗ | ✗ | ✓ | ✗ |
-| Animate splashes and pool ripples | ✗ | ✗ | ✗ | ✓ | ✗ |
+| Animate splash ripples and a filling blood pool | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Simulate rising fire with heat diffusion and cooling | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Map heat to characters and background glow | ✗ | ✗ | ✗ | ✗ | ✓ |
+| Animate drifting sparks above the fire | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Adjust fire intensity with arrow keys | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Resize the active simulation with the terminal | ✗ | ✗ | ✗ | ✗ | ✓ |
 
@@ -345,6 +384,7 @@ Drip renders inline only for a single snapshot. Its banner text is fixed. Bloodf
 | Host a browser-based diagram renderer | ✗ | ✓ |
 | Render diagrams over HTTP with result caching | ✗ | ✓ |
 | Detect Mermaid diagram type | ✗ | ✓ |
+| Print a diagram title from YAML frontmatter | ✗ | ✓ |
 | Render Mermaid graphs and flowcharts | ✗ | ✓ |
 | Choose left-to-right or top-down layout | ✗ | ✓ |
 | Set horizontal and vertical node spacing | ✗ | ✓ |
@@ -352,8 +392,9 @@ Drip renders inline only for a single snapshot. Its banner text is fixed. Bloodf
 | Compact graph spacing to a width target and warn on overflow | ✗ | ✓ |
 | Show graph coordinates | ✗ | ✓ |
 | Route labelled edges around nodes | ✗ | ✓ |
+| Draw dotted, thick, open, circle-ended and cross-ended edges | ✗ | ✓ |
 | Parse chained edges and grouped endpoints | ✗ | ✓ |
-| Colour graph nodes with Mermaid classes | ✗ | ✓ |
+| Colour graph node labels with Mermaid classes | ✗ | ✓ |
 | Draw framed subgraphs including isolated nodes | ✗ | ✓ |
 
 #### Sequence diagrams
@@ -364,7 +405,7 @@ Drip renders inline only for a single snapshot. Its banner text is fixed. Bloodf
 | Declare actors and participant aliases | ✗ | ✓ |
 | Group participants in labelled boxes | ✗ | ✓ |
 | Create and destroy participants during a sequence | ✗ | ✓ |
-| Render stacked activation bars | ✗ | ✓ |
+| Highlight active lifelines, including nested activations | ✗ | ✓ |
 | Draw solid, dotted, crossed, asynchronous and bidirectional messages | ✗ | ✓ |
 | Draw central connections and self-messages | ✗ | ✓ |
 | Number messages automatically | ✗ | ✓ |
@@ -372,6 +413,8 @@ Drip renders inline only for a single snapshot. Its banner text is fixed. Bloodf
 | Nest loop and optional fragments | ✗ | ✓ |
 | Draw alternative and parallel branches | ✗ | ✓ |
 | Draw critical, option, break and rectangle fragments | ✗ | ✓ |
+
+Nested activations use the same heavy lifeline at every depth. Stacked bars are not drawn.
 
 #### Entity relationship diagrams
 
@@ -386,7 +429,9 @@ Drip renders inline only for a single snapshot. Its banner text is fixed. Bloodf
 
 ### Sources
 
-Source and documentation review on 1 January 2027. Links point to the inspected default-branch commits. Released packages may differ. No upstream programs were run.
+Source and documentation review on 1 January 2027. Links point to the inspected default-branch commits. Released packages may differ. The tools were not run end to end. The macOS codec checks exercised ImageIO directly.
+
+Dependency checks covered [libcaca font loading](https://github.com/cacalabs/libcaca/blob/de48e1a0888caabdc6276afdea46e9096d0adb05/caca/file.c), [libcaca exports](https://github.com/cacalabs/libcaca/blob/de48e1a0888caabdc6276afdea46e9096d0adb05/caca/codec/export.c), [Blood image decoding](https://github.com/anomalyco/blood/tree/c3b7430d145ebedb7248e0b92a86780d14c8c211/pkg/image) and [bloodflame’s terminal host](https://github.com/anomalyco/blood/blob/2d107f137191b2c89b36998034017627a48fbf34/pkg/terminal/host.blood).
 
 | Project | Repository at inspected revision | Commit date |
 | --- | :---: | :---: |
