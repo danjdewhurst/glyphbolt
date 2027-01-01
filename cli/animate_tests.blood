@@ -1,0 +1,29 @@
+namespace cli
+
+test "animation playback uses absolute deadlines with a controlled clock" {
+    provide { std.sys.Clock.Test, std.os.Libc } {
+        let timer = std.time.Timer.start()
+        let movie = glyphbolt.Animation.new(1, 1, frames: 30, fps: 30)?
+        while movie.next() is .Some(frame) {
+            // A late frame consumes time from the next delay, and no frame
+            // rounds the following deadline down by a fraction of a tick.
+            let cost = if frame.index == 3 { 41 } else { 5 }
+            std.sys.Clock.Test.advance(std.time.millis(cost))
+            let before = std.sys.Clock.Test.reading()
+            let due = frame.time_us + frame.duration_us
+            assert wait_until(timer, due).is_none()
+            assert std.sys.Clock.Test.reading() == std.num.max(before, due * 1000)
+        }
+        assert std.sys.Clock.Test.reading() == 1_000_000_000
+        assert wait_until(timer, 1_210_123).is_none()
+        assert std.sys.Clock.Test.reading() == 1_210_123_000
+    }
+}
+
+test "animation redraw accounts for blank rows and exact-fit cells" {
+    let grid = glyphbolt.layout("ABCD\n\n界", width: 4, height: 4)?
+    let body = "\x1b[2KABCD\n\r\x1b[2K\n\r\x1b[2K界\n\r\x1b[2K"
+    assert redraw(grid, .Plain, 0) == "\r$body"
+    assert redraw(grid, .Plain, 3) == "\r\x1b[3A$body"
+    assert frame_text(grid, .Plain, false) == "ABCD\n\n界\n"
+}

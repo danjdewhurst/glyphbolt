@@ -1,0 +1,82 @@
+namespace glyphbolt
+
+test "animation effects start empty and finish on exact text including margins and style" {
+    for width in [5u64, 40, 80, 160] {
+        let src = layout("A界é!\nB\tC", width: width, height: 4, text_anchor: .Centre,
+                         viewport_width: width + 2, viewport_height: 6, canvas_anchor: .SE,
+                         style: .{ fg: .Indexed(3), bg: .Indexed(4) })?
+        for effect in [TextEffect.Wipe, .Slide] {
+            for seed in [0u64, 7, std.u64.MAX] {
+                for frames in [1u64, 2, 37] {
+                    let movie = src.animate_effect(effect, seed, frames: frames, fps: 29)?
+                    let (cols, rows) = movie.extent()
+                    assert cols == width + 2 && rows == 6
+                    let end = movie.frame(frames - 1)?
+                    assert end.grid.to_text(.Truecolour) == src.to_text(.Truecolour)
+                    assert end.grid.to_text(.Plain) == src.to_text(.Plain)
+                    if frames > 1 { assert movie.frame(0)?.grid.to_text(.Indexed) == "\n\n\n\n\n\n" }
+                    movie.seek_us(500_000)
+                    if frames == 37 {
+                        let .Some(mid) = movie.next() else { assert false; return }
+                        assert mid.index == 14
+                        let replay = src.animate_effect(effect, seed, frames: frames, fps: 29)?
+                        assert mid.grid.to_text(.Truecolour) == replay.frame(14)?.grid.to_text(.Truecolour)
+                    } else { assert movie.next().is_none() }
+                }
+            }
+        }
+    }
+}
+
+test "animation wipe fades against a declared background and reaches every gradient stop" {
+    let grid = layout("ABC", width: 3)?
+    let gradient = Gradient { stops: [0xffffff, 0x00ff00, 0x0000ff], steps: 3 }
+    let movie = grid.animate_effect(.Wipe, 8, frames: 9, background: 0x102030, gradient: .Some(move gradient))?
+    let first = movie.frame(1)?
+    let .Some(a) = first.grid.cell(0, 0) else { assert false; return }
+    assert a.text == "A" && a.style.fg == .Rgb { r: 136, g: 144, b: 152 }
+    assert movie.frame(6)?.grid.to_text(.Plain) == "AB\n"
+    assert movie.frame(8)?.grid.to_text(.Truecolour) ==
+        "\x1b[38;2;255;255;255mA\x1b[38;2;0;255;0mB\x1b[38;2;0;0;255mC\x1b[0m\n"
+    let single = layout("X", width: 1)?.animate_effect(.Wipe, 4, frames: 3)?
+    assert single.frame(1)?.grid.to_text(.Truecolour) == "\x1b[38;2;128;128;128mX\x1b[0m\n"
+}
+
+test "animation slide keeps rows together and clips wide graphemes at both edges" {
+    let grid = layout("A界B\né猫C", width: 4)?
+    let left = false
+    let right = false
+    for seed in 0u64..8 {
+        let movie = grid.animate_effect(.Slide, seed, frames: 21)?
+        let start = movie.position(0, 0)?
+        if start.x == -4 { left = true } else if start.x == 4 { right = true } else { assert false }
+        for i in 0u64..21 {
+            let x = movie.position(0, i)?.x
+            let row = movie.frame(i)?.grid
+            if x >= 0 && x <= 3 {
+                let .Some(a) = row.cell(x.to_u64(), 0) else { assert false; return }
+                assert a.text == "A"
+            }
+            let wide = movie.position(1, i)?.x
+            let visible = wide >= 0 && wide <= 2
+            assert row.to_text(.Plain).contains("界") == visible
+            if visible {
+                let .Some(c) = row.cell(wide.to_u64() + 1, 0) else { assert false; return }
+                assert c.text == "界" && c.width == 2
+            }
+        }
+    }
+    assert left && right
+}
+
+test "animation snapshots own their glyphs after the source and tracks change" {
+    let text = std.text.repeat("\u{301}", 60)
+    let word = "q$text"
+    let movie = layout("A$word", width: 2)?.animate(frames: 11)?
+    movie.track(0, .{ scenes: [.{ frame: 0, text: word.clone() }] })?
+    let before = movie.frame(0)?
+    movie.track(0, .{})?
+    let after = movie.frame(0)?
+    assert before.grid.to_text(.Plain) == "$word$word\n"
+    assert after.grid.to_text(.Plain) == "A$word\n"
+}

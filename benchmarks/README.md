@@ -174,3 +174,24 @@ build against its own [entity.txt](entity.txt). This workload includes file I/O,
 attribute layout, composite keys, a self-link and two crossing relationships.
 Use `blood bench -k bench_entity --samples 31` to time the Unicode library
 render and plain encoding without file access or process startup.
+
+## Animation v1
+
+The CLI comparison reads the [ASCII banner](banner.txt) and streams 12
+plain slide frames at 40×5 with seed 7. It verifies the complete
+[frame stream](animation.txt). This informational workload includes process
+startup, input, layout, motion, encoding and file output. Redirected frames
+have no sleep or terminal controls. Compare only identical input banners.
+
+Run `blood bench -k bench_animation --samples 31` for the [library](../lib/animation_bench.blood).
+The first-frame case includes banner layout, seeded slide preparation and
+encoding frame zero. The 60-frame case reuses a prepared 80×24 animation.
+It samples curved paths, fades a gradient and encodes each frame in RGB.
+Neither case includes terminal I/O or real-time pacing.
+
+To check steady memory on Linux, vary `--frames` from 60 to 60,000 and
+1,000,000. Compare peak RSS in KiB for the same release build.
+
+```sh
+/usr/bin/time -f '%M' ./gbolt animate Glyphbolt --width 9 --frames 60000 --fps 60 --seed 7 --effect slide --gradient '#00ccff,#ff3300' --colour rgb > /dev/null
+```

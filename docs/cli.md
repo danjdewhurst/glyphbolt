@@ -22,10 +22,12 @@ Run `glyphbolt` or `gbolt` with no arguments or `--version` to print the build d
 
 Use [diagram](diagrams.md) to render local Mermaid flowcharts, sequences and entity relationships. It reports source lines on syntax errors. A width warning is a successful render. With `--json-errors` the warning includes `code` (`diagram_width`), `actual`, `target` and `message`.
 
+For [text animation](animation.md), use `gbolt animate --help`. Pipes get a finite stream of frames. Use `--snapshot` for one frame and `--output` to save it. Continuous playback, alternate screen and timed holds require an ANSI terminal.
+
 Errors go to stderr. Add `--json-errors` for one object with a stable `code` and a human-readable `message`. For example, `./gbolt --json-errors --unknown` leaves stdout empty and exits with 2.
 
 | Exit | Meaning | JSON codes |
 | ---: | --- | --- |
 | 0 | Success or a closed output pipe | Optional `diagram_width` warning |
 | 1 | Cannot read input, fonts or control files, install, save or write output | `input_error`, `font_error`, `control_error`, `output_exists`, `output_error` |
-| 2 | Bad arguments, invalid input, drawing or diagram, unsupported fonts or images, or a layout that cannot fit | `invalid_arguments`, `invalid_input`, `invalid_drawing`, `invalid_diagram`, `unsupported_image`, `invalid_image`, `image_limit`, `image_layout`, `invalid_control`, `invalid_font`, `invalid_archive`, `font_selection`, `layout_error` |
+| 2 | Bad arguments, invalid input, drawing, diagram or animation, unsupported fonts or images, or a layout that cannot fit | `invalid_arguments`, `invalid_input`, `invalid_drawing`, `invalid_diagram`, `unsupported_image`, `invalid_image`, `image_limit`, `image_layout`, `invalid_control`, `invalid_font`, `invalid_archive`, `font_selection`, `layout_error`, `animation_error` |

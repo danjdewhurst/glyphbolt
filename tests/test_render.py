@@ -364,6 +364,10 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions draw) == *" --repl "* ]] || exit 15
             [[ $(suggestions image --symbols) == *" braille "* ]] || exit 16
             [[ $(suggestions diagram) == *" --coordinates "* ]] || exit 23
+            [[ $(suggestions animate) == *" --snapshot "* ]] || exit 27
+            [[ $(suggestions animate --effect) == *" slide "* ]] || exit 28
+            [[ $(suggestions animate --colour) == *" 16 "* ]] || exit 29
+            [[ $(suggestions animate --gradient-direction) == *" diagonal "* ]] || exit 30
             [[ $(suggestions diagram --direction) == *" LR "* ]] || exit 24
             [[ $(suggestions image --symbols) == *" octants "* ]] || exit 20
             [[ $(suggestions image --classes) == *" letters "* ]] || exit 21
@@ -405,6 +409,10 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions draw) == *" --repl "* ]] || exit 13
                 [[ $(suggestions image --symbols) == *" half "* ]] || exit 14
                 [[ $(suggestions diagram) == *" --coordinates "* ]] || exit 21
+                [[ $(suggestions animate) == *" --snapshot "* ]] || exit 27
+                [[ $(suggestions animate --effect) == *" slide "* ]] || exit 28
+                [[ $(suggestions animate --colour) == *" 16 "* ]] || exit 29
+                [[ $(suggestions animate --gradient-direction) == *" diagonal "* ]] || exit 30
                 [[ $(suggestions diagram --direction) == *" LR "* ]] || exit 22
                 [[ $(suggestions image --symbols) == *" match "* ]] || exit 18
                 [[ $(suggestions image --classes) == *" lines "* ]] || exit 19

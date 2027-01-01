@@ -1,0 +1,98 @@
+namespace glyphbolt
+
+test "animation validates clocks canvas size and gradients before iterating" {
+    assert (try Animation.new(1, 1, frames: 0)) is .Err(.InvalidClock)
+    assert (try Animation.new(1, 1, frames: MAX_ANIMATION_FRAMES + 1)) is .Err(.InvalidClock)
+    assert (try Animation.new(1, 1, frames: 1, fps: 0)) is .Err(.InvalidClock)
+    assert (try Animation.new(1, 1, frames: 1, fps: 1001)) is .Err(.InvalidClock)
+    assert (try Animation.new(0, 1, frames: 1)) is .Err(.InvalidSize)
+    assert (try Animation.new(1, MAX_HEIGHT + 1, frames: 1)) is .Err(.InvalidSize)
+    assert (try Animation.new(0xffffffffffffffff, 2, frames: 1)) is .Err(.InvalidSize)
+    assert (try Animation.new(MAX_WIDTH, 257, frames: 1)) is .Err(.InvalidSize)
+    assert (try Animation.new(1, 1, frames: 1, foreground: 0x1000000)) is .Err(.InvalidColour)
+    assert (try Animation.new(1, 1, frames: 1, background: 0x1000000)) is .Err(.InvalidColour)
+    let opts = AnimationOptions { frames: 1, gradient: .Some(.{ stops: [] }) }
+    assert (try Animation.new(1, 1, opts)) is .Err(.InvalidGradient)
+    opts.gradient = .Some(.{ stops: [0,0x1000000] })
+    assert (try Animation.new(1, 1, opts)) is .Err(.InvalidColour)
+    opts.gradient = .Some(.{ stops: Vec.filled<u32>(65, 0) })
+    assert (try Animation.new(1, 1, opts)) is .Err(.InvalidGradient)
+    for n in [0u64, 1, 65537] {
+        opts.gradient = .Some(.{ stops: [0,0xffffff], steps: n })
+        assert (try Animation.new(1, 1, opts)) is .Err(.InvalidGradient)
+    }
+    let longest = Animation.new(1, 1, frames: MAX_ANIMATION_FRAMES, fps: 1)?
+    assert longest.duration_us() == 1_000_000_000_000
+    longest.seek_us(999_999_999_999)
+    assert longest.cursor() == MAX_ANIMATION_FRAMES - 1
+    assert longest.next().is_some() && longest.next().is_none()
+}
+
+test "animation validates sprite IDs symbols and coordinates without changing valid tracks" {
+    let movie = Animation.new(4, 2, frames: 5)?
+    let start = Point { x: 0, y: 0 }
+    let finish = Point { x: 3, y: 1 }
+    let far = Point { x: -MAX_ANIMATION_COORD - 1, y: 0 }
+    assert movie.sprite(0).is_none()
+    assert (try movie.track(0, .{})) is .Err(.InvalidSprite)
+    assert (try movie.position(1, 0)) is .Err(.InvalidSprite)
+    assert (try movie.add(.{ at: far, text: "x" })) is .Err(.InvalidPoint)
+    let marks = std.text.repeat("\u{301}", 128)
+    for invalid in ["", "AB", "\t", "\n", "\x1b[31m!", "\u{202e}", "\u{200b}", "\u{301}", "a$marks"] {
+        assert (try movie.add(.{ at: start, text: invalid.clone() })) is .Err(.InvalidGlyph)
+    }
+    assert movie.len() == 0
+    let i = movie.add(.{ at: start, text: "x" })?
+    assert (try movie.position(i, 5)) is .Err(.InvalidFrame)
+    movie.track(i, .{ path: [.{ frame: 4, to: finish }], scenes: [.{ frame: 2, text: "!" }] })?
+    movie.seek(3)?
+    let before = movie.frame(3)?.grid.to_text(.Plain)
+    assert (try movie.track(i, .{ start: .Some(far) })) is .Err(.InvalidPoint)
+    assert (try movie.track(i, .{ delay: 2 })) is .Err(.InvalidPath)
+    assert (try movie.track(i, .{ path: [.{ frame: 0, to: start }] })) is .Err(.InvalidPath)
+    assert (try movie.track(i, .{ delay: 1, path: [.{ frame: 1, to: start }] })) is .Err(.InvalidPath)
+    assert (try movie.track(i, .{ path: [.{ frame: 5, to: start }] })) is .Err(.InvalidPath)
+    assert (try movie.track(i, .{ path: [.{ frame: 2, to: start }, .{ frame: 1, to: finish }] })) is .Err(.InvalidPath)
+    assert (try movie.track(i, .{ path: [.{ frame: 1, to: far }] })) is .Err(.InvalidPoint)
+    assert (try movie.track(i, .{ path: [.{ frame: 1, to: start, curve: .Quadratic(far) }] })) is .Err(.InvalidPoint)
+    let cubic = Curve.Cubic { a: start, b: far }
+    assert (try movie.track(i, .{ path: [.{ frame: 1, to: start, curve: cubic }] })) is .Err(.InvalidPoint)
+    assert (try movie.track(i, .{ scenes: [.{ frame: 5 }] })) is .Err(.InvalidScene)
+    assert (try movie.track(i, .{ scenes: [.{ frame: 1 }, .{ frame: 1 }] })) is .Err(.InvalidScene)
+    assert (try movie.track(i, .{ scenes: [.{ frame: 0, text: "\x1b[2J" }] })) is .Err(.InvalidGlyph)
+    assert movie.cursor() == 3 && movie.frame(3)?.grid.to_text(.Plain) == before
+    assert movie.position(i, 4)? == finish
+    movie.track(i, .{})?
+    assert movie.position(i, 4)? == start && movie.frame(3)?.grid.to_text(.Plain) == "x\n\n"
+}
+
+test "animation bounds sparse and dense grids without limiting blank canvas area" {
+    let sparse = layout("X", width: MAX_WIDTH, height: 256, text_anchor: .SE)?.animate(frames: 1)?
+    assert sparse.len() == 1
+    let frame = sparse.frame(0)?
+    let .Some(end) = frame.grid.cell(MAX_WIDTH - 1, 255) else { assert false; return }
+    assert end.text == "X"
+    let dense = layout(std.text.repeat("a", MAX_SPRITES + 1), width: MAX_WIDTH, wrap: .Char)?
+    assert (try dense.animate(frames: 1)) is .Err(.SpriteLimit)
+}
+
+@tag("stress")
+test "animation bounds total keys and text and releases capacity on track replacement" {
+    let movie = layout("AB", width: 2)?.animate(frames: MAX_ANIMATION_FRAMES)?
+    movie.track(0, .{ scenes: [.{ frame: 0, text: "*" }] })?
+    let keys = Vec.filled<Scene>(MAX_ANIMATION_KEYS, .{ frame: 0 })
+    assert (try movie.track(1, .{ scenes: move keys })) is .Err(.KeyLimit)
+    let accents = std.text.repeat("\u{301}", 127)
+    let word = "é$accents"
+    assert word.len() == 256
+    let track = Track {}
+    for i in 0..MAX_ANIMATION_BYTES / word.len() - 1 {
+        track.scenes.push(Scene { frame: i, text: word.clone() })
+    }
+    movie.track(1, track)?
+    assert (try movie.track(0, .{ scenes: [.{ frame: 0, text: word.clone() }] })) is .Err(.TextLimit)
+    assert movie.frame(0)?.grid.to_text(.Plain) == "*$word\n"
+    movie.track(1, .{})?
+    movie.track(0, .{ scenes: [.{ frame: 0, text: word.clone() }] })?
+    assert movie.frame(1)?.grid.to_text(.Plain) == "${word}B\n"
+}

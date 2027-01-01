@@ -1,0 +1,68 @@
+# Animating text
+
+[Build Glyphbolt](../README.md#get-started) first. Run the examples from the repository root.
+
+```sh
+./gbolt animate Glyphbolt --width 9 --gradient '#00cfff,#ff8040'
+./gbolt banner Glyphbolt --width 39 | ./glyphbolt animate --effect slide --frames 36 --fps 24 --seed 7
+```
+
+The default `wipe` reveals text from left to right. The seed varies when each character appears. `slide` moves whole rows in from either side. The seed sets each row’s direction and delay. Both effects start blank and finish on the original layout. With `--frames 1` you get the finished text immediately.
+
+Use one text argument, a pipe or `--input FILE`. Pass `--` before a literal starting with a dash. The [text options](cli.md) control wrapping, tabs, anchors, filters, input colours and ASCII output. A wide glyph moves as a unit and disappears if it crosses an edge.
+
+## Snapshots and streams
+
+Frame indices start at zero. The default is 30 frames at 30 fps with seed 0. Choose 1–1,000,000 frames, 1–1,000 fps and an unsigned 64-bit seed. This command prints `Glyph` and a newline, without waiting for the other frames.
+
+```sh
+./glyphbolt animate Glyphbolt --width 9 --frames 9 --seed 7 --snapshot 4 --no-colour
+```
+
+Redirected output and `TERM=dumb` get all requested frames without pacing or cursor movement. Each frame occupies the same number of rows. Colour defaults to plain text. Use `--no-newline` to omit only the last newline. Use `--output FILE` with `--snapshot` to [save a single frame safely](cli.md). To reproduce a stream, fix the dimensions, effect, frame count, seed and colour mode.
+
+```sh
+./gbolt animate --input benchmarks/banner.txt --width 40 --frames 12 --seed 7 --effect slide --no-colour | cmp - benchmarks/animation.txt
+```
+
+## Terminal playback
+
+On an ANSI terminal, frames replace each other inline. Use `--alternate-screen` to return to the previous screen on exit. Use `--hold-ms 500` to keep the final frame for an extra half second. The maximum hold is 60,000 ms. Use `--continuous` to loop the same 30 frames until interrupted. Omit `--frames` and `--hold-ms` when looping. These playback controls require a terminal on stdout and cannot be combined with a snapshot.
+
+The player uses a monotonic clock and never reads keys or changes input mode. Ctrl+C interrupts playback. Glyphbolt shows the cursor and resets any colours it used on exit. In a shell with job control, Ctrl+Z pauses playback. Use `fg` to resume below the shell prompt.
+
+The layout stays fixed. If the canvas no longer fits after a resize, playback stops with a layout error. `--ignore-terminal` changes layout sizing. The player still checks that each frame fits.
+
+## Colour
+
+`--fade-background '#102030'` gives the colour beneath a fade. It defaults to black. Use `--fg` and `--bg` to paint the text itself. Without a foreground, fades assume white and return to the terminal default when complete.
+
+`--gradient` replaces foregrounds with 2–64 evenly spaced, comma-separated `#RRGGBB` stops. Quote the list. Choose 2–65,536 levels with `--gradient-steps` (default 256). Set `--gradient-direction` to `horizontal` (default), `vertical`, `diagonal` or `reverse-diagonal`. The gradient spans the logical canvas. Each character keeps its colour as it moves.
+
+## Limits
+
+The [grid limits](cli.md) apply. Supply visible text. An animation holds at most 65,536 nonblank or styled glyphs of up to 256 bytes each. A finite run allows 134,217,728 cells including viewport margins and 134,217,728 decoded input bytes, each counted across all frames. A snapshot counts once. Use fewer frames or smaller dimensions if a run exceeds the budget. `--json-errors` reports an `animation_error` on stderr for invalid animation data or excess work.
+
+## Blood library
+
+Use `grid.animate_effect(.Slide, 7, frames: 36, fps: 24)?` for the same seeded effect without terminal I/O. Call `grid.animate(frames: 36)?` to start from the original glyphs in reading order. You can also build a scene from scratch.
+
+```blood
+let movie = glyphbolt.Animation.new(12, 3, frames: 11, fps: 10)?
+let id = movie.add(.{ at: .{ x: 0, y: 1 }, text: "*" })?
+movie.track(id, .{
+    path: [.{ frame: 10, to: .{ x: 10, y: 1 }, curve: .Quadratic(.{ x: 5, y: -1 }), ease: .Smooth }],
+    scenes: [.{ frame: 0, text: ".", opacity: 0 }, .{ frame: 10, ease: .Linear }],
+})?
+movie.seek_us(500_000)
+assert movie.cursor() == 5
+assert movie.frame(5)?.grid.to_text(.Plain) == "     .\n\n\n"
+```
+
+- [Tracks](../lib/animation.blood) replace a sprite’s motion and appearance atomically. Use increasing frame indices within each list. Later sprites cover earlier ones. A collision with either column of a wide glyph removes the whole glyph.
+- [Waypoints](../lib/animation_motion.blood) use absolute display columns and rows. Set a starting point and delay if needed. Each segment can be straight, quadratic or cubic. Easing options are `.Linear`, `.Hold`, `.InQuad`, `.OutQuad`, `.InOutQuad` and `.Smooth`.
+- [Scene keys](../lib/animation_colour.blood) change the symbol at their frame. Easing applies to colour and opacity on approach. An omitted style or empty symbol restores the original. Opacity zero hides the glyph in every output mode.
+- [Frames](../lib/animation_frames.blood) own their grids. Iterate with `movie.next()` or `for frame in movie`. Read the index, `time_us` and `duration_us` on each frame. `seek(index)?` and `seek_us(elapsed)` set the next frame. `frame(index)?` samples directly without moving the clock.
+- Use `movie.next_with { event => events.push(event) }` to collect path starts, waypoint arrivals, path ends and scene starts and ends in sprite order. A scene ends on its last displayed frame. Skipped frames and direct snapshots never emit callbacks.
+
+Motion and control points are limited to ±65,536. All tracks together can use 196,608 waypoints and scene keys. Sprite and scene text share 4 MiB.

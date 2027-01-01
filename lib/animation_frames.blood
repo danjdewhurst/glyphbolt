@@ -1,0 +1,156 @@
+namespace glyphbolt
+
+/// An owned snapshot. Deadlines use floor(index × 1000000 / fps), so
+/// frame durations add to the exact duration of the whole run.
+pub struct AnimationFrame {
+    pub index: u64
+    pub time_us: u64
+    pub duration_us: u64
+    pub grid: Grid
+}
+
+@derive(Copy, Eq)
+pub enum AnimationEventKind {
+    PathStart, Waypoint { index: u64 }, PathEnd,
+    SceneStart { index: u64 }, SceneEnd { index: u64 },
+}
+
+@derive(Copy, Eq)
+pub struct AnimationEvent {
+    pub frame: u64
+    pub sprite: u64
+    pub kind: AnimationEventKind
+}
+
+pub fn Animation.frame_count(movie: Animation) -> u64 { movie.options.frames }
+pub fn Animation.fps(movie: Animation) -> u64 { movie.options.fps }
+pub fn Animation.cursor(movie: Animation) -> u64 { movie.cursor }
+pub fn Animation.duration_us(movie: Animation) -> u64 { movie.options.frames * 1_000_000 / movie.options.fps }
+
+/// Select the next frame. Seeking to frame_count() exhausts the iterator.
+/// Seeking never delivers callbacks for skipped frames.
+pub fn Animation.seek(mut movie: Animation, index: u64) fails { AnimationError } {
+    if index > movie.options.frames { fail .InvalidFrame }
+    movie.cursor = index
+}
+
+/// Select the frame containing the given time, or the end of the run.
+/// Invert the rounded frame boundary rather than rounding twice.
+pub fn Animation.seek_us(mut movie: Animation, time_us: u64) {
+    movie.cursor = if time_us >= movie.duration_us() { movie.options.frames }
+                   else { ((time_us + 1) * movie.options.fps - 1) / 1_000_000 }
+}
+
+@derive(Copy)
+priv struct FrameGlyph { actor: u64, next: u64, x: u64, y: u64, width: u64, style: Style }
+
+// Index 0 is empty. Index 1 is the continuation column of a wide glyph.
+// Clear both columns when either one is overwritten.
+priv fn place_actor(mut slots: [u32], start: u64, width: u64, mark: u32) {
+    let end = start + width
+    if slots[start] == 1 { slots[start - 1] = 0 }
+    if end < slots.len() && slots[end] == 1 { slots[end] = 0 }
+    slots[start] = mark
+    if width == 2 { slots[start + 1] = 1 }
+}
+
+priv fn animation_grid(movie: Animation, frame: u64) -> Grid {
+    let grid = Grid { columns: movie.columns, lines: movie.rows, left: movie.left, above: movie.above }
+    if movie.actors.is_empty() { return move grid }
+    // Allocate the overlap map only for the visible rectangle. A single
+    // moving character can occupy a large, otherwise empty canvas.
+    let marks = Vec.with_capacity<FrameGlyph>(movie.len())
+    let left = movie.columns
+    let right = 0u64
+    let top = movie.rows
+    let bottom = 0u64
+    for i in 0..movie.len() {
+        let actor: view Actor = movie.actors[i]
+        let point = actor_position(actor, frame)
+        if point.x < 0 || point.y < 0 || point.x >= movie.columns.to_i64() || point.y >= movie.rows.to_i64() {
+            continue
+        }
+        let next = next_scene(actor.track.scenes, frame)
+        let width = std.text.grapheme_width(actor_text(actor, next))
+        if point.x.to_u64() + width > movie.columns { continue }
+        let .Some(style) = actor_style(actor, next, frame, movie.options) else { continue }
+        let x = point.x.to_u64()
+        let y = point.y.to_u64()
+        left = std.num.min(left, x)
+        right = std.num.max(right, x + width)
+        top = std.num.min(top, y)
+        bottom = std.num.max(bottom, y + 1)
+        marks.push(FrameGlyph { actor: i, next, x, y, width, style })
+    }
+    if marks.is_empty() { return move grid }
+    let stride = right - left
+    let slots = Vec.filled<u32>(stride * (bottom - top), 0)
+    for i in 0..marks.len() {
+        let glyph = marks[i]
+        let offset = (glyph.y - top) * stride + glyph.x - left
+        place_actor(mut slots, offset, glyph.width, i.to_u32() + 2)
+    }
+    grid.top = top
+    grid.rows.reserve(bottom - top)
+    for y in 0..bottom - top {
+        let row = Row {}
+        let cursor = RowCursor {}
+        for x in 0..stride {
+            let mark = slots[y * stride + x]
+            if mark < 2 { continue }
+            let ink = marks[mark.to_u64() - 2]
+            let text = actor_text(movie.actors[ink.actor], ink.next)
+            put_filtered(mut row, mut cursor, ink.x, text.to_owned(), ink.width, ink.style)
+        }
+        grid.rows.push(move row)
+    }
+    move grid
+}
+
+priv fn animation_frame(movie: Animation, i: u64) -> AnimationFrame {
+    let time_us = i * 1_000_000 / movie.options.fps
+    let end = (i + 1) * 1_000_000 / movie.options.fps
+    AnimationFrame { index: i, time_us, duration_us: end - time_us, grid: animation_grid(movie, i) }
+}
+
+/// Render one frame without affecting the clock or triggering callbacks.
+pub fn Animation.frame(movie: Animation, index: u64) -> AnimationFrame fails { AnimationError } {
+    if index >= movie.options.frames { fail .InvalidFrame }
+    animation_frame(movie, index)
+}
+
+impl std.Iter<AnimationFrame> for Animation {
+    fn next(mut movie: Animation) -> Option<AnimationFrame> {
+        if movie.cursor == movie.options.frames { return .None }
+        let i = movie.cursor
+        movie.cursor += 1
+        .Some(animation_frame(movie, i))
+    }
+}
+
+/// Emit events for this frame in sprite order, motion before appearance.
+/// A path ends on its last waypoint. A scene ends on its last displayed
+/// frame, just before the next key or the end of the animation.
+pub fn Animation.next_with(mut movie: Animation, notify: |AnimationEvent| -> ()) -> Option<AnimationFrame> {
+    let frame = movie.cursor
+    if frame == movie.options.frames { return .None }
+    for sprite in 0..movie.len() {
+        let track: view Track = movie.actors[sprite].track
+        if !track.path.is_empty() && frame == track.delay {
+            notify(AnimationEvent { frame, sprite, kind: .PathStart })
+        }
+        let reached = next_waypoint(track.path, frame)
+        if reached > 0 && track.path[reached - 1].frame == frame {
+            notify(AnimationEvent { frame, sprite, kind: .Waypoint(reached - 1) })
+            if reached == track.path.len() { notify(AnimationEvent { frame, sprite, kind: .PathEnd }) }
+        }
+        let next = next_scene(track.scenes, frame)
+        if next == 0 { continue }
+        if track.scenes[next - 1].frame == frame {
+            notify(AnimationEvent { frame, sprite, kind: .SceneStart(next - 1) })
+        }
+        let end = if next == track.scenes.len() { movie.options.frames } else { track.scenes[next].frame }
+        if frame + 1 == end { notify(AnimationEvent { frame, sprite, kind: .SceneEnd(next - 1) }) }
+    }
+    movie.next()
+}

@@ -85,9 +85,9 @@ Write completions for glyphbolt and gbolt to stdout. Load after compinit in zsh.
 Example: eval \"$$(gbolt completions bash)\"
 "
     }
-    if command is .Text | .Banner {
-        let name = if command is .Text { "text" } else { "banner" }
-        let font_help = if command is .Banner {
+    if command is .Text | .Banner | .Animate {
+        let name = if command is .Text { "text" } else if command is .Animate { "animate" } else { "banner" }
+        let details = if command is .Banner {
             "Banners default to five-row ASCII lettering. Missing characters use ?.
 
   --font FILE        Use a UTF-8 FIGlet, TOIlet or ZIP font. See fonts --help.
@@ -99,13 +99,25 @@ Example: eval \"$$(gbolt completions bash)\"
 The last five options require --font. Use decimal masks. Zero permits any
 collision. The smush mode uses the font's own rules.
 "
-        } else { "" }
+        } else if command is .Animate { animation_help() } else { "" }
+        let output = if command is .Animate { "Save one --snapshot. Default: create only." }
+                     else { "Save instead of writing to stdout. Default: create only." }
+        let examples = if command is .Animate {
+            "  glyphbolt animate 'Hello!' --effect slide --frames 40 --fps 20
+  printf 'Glyphbolt\\n' | gbolt animate --width 9 --seed 7 --snapshot 15
+  gbolt animate 'Bolt' --width 4 --gradient '#00cfff,#ff8040' --colour rgb"
+        } else {
+            "  printf 'Glyphbolt\\n' | gbolt $name --width 80 --no-colour
+  printf 'Line\\nbreak\\n' | gbolt $name --paragraphs --blank-lines trim
+  gbolt $name 'Bolt' --filter crop --filter border --filter rainbow
+  glyphbolt $name 'Hello!' --text-anchor n --output art.txt"
+        }
         return "Usage: glyphbolt $name [OPTIONS] [--] [TEXT]
        gbolt $name [OPTIONS] [--] [TEXT]
 
 Supply one UTF-8 argument, a file or a pipe. Limit: 1 MiB before and after
 decoding. Use -- before literal text starting with -. No prompts.
-$font_help
+$details
   --input FILE       Read a regular file instead of stdin.
   --encoding MODE    File or pipe input: utf8 (default), latin1 or cp437.
   --control FILE     Apply an uncompressed FIGlet .flc table (256 KiB max).
@@ -113,7 +125,7 @@ $font_help
   --paragraphs       Join nonblank lines with a space before wrapping.
   --blank-lines MODE keep (default), trim outer rows or squeeze internal
                      gaps to one row and trim. Applies before positioning.
-  --output FILE      Save instead of writing to stdout. Default: create only.
+  --output FILE      $output
   --overwrite        Allow replacement of a different regular file.
   --width N          Canvas columns 1..4096 (stdout terminal width or 80).
   --height N         Canvas rows 1..16384 (default: fit all lines).
@@ -144,15 +156,13 @@ white or a bright- name. Quote hex values. Use 16, 256 or rgb for ANSI files.
 Exit: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout error.
 
 Examples:
-  printf 'Glyphbolt\\n' | gbolt $name --width 80 --no-colour
-  printf 'Line\\nbreak\\n' | gbolt $name --paragraphs --blank-lines trim
-  gbolt $name 'Bolt' --filter crop --filter border --filter rainbow
-  glyphbolt $name 'Hello!' --text-anchor n --output art.txt
+$examples
 "
     }
     "Usage: glyphbolt [--json-errors] COMMAND [OPTIONS]
        gbolt     [--json-errors] COMMAND [OPTIONS]
 
+  animate [TEXT]       Wipe or slide text into place. Print frames in a pipe.
   banner [TEXT]        Render a built-in or external font.
   diagram [SOURCE]     Render a Mermaid flowchart, sequence or ER diagram.
   draw [SCRIPT]        Draw on a canvas from a script or use --repl.
@@ -177,12 +187,13 @@ Exit codes: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout erro
 
 priv fn completions(shell: str) -> str fails { Usage } {
     let flags = "--input --encoding --control --paragraphs --blank-lines --filter --output --overwrite --width --height --wrap --tab-width --text-anchor --canvas-anchor --viewport --ignore-terminal --ascii --colour --no-colour --preserve-colour --fg --bg --json-errors --help"
+    let animation = "$flags --effect --frames --fps --seed --snapshot --continuous --alternate-screen --hold-ms --no-newline --fade-background --gradient --gradient-steps --gradient-direction"
     let banner = "$flags --font --font-entry --direction --horizontal --vertical --show-hardblank"
     let actions = "list inspect preview validate install"
     let diagrams = "--direction --spacing-x --spacing-y --padding --coordinates --width --ignore-terminal --ascii --colour --no-colour --input --output --overwrite --json-errors --help"
     let drawing = "--repl --input --output --overwrite --ascii --colour --no-colour --json-errors --help"
     let images = "--formats --no-orient --input --output --overwrite --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --repeat --classes --exclude --font --font-entry --glyphs --fill --palette --cell-colour --fg --quantise --threshold --alpha-threshold --matte --brightness --contrast --auto-contrast --dither --grain --intensity --seed --outline --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
-    let commands = "text banner diagram draw fonts image completions --help --version --json-errors"
+    let commands = "text banner diagram draw fonts image animate completions --help --version --json-errors"
     let symbols = "ascii dense blocks half braille sextants octants match"
     let classes = "ascii letters digits punctuation lines blocks"
     let filters = "rainbow metallic mirror flip crop border rotate-0 rotate-45 rotate-90 rotate-135 rotate-180 rotate-225 rotate-270 rotate-315"
@@ -195,6 +206,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
     for ((i=1; i<COMP_CWORD; i++)); do
         case \"$${COMP_WORDS[i]}\" in
             text) words='$flags'; break ;;
+            animate) words='$animation'; break ;;
             banner) words='$banner'; break ;;
             diagram) words='$diagrams'; diagram=1; break ;;
             draw) words='$drawing'; paths=1; break ;;
@@ -211,6 +223,9 @@ priv fn completions(shell: str) -> str fails { Usage } {
         --input|--control|--output|--font|--to|install|list|inspect|validate|preview) paths=2 ;;
         --) (( paths )) || return; paths=2 ;;
         --width|--height|--spacing-x|--spacing-y|--padding|--tab-width|--viewport|--font-entry|--sample|bash|zsh) return ;;
+        --effect) words='wipe slide' ;;
+        --gradient-direction) words='horizontal vertical diagonal reverse-diagonal' ;;
+        --frames|--fps|--snapshot|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
         --filter) words='$filters' ;;
         --symbols) words='$symbols' ;;
         --classes|--exclude) words='$classes' ;;
@@ -247,6 +262,7 @@ _glyphbolt() {
     for ((i=2; i<CURRENT; i++)); do
         case $$words[i] in
             text) choices=($flags); break ;;
+            animate) choices=($animation); break ;;
             banner) choices=($banner); break ;;
             diagram) choices=($diagrams); diagram=1; break ;;
             draw) choices=($drawing); paths=1; break ;;
@@ -263,6 +279,9 @@ _glyphbolt() {
         --input|--control|--output|--font|--to|install|list|inspect|validate|preview) _files; return ;;
         --) if (( paths )); then _files; fi; return ;;
         --width|--height|--spacing-x|--spacing-y|--padding|--tab-width|--viewport|--font-entry|--sample|bash|zsh) return ;;
+        --effect) choices=(wipe slide) ;;
+        --gradient-direction) choices=(horizontal vertical diagonal reverse-diagonal) ;;
+        --frames|--fps|--snapshot|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
         --filter) choices=($filters) ;;
         --symbols) choices=($symbols) ;;
         --classes|--exclude) choices=($classes) ;;

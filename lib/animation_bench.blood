@@ -1,0 +1,42 @@
+namespace glyphbolt
+
+// Include layout, seeded tracks and encoding the first slide frame.
+// Start from the built-in banner so the benchmark needs no file access.
+pub fn bench_animation_first(mut b: std.perf.Bencher) -> u64 {
+    let total = 0u64
+    while b.step() {
+        let grid = layout("Glyphbolt", font: .Banner, width: 40) ?? return 0
+        let movie = grid.animate_effect(.Slide, 7, frames: 12) ?? return 0
+        let .Some(frame) = movie.next() else { return 0 }
+        total += frame.grid.to_text(.Plain).len().black_box()
+    }
+    total
+}
+
+// One measured iteration is a full second at 60 fps. Reuse the same
+// animation without retaining previous frames. Include RGB encoding.
+pub fn bench_animation_60_frames(mut b: std.perf.Bencher) -> u64 {
+    let grid = layout("Glyphbolt", font: .Banner, width: 80, height: 24, text_anchor: .Centre) ?? return 0
+    let gradient = Gradient { stops: [0xff8040, 0x4080ff], steps: 32 }
+    let movie = grid.animate(frames: 60, fps: 60, gradient: .Some(move gradient)) ?? return 0
+    for i in 0..movie.len() {
+        let .Some(sprite) = movie.sprite(i) else { return 0 }
+        let home = sprite.at
+        let start = Point { x: home.x, y: home.y + 6 }
+        let arc = Curve.Quadratic(.{ x: home.x + 4, y: home.y - 6 })
+        let track = Track {
+            start: .Some(start),
+            path: [.{ frame: 59, to: home, curve: arc, ease: .Smooth }],
+            scenes: [.{ frame: 0, opacity: 32 }, .{ frame: 59, ease: .Linear }],
+        }
+        if (try movie.track(i, track)).is_err() { return 0 }
+    }
+    let total = 0u64
+    while b.step() {
+        if (try movie.seek(0)).is_err() { return 0 }
+        while movie.next() is .Some(frame) {
+            total += frame.grid.to_text(.Truecolour).len().black_box()
+        }
+    }
+    total
+}

@@ -1,0 +1,66 @@
+namespace glyphbolt
+
+@derive(Copy, Eq)
+pub enum TextEffect { Wipe, Slide }
+
+/// Prepare a seeded text reveal. Frame zero starts blank. The last frame
+/// shows the original grid, including any gradient. One frame shows it now.
+pub fn Grid.animate_effect(grid: Grid, effect: TextEffect, seed: u64, opts: AnimationOptions)
+    -> Animation fails { AnimationError } {
+    let movie = grid.animate(opts)?
+    if opts.frames == 1 || movie.len() == 0 { return move movie }
+    let last = opts.frames - 1
+    let random = std.rand.seeded(seed)
+    match effect {
+        .Wipe => {
+            // Sweep the ink, not the unused columns to the right of it.
+            let left = grid.columns
+            let right = 0u64
+            for actor in movie.actors {
+                let x = actor.sprite.at.x.to_u64()
+                left = std.num.min(left, x)
+                right = std.num.max(right, x)
+            }
+            let span = right - left
+            let fade = if span == 0 { last } else { std.num.max(last / 4, 1) }
+            let travel = last - fade
+            for id in 0..movie.len() {
+                let x = movie.actors[id].sprite.at.x.to_u64() - left
+                // Jitter by half a column at most, without reversing the
+                // order of neighbouring glyphs. Pin both ends of the sweep.
+                let start = if x == 0 { 0u64 } else if x == span { travel } else {
+                    ((2 * x - 1) * travel + random.below(2 * travel + 1) + span) / (2 * span)
+                }
+                let scenes: Vec<Scene> = [.{ frame: 0, opacity: 0 }]
+                if start > 0 { scenes.push(Scene { frame: start, opacity: 0 }) }
+                scenes.push(Scene { frame: start + fade, ease: .Linear })
+                movie.track(id, .{ scenes: move scenes })?
+            }
+        },
+        .Slide => {
+            // Move a whole row together. Every glyph starts beyond the
+            // same edge. A short stagger keeps successive lines distinct.
+            let row = 0u64
+            while row < movie.len() {
+                let first = movie.actors[row].sprite.at
+                let end = row + 1
+                while end < movie.len() && movie.actors[end].sprite.at.y == first.y { end += 1 }
+                let tail: view Sprite = movie.actors[end - 1].sprite
+                let right = tail.at.x + std.text.grapheme_width(tail.text).to_i64()
+                let dx = if random.below(2) == 0 { grid.columns.to_i64() - first.x } else { -right }
+                let delay = random.below(last / 5 + 1)
+                for id in row..end {
+                    let home = movie.actors[id].sprite.at
+                    let start = Point { x: home.x + dx, y: home.y }
+                    movie.track(id, .{
+                        start: .Some(start), delay,
+                        path: [.{ frame: last, to: home, ease: .OutQuad }],
+                        scenes: [.{ frame: 0, opacity: 0 }, .{ frame: last, ease: .OutQuad }],
+                    })?
+                }
+                row = end
+            }
+        },
+    }
+    move movie
+}

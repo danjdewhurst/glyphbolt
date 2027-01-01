@@ -1,0 +1,282 @@
+namespace glyphbolt
+
+test "animation clock has no cumulative drift and seeks either side of each boundary" {
+    for fps in [1u64, 24, 30, 59, 60, 999, 1000] {
+        let movie = Animation.new(1, 1, frames: 133, fps: fps)?
+        assert movie.frame_count() == 133 && movie.fps() == fps
+        let elapsed = 0u64
+        for i in 0..movie.frame_count() {
+            let .Some(f) = movie.next() else { assert false; return }
+            assert f.index == i && f.time_us == elapsed
+            assert f.time_us == i * 1_000_000 / fps
+            elapsed += f.duration_us
+            movie.seek_us(elapsed - 1)
+            assert movie.cursor() == i
+            movie.seek_us(elapsed)
+            assert movie.cursor() == i + 1
+        }
+        assert elapsed == movie.duration_us() && elapsed == 133_000_000 / fps
+        assert movie.next().is_none() && movie.next().is_none()
+        movie.seek_us(0xffffffffffffffff)
+        assert movie.next().is_none()
+        movie.seek(0)?
+        assert movie.frame(132)?.index == 132 && movie.cursor() == 0
+        assert (try movie.seek(134)) is .Err(.InvalidFrame) && movie.cursor() == 0
+        assert (try movie.frame(133)) is .Err(.InvalidFrame)
+        movie.seek(133)?
+        assert movie.next().is_none()
+    }
+}
+
+test "animation iterator reproduces a coloured grid with offsets and whole graphemes" {
+    let grid = layout("\x1b[31mA界é\x1b[0m  Z\n𐐀", width: 9, height: 4, text_anchor: .SE,
+                      viewport_width: 12, viewport_height: 6, canvas_anchor: .SE, preserve_colour: true)?
+    let movie = grid.animate(frames: 3)?
+    assert movie.len() == 5
+    let .Some(wide) = movie.sprite(1) else { assert false; return }
+    assert wide.text == "界" && wide.at == Point { x: 3, y: 2 }
+    let .Some(accent) = movie.sprite(2) else { assert false; return }
+    assert accent.text == "é" && accent.at.x == 5
+    let count = 0u64
+    for frame in movie {
+        assert frame.index == count && frame.grid.width() == 9 && frame.grid.height() == 4
+        for mode in [ColourMode.Plain, .Indexed, .Truecolour] {
+            assert frame.grid.to_text(mode) == grid.to_text(mode)
+        }
+        for x in 3u64..5 {
+            let .Some(cell) = frame.grid.cell(x, 2) else { assert false; return }
+            assert cell.text == "界" && cell.width == 2
+        }
+        count += 1
+    }
+    assert count == 3
+    let banner = layout("Bolt", width: 24, font: .Banner, text_anchor: .Centre)?
+    assert banner.animate(frames: 1)?.frame(0)?.grid.to_text(.Plain) == banner.to_text(.Plain)
+}
+
+test "animation moves through delayed lines and quadratic and cubic waypoints without replay" {
+    let movie = Animation.new(9, 7, frames: 15)?
+    let id = movie.add(.{ at: .{ x: 0, y: 0 }, text: "*" })?
+    movie.track(id, .{
+        start: .Some(.{ x: -4, y: 0 }), delay: 2,
+        path: [
+            .{ frame: 4, to: .{ x: 0, y: 0 } },
+            .{ frame: 8, to: .{ x: 8, y: 0 }, curve: .Quadratic(.{ x: 4, y: 8 }) },
+            .{ frame: 12, to: .{ x: 0, y: 0 }, curve: .Cubic { a: .{ x: 8, y: 8 }, b: .{ x: 0, y: 8 } } },
+        ],
+    })?
+    assert movie.position(id, 14)? == Point { x: 0, y: 0 }
+    assert movie.position(id, 3)? == Point { x: -2, y: 0 }
+    assert movie.position(id, 10)? == Point { x: 4, y: 6 }
+    assert movie.position(id, 2)? == Point { x: -4, y: 0 }
+    assert movie.position(id, 6)? == Point { x: 4, y: 4 }
+    assert movie.position(id, 8)? == Point { x: 8, y: 0 }
+    assert movie.frame(3)?.grid.to_text(.Plain) == std.text.repeat("\n", 7)
+    assert movie.frame(6)?.grid.to_text(.Plain) == "\n\n\n\n    *\n\n\n"
+    assert movie.cursor() == 0
+    movie.seek(6)?
+    let .Some(step) = movie.next() else { assert false; return }
+    assert step.grid.to_text(.Plain) == movie.frame(6)?.grid.to_text(.Plain)
+}
+
+test "animation eases in both directions and applies exact endpoints" {
+    let movie = Animation.new(1, 1, frames: 5)?
+    let id = movie.add(.{ at: .{ x: 0, y: 0 }, text: "*" })?
+    let curves: [Easing; 6] = [.Hold, .Linear, .InQuad, .OutQuad, .InOutQuad, .Smooth]
+    let distances: [i64; 6] = [0, 4, 1, 7, 2, 3]
+    for i in 0..curves.len() {
+        movie.track(id, .{ path: [.{ frame: 4, to: .{ x: 16, y: -16 }, ease: curves[i] }] })?
+        let d = distances[i]
+        assert movie.position(id, 1)? == Point { x: d, y: -d }
+        assert movie.position(id, 4)? == Point { x: 16, y: -16 }
+    }
+    let far = Point { x: MAX_ANIMATION_COORD, y: -MAX_ANIMATION_COORD }
+    movie.track(id, .{ start: .Some(far), path: [.{ frame: 4, to: far, curve: .Cubic { a: far, b: far } }] })?
+    assert movie.position(id, 2)? == far
+}
+
+test "animation replaces either half of a wide glyph and clips complete symbols" {
+    let movie = Animation.new(4, 1, frames: 4)?
+    let _ = movie.add(.{ at: .{ x: 0, y: 0 }, text: "界" })?
+    let _ = movie.add(.{ at: .{ x: 2, y: 0 }, text: "猫" })?
+    let top = movie.add(.{ at: .{ x: 1, y: 0 }, text: "龍" })?
+    movie.track(top, .{
+        path: [.{ frame: 2, to: .{ x: -1, y: 0 }, ease: .Hold }, .{ frame: 3, to: .{ x: 3, y: 0 } }],
+        scenes: [.{ frame: 1, text: "é" }, .{ frame: 2 }],
+    })?
+    assert movie.frame(0)?.grid.to_text(.Plain) == " 龍\n"
+    assert movie.frame(1)?.grid.to_text(.Plain) == " é猫\n"
+    assert movie.frame(2)?.grid.to_text(.Plain) == "界猫\n"
+    assert movie.frame(3)?.grid.to_text(.Plain) == "界猫\n"
+    let lead = movie.add(.{ at: .{ x: 2, y: 0 }, text: "!" })?
+    movie.track(lead, .{ scenes: [.{ frame: 1, opacity: 0 }] })?
+    assert movie.frame(0)?.grid.to_text(.Plain) == "  !\n"
+    assert movie.frame(1)?.grid.to_text(.Plain) == " é猫\n"
+}
+
+test "animation keeps moving regional indicators in distinct cells" {
+    let movie = layout("🇦\n🇧", width: 4)?.animate(frames: 2)?
+    movie.track(1, .{ path: [.{ frame: 1, to: .{ x: 2, y: 0 } }] })?
+    let grid = movie.frame(1)?.grid
+    assert grid.to_text(.Plain) == "🇦\u{200b}🇧\n\n"
+    let again = grid.animate(frames: 1)?
+    assert again.len() == 2 && again.frame(0)?.grid.to_text(.Plain) == grid.to_text(.Plain)
+}
+
+test "animation emits ordered events for displayed frames and permits callback-driven tracks" {
+    let movie = layout("AB", width: 4)?.animate(frames: 5)?
+    movie.track(0, .{
+        delay: 1,
+        path: [.{ frame: 2, to: .{ x: 2, y: 0 } }, .{ frame: 4, to: .{ x: 3, y: 0 } }],
+        scenes: [.{ frame: 0, text: "*" }, .{ frame: 2, text: "." }, .{ frame: 4 }],
+    })?
+    let events: Vec<AnimationEvent> = []
+    for i in 0u64..5 {
+        let trigger = false
+        let shown = movie.next_with { event =>
+            events.push(event)
+            if event.kind is .SceneStart(1) { trigger = true }
+        }
+        let .Some(f) = shown else { assert false; return }
+        assert f.index == i
+        if trigger {
+            movie.track(1, .{ delay: i + 1, path: [.{ frame: 4, to: .{ x: 0, y: 0 } }] })?
+        }
+    }
+    assert events == [
+        .{ frame: 0, sprite: 0, kind: .SceneStart(0) },
+        .{ frame: 1, sprite: 0, kind: .PathStart },
+        .{ frame: 1, sprite: 0, kind: .SceneEnd(0) },
+        .{ frame: 2, sprite: 0, kind: .Waypoint(0) },
+        .{ frame: 2, sprite: 0, kind: .SceneStart(1) },
+        .{ frame: 3, sprite: 0, kind: .SceneEnd(1) },
+        .{ frame: 3, sprite: 1, kind: .PathStart },
+        .{ frame: 4, sprite: 0, kind: .Waypoint(1) },
+        .{ frame: 4, sprite: 0, kind: .PathEnd },
+        .{ frame: 4, sprite: 0, kind: .SceneStart(2) },
+        .{ frame: 4, sprite: 0, kind: .SceneEnd(2) },
+        .{ frame: 4, sprite: 1, kind: .Waypoint(0) },
+        .{ frame: 4, sprite: 1, kind: .PathEnd },
+    ]
+    assert movie.frame(4)?.grid.to_text(.Plain) == "B  A\n"
+    events.clear()
+    let done = movie.next_with { e => events.push(e) }
+    assert done.is_none() && events.is_empty()
+    movie.seek(3)?
+    let _ = movie.next_with { e => events.push(e) }
+    assert events.len() == 2 && events[0].frame == 3 && events[1].frame == 3
+}
+
+test "animation rounds exact half columns and channel values away from zero" {
+    let movie = Animation.new(1, 1, frames: 7)?
+    let moving = movie.add(.{ at: .{ x: -7, y: 11 }, text: "*" })?
+    movie.track(moving, .{ path: [.{ frame: 6, to: .{ x: 14, y: -16 } }] })?
+    let white = Style { fg: .Rgb { r: 255, g: 255, b: 255 } }
+    let black = Style { fg: .Rgb { r: 0, g: 0, b: 0 } }
+    let stationary = movie.add(.{ at: .{ x: 0, y: 0 }, text: "x", style: black })?
+    movie.track(stationary, .{ scenes: [.{ frame: 6, style: .Some(white), ease: .Linear }] })?
+    assert movie.position(moving, 1)? == Point { x: -4, y: 7 }
+    assert movie.position(moving, 5)? == Point { x: 11, y: -12 }
+    let .Some(c) = movie.frame(5)?.grid.cell(0, 0) else { assert false; return }
+    assert c.style.fg == .Rgb { r: 213, g: 213, b: 213 }
+}
+
+test "animation keeps half-cell ties across the easing curves" {
+    let movie = Animation.new(160, 1, frames: 13)?
+    let id = movie.add(.{ at: .{ x: 0, y: 0 }, text: "*" })?
+    let cases: [(Easing, u64, i64, i64); 4] = [
+        (.InQuad, 6, 18, 1), (.OutQuad, 12, 72, 12),
+        (.InOutQuad, 6, 9, 1), (.Smooth, 8, 128, 6),
+    ]
+    for (ease, frame, x, expected) in cases {
+        movie.track(id, .{ path: [.{ frame, to: .{ x, y: 0 }, ease }] })?
+        assert movie.position(id, 1)?.x == expected
+    }
+}
+
+test "animation fixed seed snapshots match forward iteration and time-based replay" {
+    let source = layout("A界é!", width: 16, height: 4, text_anchor: .Centre)?
+    let first = source.animate(frames: 37, fps: 29)?
+    let second = source.animate(frames: 37, fps: 29)?
+    let random = std.rand.seeded(4921)
+    for i in 0..first.len() {
+        let .Some(sprite) = first.sprite(i) else { assert false; return }
+        let home = sprite.at
+        let start = Point { x: random.below(16).to_i64(), y: random.below(4).to_i64() }
+        let track = Track {
+            start: .Some(start), delay: random.below(5),
+            path: [.{ frame: 36, to: home, curve: .Quadratic(.{ x: 5, y: 0 }), ease: .InOutQuad }],
+            scenes: [.{ frame: 0, text: "*", opacity: 48 }, .{ frame: 36, ease: .Smooth }],
+        }
+        first.track(i, track)?
+        second.track(i, track)?
+    }
+    while first.next() is .Some(frame) {
+        let bytes = frame.grid.to_text(.Truecolour)
+        assert second.frame(frame.index)?.grid.to_text(.Truecolour) == bytes
+        second.seek_us(frame.time_us + frame.duration_us - 1)
+        let .Some(replayed) = second.next() else { assert false; return }
+        assert replayed.index == frame.index && replayed.grid.to_text(.Truecolour) == bytes
+    }
+    assert first.frame(36)?.grid.to_text(.Plain) == source.to_text(.Plain)
+    first.seek(0)?
+    assert first.frame(0)?.grid.to_text(.Indexed) == second.frame(0)?.grid.to_text(.Indexed)
+}
+
+test "animation bounds arithmetic at maximum easing and coordinate limits" {
+    let movie = Animation.new(1, 1, frames: MAX_ANIMATION_FRAMES)?
+    let high = Point { x: MAX_ANIMATION_COORD, y: -MAX_ANIMATION_COORD }
+    let low = Point { x: -high.x, y: -high.y }
+    let id = movie.add(.{ at: high, text: "x" })?
+    for end in [10000u64, MAX_ANIMATION_FRAMES - 1] {
+        for ease in [Easing.InQuad, .OutQuad, .InOutQuad, .Smooth] {
+            let curve = Curve.Cubic { a: high, b: low }
+            movie.track(id, .{ path: [.{ frame: end, to: low, ease, curve }] })?
+            let previous = high
+            for frame in [0u64, 1, end / 4, end / 2, end - 1, end] {
+                let p = movie.position(id, frame)?
+                assert p.x <= previous.x && p.y >= previous.y
+                assert p.x >= low.x && p.y <= low.y
+                previous = p
+            }
+            assert previous == low
+        }
+    }
+}
+
+test "animation preserves fractional ties across multiple curve stages" {
+    for end in [6u64, 60000, 999996] {
+        let movie = Animation.new(7, 1, frames: end + 1)?
+        let id = movie.add(.{ at: .{ x: 0, y: 0 }, text: "x" })?
+        // At t = 1/6 the quadratic is 54/36 and the cubic is 108/216.
+        let quadratic = Curve.Quadratic(.{ x: 5, y: -5 })
+        movie.track(id, .{ path: [.{ frame: end, to: .{ x: 4, y: -4 }, curve: quadratic }] })?
+        assert movie.position(id, end / 6)? == Point { x: 2, y: -2 }
+        let cubic = Curve.Cubic { a: .{ x: 1, y: -1 }, b: .{ x: 2, y: -2 } }
+        movie.track(id, .{ path: [.{ frame: end, to: .{ x: 3, y: -3 }, curve: cubic }] })?
+        assert movie.position(id, end / 6)? == Point { x: 1, y: -1 }
+    }
+}
+
+test "animation preserves fractional ties in long smooth fades" {
+    for end in [590u64, 590000] {
+        let movie = layout("x", width: 1)?.animate(frames: end + 1)?
+        movie.track(0, .{ scenes: [.{ frame: 0, opacity: 0 }, .{ frame: end, ease: .Smooth }] })?
+        let .Some(mid) = movie.frame(end / 2)?.grid.cell(0, 0) else { assert false; return }
+        assert mid.style.fg == .Rgb { r: 128, g: 128, b: 128 }
+    }
+}
+
+test "animation samples long curves without quantising the phase to a cell boundary" {
+    let movie = Animation.new(160, 1, frames: MAX_ANIMATION_FRAMES)?
+    let id = movie.add(.{ at: .{ x: 0, y: 0 }, text: "x" })?
+    let peak = Point { x: MAX_ANIMATION_COORD, y: 0 }
+    let arc = Curve.Cubic { a: peak, b: .{ x: 0, y: 0 } }
+    movie.track(id, .{ path: [.{ frame: 999999, to: peak, curve: arc, ease: .Smooth }] })?
+    // Exact coordinates are 31.499952... and 112.500387...
+    assert movie.position(id, 7327)?.x == 31
+    assert movie.position(id, 13883)?.x == 113
+    let bend = Curve.Quadratic(.{ x: 4096, y: 0 })
+    movie.track(id, .{ path: [.{ frame: 999999, to: .{ x: 0, y: 0 }, curve: bend, ease: .Smooth }] })?
+    assert movie.position(id, 53593)?.x == 68
+}

@@ -1,0 +1,198 @@
+namespace glyphbolt
+
+pub const MAX_ANIMATION_FRAMES: u64 = 1_000_000
+pub const MAX_SPRITES: u64 = 65_536
+pub const MAX_ANIMATION_KEYS: u64 = 3 * MAX_SPRITES
+pub const MAX_ANIMATION_BYTES: u64 = 4 * MAX_INPUT
+pub const MAX_ANIMATION_COORD: i64 = 65_536
+
+@derive(Copy, Eq)
+pub enum AnimationError {
+    InvalidSize, InvalidClock, InvalidGradient, InvalidColour, InvalidFrame,
+    InvalidSprite, InvalidGlyph, InvalidPoint, InvalidPath, InvalidScene,
+    SpriteLimit, KeyLimit, TextLimit,
+}
+
+pub fn AnimationError.message(error: AnimationError) -> str {
+    match error {
+        .InvalidSize => "Use 1 to 4096 columns, 1 to 16384 rows and at most 1048576 cells.",
+        .InvalidClock => "Use 1 to 1000000 frames at 1 to 1000 frames per second.",
+        .InvalidGradient => "Use 2 to 64 RGB gradient stops and 2 to 65536 steps.",
+        .InvalidColour => "Use a 24-bit RGB colour.",
+        .InvalidFrame => "Choose a frame within the animation.",
+        .InvalidSprite => "Choose an existing sprite ID.",
+        .InvalidGlyph => "Use one printable grapheme of one or two columns and at most 256 bytes.",
+        .InvalidPoint => "Use coordinates and control points between -65536 and 65536.",
+        .InvalidPath => "Place waypoints after the delay in increasing frame order, within the animation.",
+        .InvalidScene => "Place scenes in increasing frame order, within the animation.",
+        .SpriteLimit => "Animate at most 65536 nonblank or styled cells.",
+        .KeyLimit => "Use at most 196608 waypoints and scene keys across all sprites.",
+        .TextLimit => "Keep sprite and scene text within 4194304 bytes.",
+    }
+}
+
+/// Times are zero-based frame indices. Colours are packed 0xRRGGBB.
+/// The foreground and background describe the terminal defaults for fades.
+pub struct AnimationOptions {
+    pub frames: u64
+    pub fps: u64 = 30
+    pub foreground: u32 = 0xffffff
+    pub background: u32 = 0
+    pub gradient: Option<Gradient> = .None
+}
+
+/// A single grapheme. Its position is the leading display column and row.
+pub struct Sprite {
+    pub at: Point
+    pub text: str
+    pub style: Style = .{}
+}
+
+/// Motion and appearance are independent. Hold at start through delay.
+/// An omitted start uses the sprite's original location.
+pub struct Track {
+    pub start: Option<Point> = .None
+    pub delay: u64 = 0
+    pub path: Vec<Waypoint> = []
+    pub scenes: Vec<Scene> = []
+}
+
+priv struct Actor {
+    sprite: Sprite
+    track: Track = .{}
+    scene_bytes: u64 = 0
+}
+
+/// A finite, seekable frame iterator. Iteration retains no previous grids.
+/// Later sprites paint over earlier ones. Clipping drops incomplete glyphs.
+pub struct Animation {
+    priv columns: u64
+    priv rows: u64
+    priv above: u64 = 0
+    priv left: u64 = 0
+    priv options: AnimationOptions
+    priv actors: Vec<Actor> = []
+    priv keys: u64 = 0
+    priv bytes: u64 = 0
+    priv cursor: u64 = 0
+}
+
+pub fn Animation.new(width: u64, height: u64, opts: AnimationOptions) -> Animation fails { AnimationError } {
+    if width == 0 || height == 0 || width > MAX_WIDTH || height > MAX_HEIGHT || width * height > MAX_CELLS {
+        fail .InvalidSize
+    }
+    if opts.frames == 0 || opts.frames > MAX_ANIMATION_FRAMES || opts.fps == 0 || opts.fps > 1000 {
+        fail .InvalidClock
+    }
+    if opts.foreground > 0xffffff || opts.background > 0xffffff { fail .InvalidColour }
+    if opts.gradient is .Some(g) {
+        if g.stops.len() < 2 || g.stops.len() > 64 || g.steps < 2 || g.steps > 65_536 {
+            fail .InvalidGradient
+        }
+        for rgb in g.stops { if rgb > 0xffffff { fail .InvalidColour } }
+    }
+    Animation { columns: width, rows: height, options: opts.clone() }
+}
+
+pub fn Animation.len(movie: Animation) -> u64 { movie.actors.len() }
+
+/// Display columns and rows including the blank viewport margins.
+pub fn Animation.extent(movie: Animation) -> (u64, u64) {
+    (movie.left + movie.columns, movie.above + movie.rows)
+}
+
+/// Borrow the sprite at its original location, including any gradient.
+pub fn Animation.sprite(movie: Animation, id: u64) -> Option<view Sprite> {
+    if id >= movie.len() { return .None }
+    .Some(movie.actors[id].sprite)
+}
+
+priv fn animation_point(p: Point) fails { AnimationError } {
+    if p.x < -MAX_ANIMATION_COORD || p.x > MAX_ANIMATION_COORD ||
+       p.y < -MAX_ANIMATION_COORD || p.y > MAX_ANIMATION_COORD { fail .InvalidPoint }
+}
+
+priv fn animation_glyph(text: str) fails { AnimationError } {
+    if text.is_empty() || text.len() > MAX_MARK_BYTES || std.text.next_grapheme(text, 0) != text.len() {
+        fail .InvalidGlyph
+    }
+    let width = std.text.grapheme_width(text)
+    if width == 0 || width > 2 || text == "\n" || text == "\t" { fail .InvalidGlyph }
+    let changes: Vec<StyleChange> = []
+    if clean_text(text, false, .{}, mut changes) != text { fail .InvalidGlyph }
+}
+
+priv fn add_actor(mut movie: Animation, at: Point, move text: str, style: Style) -> u64 fails { AnimationError } {
+    let id = movie.len()
+    if id == MAX_SPRITES { fail .SpriteLimit }
+    if text.len() > MAX_ANIMATION_BYTES - movie.bytes { fail .TextLimit }
+    let colour = style
+    if movie.options.gradient is .Some(g) {
+        colour.fg = gradient_at(g, at, movie.columns, movie.rows)
+    }
+    movie.bytes += text.len()
+    movie.actors.push(Actor { sprite: Sprite { at, text: move text, style: colour } })
+    id
+}
+
+/// Append one sprite and return its stable zero-based ID.
+pub fn Animation.add(mut movie: Animation, sprite: Sprite) -> u64 fails { AnimationError } {
+    animation_point(sprite.at)?
+    animation_glyph(sprite.text)?
+    add_actor(mut movie, sprite.at, sprite.text.clone(), sprite.style)?
+}
+
+/// Turn nonblank and styled cells into sprites in reading order.
+/// Keep the original canvas size, anchoring and viewport offsets.
+pub fn Grid.animate(grid: Grid, opts: AnimationOptions) -> Animation fails { AnimationError } {
+    let movie = Animation.new(grid.columns, grid.lines, opts)?
+    movie.left = grid.left
+    movie.above = grid.above
+    let problem: Option<AnimationError> = .None
+    walk_grid(grid, false, false) { x,y,text,width,style =>
+        if problem.is_some() { return }
+        if text.len() > MAX_MARK_BYTES || width > 2 { problem = .Some(.InvalidGlyph); return }
+        let at = Point { x: x.to_i64(), y: y.to_i64() }
+        if (try add_actor(mut movie, at, text.to_owned(), style)) is .Err(e) { problem = .Some(e) }
+    }
+    if problem is .Some(e) { fail e }
+    move movie
+}
+
+/// Replace a sprite's whole track. Validation is atomic and replacing a
+/// track frees its key and text budgets. The playback cursor is unchanged.
+pub fn Animation.track(mut movie: Animation, id: u64, track: Track) fails { AnimationError } {
+    if id >= movie.len() { fail .InvalidSprite }
+    let old: view Actor = movie.actors[id]
+    let keys = movie.keys - old.track.path.len() - old.track.scenes.len()
+    if track.path.len() > MAX_ANIMATION_KEYS - keys ||
+       track.scenes.len() > MAX_ANIMATION_KEYS - keys - track.path.len() { fail .KeyLimit }
+    let retained = movie.bytes - old.scene_bytes
+    if track.start is .Some(p) { animation_point(p)? }
+    if track.delay > 0 && track.path.is_empty() { fail .InvalidPath }
+    let previous = track.delay
+    for key in track.path {
+        if key.frame <= previous || key.frame >= movie.options.frames { fail .InvalidPath }
+        animation_point(key.to)?
+        match key.curve {
+            .Line => (),
+            .Quadratic(p) => animation_point(p)?,
+            .Cubic { a,b } => { animation_point(a)?; animation_point(b)? },
+        }
+        previous = key.frame
+    }
+    let bytes = 0u64
+    for i in 0..track.scenes.len() {
+        let key: view Scene = track.scenes[i]
+        if key.frame >= movie.options.frames || (i > 0 && key.frame <= track.scenes[i - 1].frame) {
+            fail .InvalidScene
+        }
+        if !key.text.is_empty() { animation_glyph(key.text)? }
+        bytes += key.text.len()
+        if bytes > MAX_ANIMATION_BYTES - retained { fail .TextLimit }
+    }
+    movie.actors[id].track = track.clone()
+    movie.actors[id].scene_bytes = bytes
+    movie.keys = keys + track.path.len() + track.scenes.len()
+    movie.bytes = retained + bytes
+}

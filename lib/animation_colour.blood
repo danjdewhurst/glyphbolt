@@ -1,0 +1,103 @@
+namespace glyphbolt
+
+@derive(Copy, Eq)
+pub enum GradientDirection { Horizontal, Vertical, Diagonal, ReverseDiagonal }
+
+/// Quantize the full gradient to steps levels, including the two endpoints.
+/// Stops are evenly spaced RGB values at the original sprite positions.
+pub struct Gradient {
+    pub stops: Vec<u32>
+    pub steps: u64 = 256
+    pub direction: GradientDirection = .Horizontal
+}
+
+/// A complete appearance key. Empty text and an omitted style select the
+/// sprite's own symbol and style. The symbol switches on the key frame.
+/// Easing interpolates colour and opacity on approach. Zero opacity hides
+/// the sprite, including in plain text.
+pub struct Scene {
+    pub frame: u64
+    pub text: str = ""
+    pub style: Option<Style> = .None
+    pub opacity: u8 = 255
+    pub ease: Easing = .Hold
+}
+
+priv fn gradient_at(g: Gradient, p: Point, width: u64, height: u64) -> Colour {
+    let x = std.num.clamp(p.x, 0, width.to_i64() - 1).to_u64()
+    let y = std.num.clamp(p.y, 0, height.to_i64() - 1).to_u64()
+    let (at, span) = match g.direction {
+        .Horizontal => (x, width - 1),
+        .Vertical => (y, height - 1),
+        .Diagonal => (x + y, width + height - 2),
+        .ReverseDiagonal => (x + height - 1 - y, width + height - 2),
+    }
+    let levels = g.steps - 1
+    let level = (at * levels + span / 2) / std.num.max(span, 1)
+    let scaled = level * (g.stops.len() - 1)
+    let lo = std.num.min(scaled / levels, g.stops.len() - 2)
+    let amount = scaled - lo * levels
+    blend_rgb(g.stops[lo], g.stops[lo + 1], amount.to_i64(), levels.to_i64())
+}
+
+priv fn blend_channel(a: u32, b: u32, t: i64, span: i64) -> u8 {
+    (((a & 255).to_i64() * (span - t) + (b & 255).to_i64() * t + span / 2) / span).to_u8()
+}
+
+priv fn blend_rgb(a: u32, b: u32, t: i64, span: i64) -> Colour {
+    .Rgb {
+        r: blend_channel(a >> 16, b >> 16, t, span),
+        g: blend_channel(a >> 8, b >> 8, t, span),
+        b: blend_channel(a, b, t, span),
+    }
+}
+
+// Use the standard 16-colour palette and the xterm cube and grey ramp
+// only while blending. Leave indexed values intact at exact endpoints.
+priv fn animation_rgb(col: Colour, fallback: u32) -> u32 {
+    match col {
+        .Default => fallback,
+        .Rgb { r,g,b } => r.to_u32() * 65536 + g.to_u32() * 256 + b.to_u32(),
+        .Indexed(n) => terminal_rgb(n),
+    }
+}
+
+priv fn scene_blend(a: Colour, b: Colour, t: Phase, fallback: u32) -> Colour {
+    if t.at == 0 || a == b { return a }
+    if t.at == t.span { return b }
+    blend_rgb(animation_rgb(a, fallback), animation_rgb(b, fallback), t.at, t.span)
+}
+
+priv fn next_scene(keys: [Scene], frame: u64) -> u64 {
+    keys.partition_point { key => key.frame <= frame }
+}
+
+priv fn actor_text(actor: Actor, next: u64) -> view str from { actor } {
+    if next > 0 && !actor.track.scenes[next - 1].text.is_empty() { return actor.track.scenes[next - 1].text }
+    actor.sprite.text
+}
+
+priv fn actor_style(actor: Actor, next: u64, frame: u64, opts: AnimationOptions) -> Option<Style> {
+    let keys: [Scene] = actor.track.scenes
+    let original = actor.sprite.style
+    if keys.is_empty() { return .Some(original) }
+    let style = if next == 0 { original } else { keys[next - 1].style ?? original }
+    let opacity = if next == 0 { 255i64 } else { keys[next - 1].opacity.to_i64() }
+    if next < keys.len() && !(keys[next].ease is .Hold) {
+        let target: view Scene = keys[next]
+        let begin = if next == 0 { 0u64 } else { keys[next - 1].frame }
+        let t = eased(frame - begin, target.frame - begin, target.ease)
+        let to = target.style ?? original
+        style.fg = scene_blend(style.fg, to.fg, t, opts.foreground)
+        style.bg = scene_blend(style.bg, to.bg, t, opts.background)
+        opacity = (opacity * (t.span - t.at) + target.opacity.to_i64() * t.at + t.span / 2) / t.span
+    }
+    if opacity == 0 { return .None }
+    if opacity < 255 {
+        style.fg = blend_rgb(opts.background, animation_rgb(style.fg, opts.foreground), opacity, 255)
+        if !(style.bg is .Default) {
+            style.bg = blend_rgb(opts.background, animation_rgb(style.bg, opts.background), opacity, 255)
+        }
+    }
+    .Some(style)
+}
