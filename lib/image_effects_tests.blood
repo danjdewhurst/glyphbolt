@@ -1,0 +1,189 @@
+namespace glyphbolt
+
+test "image dither orders samples by tile and honors intensity" {
+    let src = still(4, 4, Vec.filled<u8>(16, 128))
+    let one = src.to_grid(width: 4, cell_height: 1, symbols: .Custom(" #"), dither: .Ordered)?
+    let two = src.to_grid(width: 4, cell_height: 1, symbols: .Custom(" #"), dither: .Ordered, grain: 2)?
+    let off = src.to_grid(width: 4, cell_height: 1, symbols: .Custom(" #"), dither: .Ordered, intensity: 0)?
+    assert one.to_text(.Plain) == "# #\n # #\n# #\n # #\n"
+    assert two.to_text(.Plain) == "##\n##\n  ##\n  ##\n"
+    assert off.to_text(.Plain) == "####\n####\n####\n####\n"
+    let mid = src.to_grid(width: 4, cell_height: 1, symbols: .Custom("0+1"), dither: .Ordered)?
+    assert mid.to_text(.Plain) == "++++\n++++\n++++\n++++\n"
+}
+
+test "image dither noise is reproducible for a seed, including visible samples after holes" {
+    let src = still(16, 8, Vec.filled<u8>(128, 128))
+    let opts = ImageOptions { width: 16, cell_height: 1, symbols: .Custom(" #"), dither: .Noise(42), grain: 2 }
+    let a = src.to_grid(opts)?
+    assert src.to_grid(opts)?.to_text(.Plain) == a.to_text(.Plain)
+    opts.dither = .Noise(43)
+    assert src.to_grid(opts)?.to_text(.Plain) != a.to_text(.Plain)
+    opts.dither = .Noise(42)
+    src.rgba[3] = 0
+    let b = src.to_grid(opts)?
+    for y in 0..8u64 {
+        for x in 0..16u64 {
+            let .Some(first) = a.cell(x, y) else { assert false; return }
+            let .Some(tile) = a.cell(x / 2 * 2, y / 2 * 2) else { assert false; return }
+            let .Some(next) = b.cell(x, y) else { assert false; return }
+            assert first.text == tile.text
+            if x == 0 && y == 0 { assert next.text == " " }
+            else { assert next.text == first.text }
+        }
+    }
+}
+
+test "image dither diffuses ramp error without passing it through transparency" {
+    let src = still(32, 16, Vec.filled<u8>(512, 128))
+    let opts = ImageOptions { width: 32, cell_height: 1, symbols: .Custom(" #"), dither: .Diffusion }
+    let text = src.to_grid(opts)?.to_text(.Plain)
+    let lit = 0u64
+    for i in 0..text.len() { if text.byte(i) == '#' { lit += 1 } }
+    assert lit >= 252 && lit <= 260
+    assert text == src.to_grid(opts)?.to_text(.Plain)
+    opts.grain = 2
+    assert src.to_grid(opts)?.to_text(.Plain) != text
+    opts.intensity = 0
+    assert src.to_grid(opts)?.to_text(.Plain) == src.to_grid(width: 32, cell_height: 1, symbols: .Custom(" #"))?.to_text(.Plain)
+    let interrupted = still(3, 1, [127, 255, 127])
+    interrupted.rgba[7] = 0
+    let isolated = interrupted.to_grid(width: 3, symbols: .Custom(" #"), dither: .Diffusion)?
+    assert isolated.to_text(.Plain) == "\n"
+}
+
+test "image dither resolves individual Braille dots and monochrome half blocks" {
+    let src = still(2, 4, Vec.filled<u8>(8, 128))
+    let dots = src.to_grid(width: 1, symbols: .Braille, dither: .Ordered)?
+    let halves = src.to_grid(width: 2, symbols: .Half, dither: .Ordered)?
+    assert dots.to_text(.Plain) == "⢕\n"
+    assert halves.to_text(.Plain) == "▀▄\n▀▄\n"
+}
+
+test "image effects validate grain, intensity, outline thresholds and direct-colour blocks" {
+    let src = still(1, 1, [0])
+    assert (try src.to_grid(grain: 0)) is .Err(.InvalidDither)
+    assert (try src.to_grid(grain: 17)) is .Err(.InvalidDither)
+    assert (try src.to_grid(intensity: 101)) is .Err(.InvalidDither)
+    assert (try src.to_grid(outline: .Sobel(0))) is .Err(.InvalidOutline)
+    assert (try src.to_grid(outline: .Hysteresis { low: 90, high: 80 })) is .Err(.InvalidOutline)
+    assert (try src.to_grid(outline: .Hysteresis { low: 0, high: 80 })) is .Err(.InvalidOutline)
+    assert (try src.to_grid(symbols: .Blocks, palette: .Rgb, dither: .Diffusion)) is .Err(.InvalidDither)
+    assert (try src.to_grid(symbols: .Half, palette: .Greyscale, dither: .Noise(0))) is .Err(.InvalidDither)
+    let direct = src.to_grid(width: 1, symbols: .Blocks, palette: .Rgb, dither: .Diffusion, intensity: 0)?
+    assert direct.to_text(.Plain) == "█\n"
+}
+
+test "image auto contrast uses visible luminance and leaves flat images alone" {
+    let src = still(5, 1, [100, 125, 150, 175, 200])
+    let ramp = src.to_grid(width: 5, symbols: .Custom("01234"), auto_contrast: true)?
+    assert ramp.to_text(.Plain) == "01234\n"
+    assert src.to_grid(width: 5, symbols: .Custom("01234"), auto_contrast: true, invert: true)?
+              .to_text(.Plain) == "43210\n"
+    let mono = still(2, 1, [97, 97])
+    let before = mono.to_grid(width: 2, symbols: .Blocks, palette: .Rgb)?
+    let after = mono.to_grid(width: 2, symbols: .Blocks, palette: .Rgb, auto_contrast: true)?
+    assert before.to_text(.Truecolour) == after.to_text(.Truecolour)
+    let hidden = still(4, 1, [0, 90, 110, 255])
+    hidden.rgba[3] = 0
+    hidden.rgba[15] = 0
+    let exposed = hidden.to_grid(width: 4, symbols: .Custom("01234"), auto_contrast: true)?
+    assert exposed.to_text(.Plain) == " 04\n"
+}
+
+test "image auto contrast ignores isolated black and white outliers" {
+    let values = Vec.filled<u8>(100, 80)
+    values[0] = 0
+    for i in 50u64..99 { values[i] = 160 }
+    values[99] = 255
+    let g = still(100, 1, values).to_grid(width: 100, palette: .Greyscale, symbols: .Blocks, auto_contrast: true)?
+    let .Some(dark) = g.cell(1, 0) else { assert false; return }
+    let .Some(light) = g.cell(98, 0) else { assert false; return }
+    assert dark.style.fg == .Rgb { r: 0, g: 0, b: 0 }
+    assert light.style.fg == .Rgb { r: 255, g: 255, b: 255 }
+}
+
+test "image outline thins steps consistently under reflection and inversion" {
+    let src = still(5, 1, [0, 0, 0, 255, 255])
+    assert src.to_grid(width: 5, outline: .Sobel(255))?.to_text(.Plain) == "   @\n"
+    assert src.to_grid(width: 5, outline: .Sobel(255), flip_x: true)?.to_text(.Plain) == " @\n"
+    assert src.to_grid(width: 5, outline: .Sobel(255), invert: true)?.to_text(.Plain) == "   @\n"
+    let flat = still(1, 1, [255])
+    assert flat.to_grid(width: 1, outline: .Sobel(1))?.to_text(.Plain) == "\n"
+}
+
+test "image outline preserves the visible side of a transparent silhouette" {
+    let src = still(5, 5, Vec.filled<u8>(25, 0))
+    for y in 0u64..5 {
+        for x in 0u64..5 {
+            if x == 0 || y == 0 || x == 4 || y == 4 { src.rgba[4 * (5 * y + x) + 3] = 0 }
+        }
+    }
+    let shape = src.to_grid(width: 5, cell_height: 1, outline: .Sobel(255))?
+    assert shape.to_text(.Plain) == "\n @@@\n @ @\n @@@\n\n"
+}
+
+test "image hysteresis keeps connected weak contours but rejects a separate faint bar" {
+    let src = PixelImage { width: 15, height: 13, rgba: [] }
+    for y in 0u64..13 {
+        for x in 0u64..15 {
+            let value = if x >= 2 && x <= 5 { (224 - y * 14).to_u8() }
+                        else if x >= 10 && x <= 12 { 64u8 } else { 0u8 }
+            for _ in 0..3 { src.rgba.push(value) }
+            src.rgba.push(255)
+        }
+    }
+    let loose = src.to_grid(width: 15, cell_height: 1, outline: .Sobel(32))?
+    let linked = src.to_grid(width: 15, cell_height: 1, outline: .Hysteresis { low: 32, high: 160 })?
+    assert loose.to_text(.Plain) == std.text.repeat("  @  @    @ @\n", 13)
+    assert linked.to_text(.Plain) == std.text.repeat("  @  @\n", 13)
+}
+
+test "image hysteresis traverses diagonal branches, respects row boundaries and uses no recursion" {
+    let mask: Vec<u8> = [
+        2, 0, 0, 0, 0, 1,
+        0, 1, 0, 0, 0, 0,
+        1, 0, 1, 0, 0, 1,
+    ]
+    link_edges(mut mask, 6, 3)
+    assert mask.view_of().eq([3, 0, 0, 0, 0, 1, 0, 3, 0, 0, 0, 0, 3, 0, 3, 0, 0, 1])
+    let chain = Vec.filled<u8>(65536, 1)
+    chain[65535] = 2
+    link_edges(mut chain, 1, 65536)
+    assert chain[0] == 3 && chain[32768] == 3
+}
+
+test "image dither varies coverage with intensity but preserves selected colours" {
+    let src = still(4, 4, Vec.filled<u8>(16, 96))
+    let faint = src.to_grid(width: 4, cell_height: 1, symbols: .Custom(" #"), dither: .Ordered, intensity: 20)?
+    let full = src.to_grid(width: 4, cell_height: 1, symbols: .Custom(" #"), dither: .Ordered, palette: .Rgb)?
+    assert faint.to_text(.Plain) == "\n\n\n\n"
+    let .Some(drawn) = full.cell(0, 0) else { assert false; return }
+    assert drawn.text == "#"
+    assert drawn.style.fg == .Rgb { r: 96, g: 96, b: 96 }
+}
+
+test "image auto contrast adjusts colour towards black or white without clipping channels" {
+    let dark = PixelImage { width: 3, height: 1, rgba: [
+        50, 50, 50, 255, 100, 150, 200, 255, 250, 250, 250, 255,
+    ] }
+    let light = PixelImage { width: 3, height: 1, rgba: [
+        20, 20, 20, 255, 60, 100, 180, 255, 160, 160, 160, 255,
+    ] }
+    let opts = ImageOptions { width: 3, palette: .Rgb, symbols: .Blocks, auto_contrast: true }
+    let .Some(a) = dark.to_grid(opts)?.cell(1, 0) else { assert false; return }
+    let .Some(b) = light.to_grid(opts)?.cell(1, 0) else { assert false; return }
+    assert a.style.fg == .Rgb { r: 83, g: 125, b: 166 }
+    assert b.style.fg == .Rgb { r: 115, g: 143, b: 201 }
+}
+
+test "image effects cannot turn hidden RGB into a Braille dot" {
+    let invisible = PixelImage { width: 2, height: 1, rgba: [255, 0, 255, 0, 0, 255, 0, 0] }
+    let opts = ImageOptions {
+        width: 8, symbols: .Braille, palette: .Rgb, threshold: 0, alpha_threshold: 0, invert: true,
+        auto_contrast: true, dither: .Noise(255), outline: .Hysteresis { low: 1, high: 255 },
+    }
+    assert invisible.to_grid(opts)?.to_text(.Truecolour) == "\n\n"
+    opts.outline = .None
+    assert invisible.to_grid(opts)?.to_text(.Truecolour) == "\n\n"
+}

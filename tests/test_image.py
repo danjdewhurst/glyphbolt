@@ -113,6 +113,56 @@ class ImageCLI(unittest.TestCase):
         self.error("unsupported_image", data=b"#?RADIANCE\nFORMAT=32-bit_rle_xyze\n\n-Y 1 +X 1\n")
         self.error("unsupported_image", data=bytes.fromhex("762f3101 02020000"))
 
+    def test_dithering_and_noise_seed(self):
+        flat = b"P5\n4 4\n255\n" + bytes([128]) * 16
+        args = ("--width", "4", "--cell-aspect", "1:1", "--ramp", " #")
+        self.assertEqual(self.render(*args, "--dither", "ordered", data=flat),
+                         b"# #\n # #\n# #\n # #\n")
+        self.assertEqual(self.render(*args, "--dither", "ordered", "--grain", "2", data=flat),
+                         b"##\n##\n  ##\n  ##\n")
+        self.assertEqual(self.render(*args, "--dither", "diffusion", "--intensity", "0", data=flat),
+                         self.render(*args, data=flat))
+        self.assertEqual(self.render(*args, "--dither", "diffusion", data=flat).count(b"#"), 8)
+        seed = "18446744073709551615"
+        noise = self.render(*args, "--seed", seed, "--dither", "noise", data=flat)
+        self.assertEqual(noise, self.render(*args, "--dither", "noise", "--seed", seed, data=flat))
+        self.assertNotEqual(noise, self.render(*args, "--dither", "noise", data=flat))
+        for mode in ("ordered", "diffusion", "noise"):
+            forced = ("--colour", "rgb", "--width", "40", "--dither", mode)
+            result = self.render(RIDGE, *forced)
+            self.assertEqual(result, self.render(*forced, "--symbols", "ascii", data=RIDGE.read_bytes()))
+            self.assertIn(b"\x1b[", result)
+            self.assertNotRegex(result, rb"[\x80-\xff]")
+
+    def test_automatic_contrast_and_hysteresis(self):
+        grey = b"P5\n5 1\n255\n" + bytes([100, 125, 150, 175, 200])
+        levels = ("--width", "5", "--ramp", "01234")
+        self.assertEqual(self.render(*levels, "--auto-contrast", data=grey), b"01234\n")
+        bars = b"P5\n15 13\n255\n" + bytes(
+            224 - 14*y if 2 <= x <= 5 else 64 if 10 <= x <= 12 else 0
+            for y in range(13) for x in range(15)
+        )
+        args = ("--width", "15", "--cell-aspect", "1:1", "--outline")
+        self.assertEqual(self.render(*args, "32", data=bars), b"  @  @    @ @\n" * 13)
+        self.assertEqual(self.render(*args, "32:160", data=bars), b"  @  @\n" * 13)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "outline.ansi"
+            opts = ("--outline", "12:32", "--symbols", "braille", "--auto-contrast", "--colour", "256")
+            self.assertEqual(self.render(RIDGE, *opts, "--output", path, "--overwrite"), b"")
+            self.assertEqual(path.read_bytes(), self.render(*opts, data=RIDGE.read_bytes()))
+
+    def test_invalid_image_effects(self):
+        for args in (("--dither", "other"), ("--seed", "1"), ("--grain", "1"),
+                     ("--intensity", "100", "--dither", "none"), ("--grain", "0", "--dither", "ordered"),
+                     ("--dither", "diffusion", "--grain", "17"), ("--dither", "noise", "--intensity", "101"),
+                     ("--dither", "ordered", "--seed", "5"), ("--dither", "noise", "--seed", "18446744073709551616"),
+                     ("--dither", "ordered", "--symbols", "half", "--colour", "256"),
+                     ("--dither", "noise", "--symbols", "blocks", "--colour", "rgb"),
+                     ("--auto-contrast", "--auto-contrast"), ("--formats", "--outline", "1")):
+            self.error("invalid_arguments", *args, data=WHITE)
+        for threshold in ("0", "256", "4:3", "0:4", "17:256", "bad", "1:2:3", ":1", "2:", ":"):
+            self.error("invalid_arguments", "--outline", threshold, data=WHITE)
+
     def test_scriptable_fixtures_and_output_sizes(self):
         image = RIDGE.read_bytes()
         for width in (40, 80, 160):
@@ -216,6 +266,17 @@ class ImageCLI(unittest.TestCase):
                     self.assertEqual((p.returncode, p.stderr), (0, b""))
                     os.set_blocking(master, False)
                     self.assertEqual(os.read(master, 1024), expected * 2)
+                # Active diffusion or ordered dithering needs a brightness
+                # ramp. Explicit half blocks use a monochrome threshold.
+                env = dict(os.environ, TERM="xterm-256color", NO_COLOR="", COLORTERM="truecolor")
+                for extra, row in [
+                    ((), "\x1b[38;2;255;255;255m@@@@\x1b[0m"),
+                    (("--symbols", "half"), "████"),
+                    (("--intensity", "0"), "\x1b[38;2;255;255;255m████\x1b[0m"),
+                ]:
+                    p = run(name, "image", "--dither", "ordered", *extra, data=WHITE, stdout=slave, env=env)
+                    self.assertEqual((p.returncode, p.stderr), (0, b""))
+                    self.assertEqual(os.read(master, 1024), (row + "\r\n").encode() * 2)
                 p = run(name, "image", data=None, stdin=slave)
                 self.assertEqual((p.returncode, p.stdout), (2, b""))
             finally:

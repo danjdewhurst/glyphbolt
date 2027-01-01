@@ -357,6 +357,7 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions draw) == *" --repl "* ]] || exit 15
             [[ $(suggestions image --symbols) == *" braille "* ]] || exit 16
             [[ $(suggestions image --palette) == *" greyscale "* ]] || exit 17
+            [[ $(suggestions image --dither) == *" diffusion "* ]] || exit 19
             for command in image draw; do
                 COMP_WORDS=(gbolt "$command" examples/ri); COMP_CWORD=2
                 _glyphbolt
@@ -388,6 +389,7 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions draw) == *" --repl "* ]] || exit 13
                 [[ $(suggestions image --symbols) == *" half "* ]] || exit 14
                 [[ $(suggestions image --palette) == *" rgb "* ]] || exit 15
+                [[ $(suggestions image --dither) == *" noise "* ]] || exit 17
                 _files() { print -r -- "files $PREFIX" }
                 for command in image draw; do
                     words=(gbolt "$command" examples/ri); CURRENT=3; PREFIX=examples/ri

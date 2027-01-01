@@ -1,0 +1,24 @@
+namespace glyphbolt
+
+// Use the same source and indexed 160-column Braille output as the
+// unfiltered image benchmark. Input generation is outside the timer.
+pub fn bench_image_diffusion(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_image_source()
+    let total = 0u64
+    while b.step() {
+        let grid = src.to_grid(width: 160, symbols: .Braille, palette: .Rgb, dither: .Diffusion) ?? return 0
+        total += grid.to_text(.Indexed).len().black_box()
+    }
+    total
+}
+
+pub fn bench_image_outline(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_image_source()
+    let total = 0u64
+    while b.step() {
+        let grid = src.to_grid(width: 160, symbols: .Braille, palette: .Rgb, auto_contrast: true,
+                               outline: .Hysteresis { low: 12, high: 32 }) ?? return 0
+        total += grid.to_text(.Indexed).len().black_box()
+    }
+    total
+}

@@ -25,10 +25,17 @@ pub struct ImageOptions {
     pub flip_y: bool = false
     pub brightness: i32 = 0
     pub contrast: u64 = 100
+    pub auto_contrast: bool = false
+    pub outline: ImageOutline = .None
+    pub dither: ImageDither = .None
+    pub grain: u8 = 1
+    pub intensity: u8 = 100
 }
 
 @derive(Copy, Eq)
-pub enum ImageRenderError { InvalidImage, InvalidSize, InvalidRamp, InvalidAdjustment, Limit }
+pub enum ImageRenderError {
+    InvalidImage, InvalidSize, InvalidRamp, InvalidAdjustment, InvalidDither, InvalidOutline, Limit
+}
 
 pub fn ImageRenderError.message(error: ImageRenderError) -> str {
     match error {
@@ -36,6 +43,8 @@ pub fn ImageRenderError.message(error: ImageRenderError) -> str {
         .InvalidSize => "Use positive cell dimensions up to 1024. Stretch requires both width and height.",
         .InvalidRamp => "Use 2 to 64 printable, single-column characters of at most 16 bytes each.",
         .InvalidAdjustment => "Use brightness -255 to 255, contrast 0 to 400 percent and a 24-bit RGB background.",
+        .InvalidDither => "Use grain 1 to 16 and intensity 0 to 100. Dither ramps, Braille or monochrome blocks.",
+        .InvalidOutline => "Use outline thresholds 1 to 255, with the low threshold no higher than the high one.",
         .Limit => "Fit the image within 4096 columns, 16384 rows and 1048576 cells.",
     }
 }
@@ -191,18 +200,37 @@ priv fn image_mark(band: [ImageSample], x: u64, width: u64, ramp: [str], opts: I
 /// unless stretch is set. Cell width and height are a ratio, default 1:2.
 /// Composite partial alpha over packed 0xRRGGBB, default black or white
 /// when inverted. Fully transparent samples are always blank.
+/// Auto-contrast stretches the visible 1st to 99th percentile range.
+/// Detect outlines at 2×4 samples per cell, then dither the selected
+/// glyphs or dots. All three effects are disabled by default.
 pub fn PixelImage.to_grid(src: view PixelImage, opts: ImageOptions = ImageOptions {})
     -> Grid fails { ImageRenderError } {
     if (try src.validate()).is_err() { fail .InvalidImage }
     let shape = image_shape(src, opts)?
+    check_effects(opts)?
     let ramp = image_ramp(opts.symbols)?
     let grid = Grid { columns: shape.columns, lines: shape.rows }
-    let plan = image_sampler(src, shape, opts)
-    let width = plan.width
+    let sampling = shape
+    if !(opts.outline is .None) { sampling.across = 2; sampling.down = 4 }
+    let plan = image_sampler(src, sampling, opts)
+    let width = shape.columns * shape.across
+    let tones = if opts.auto_contrast { image_tones(src, opts, mut plan) } else { [] }
+    let edges = outline_mask(src, opts, mut plan, tones)
+    let dither = use_dither(opts)
+    let errors = if dither && opts.dither is .Diffusion {
+        Vec.filled<i32>(2 * opts.grain.to_u64() * width, 0)
+    } else { [] }
     let band = Vec.filled<ImageSample>(width * shape.down, .{})
     for y in 0..shape.rows {
         for i in 0..shape.down {
-            sample_row(src, opts, mut plan, y * shape.down + i, mut band, i * width)
+            let sample_y = y * shape.down + i
+            let offset = i * width
+            if edges.is_empty() {
+                tone_row(src, opts, mut plan, sample_y, mut band, offset, tones)
+            } else {
+                outline_row(edges, shape, sample_y, opts.invert, mut band, offset)
+            }
+            if dither { dither_row(mut band, offset, width, sample_y, ramp.len(), opts, mut errors) }
         }
         let row = Row {}
         let end = 0u64
