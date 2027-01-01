@@ -30,11 +30,12 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 
 ### Distribute the first release
 
-- [ ] Use GitHub Actions to build and test binaries on each version tag. Publish archives and SHA-256 checksums to GitHub Releases for macOS and Linux on both ARM64 and x86-64.
-- [ ] Document a one-line shell installer in the README. Detect the operating system and architecture, verify the archive checksum and install `glyphbolt` and `gbolt` in `~/.local/bin` without sudo. Show how to add that directory to `PATH` if needed.
+- [ ] Target macOS and Linux on ARM64 and x86-64. Document and test the minimum CPU, OS and runtime requirements for each target. Verify a build on an Intel Mac before listing it as supported.
+- [ ] Use GitHub Actions to build and test binaries on each version tag. Include the licence and applicable third-party notices in each archive. Upload all supported archives and SHA-256 checksums before publishing the GitHub release. Verify that the [performance report](benchmarks/README.md) is attached after publication.
+- [ ] Document a one-line shell installer in the README. Detect the OS and architecture. Explain any incompatibility and stop before installation. Verify the archive checksum and install `glyphbolt` and `gbolt` in `~/.local/bin` without sudo. Show how to add that directory to `PATH` if needed.
 - [ ] Default to the latest stable release. Support installing a specific version and upgrading an existing installation.
 
-**Install check.** On a clean machine for each target, run the one-liner without a compiler or interactive prompts. Aim to render the first banner in under 30 seconds, including the download. Verify that both command names produce identical output. Install a pinned version, upgrade it and confirm that a checksum failure leaves the working installation intact.
+**Install check.** On a clean machine for each target, run the one-liner without a compiler or interactive prompts. Aim to render the first banner in under 30 seconds, including the download. Record the network conditions. Verify that both command names produce identical output. Check that `--version` matches the release tag after a pinned install and again after an upgrade. Confirm that a checksum failure leaves the working installation intact.
 
 **After the first release.** Add a Homebrew formula and test installation and upgrades with both command names.
 
