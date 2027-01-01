@@ -363,6 +363,8 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions text --filter) == *" rotate-45 "* ]] || exit 14
             [[ $(suggestions draw) == *" --repl "* ]] || exit 15
             [[ $(suggestions image --symbols) == *" braille "* ]] || exit 16
+            [[ $(suggestions diagram) == *" --coordinates "* ]] || exit 23
+            [[ $(suggestions diagram --direction) == *" LR "* ]] || exit 24
             [[ $(suggestions image --symbols) == *" octants "* ]] || exit 20
             [[ $(suggestions image --classes) == *" letters "* ]] || exit 21
             [[ $(suggestions image --exclude) == *" blocks "* ]] || exit 22
@@ -402,6 +404,8 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions banner --filter) == *" metallic "* ]] || exit 12
                 [[ $(suggestions draw) == *" --repl "* ]] || exit 13
                 [[ $(suggestions image --symbols) == *" half "* ]] || exit 14
+                [[ $(suggestions diagram) == *" --coordinates "* ]] || exit 21
+                [[ $(suggestions diagram --direction) == *" LR "* ]] || exit 22
                 [[ $(suggestions image --symbols) == *" match "* ]] || exit 18
                 [[ $(suggestions image --classes) == *" lines "* ]] || exit 19
                 [[ $(suggestions image --exclude) == *" digits "* ]] || exit 20

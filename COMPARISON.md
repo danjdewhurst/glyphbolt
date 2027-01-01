@@ -10,7 +10,7 @@ The overview compares shared features. The tables below compare tools within eac
 
 | Project | Main use | Standard input | Auto width | RGB | Animation | HTML export | Animated GIF export |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Glyphbolt** | Text, banners, drawings and images | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| **Glyphbolt** | Text, banners, drawings, images and diagrams | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
 | FIGlet.js | Text banners | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | pyfiglet | Text banners | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
 | FIGlet | Text banners | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
@@ -381,19 +381,21 @@ Drip renders inline only for a single snapshot. Its banner text is fixed. Bloodf
 | --- | :---: | :---: |
 | Host a browser-based diagram renderer | ✗ | ✓ |
 | Render diagrams over HTTP with result caching | ✗ | ✓ |
-| Detect Mermaid diagram type | ✗ | ✓ |
-| Print a diagram title from YAML frontmatter | ✗ | ✓ |
-| Render Mermaid graphs and flowcharts | ✗ | ✓ |
-| Choose left-to-right or top-down layout | ✗ | ✓ |
-| Set horizontal and vertical node spacing | ✗ | ✓ |
-| Set padding inside node borders | ✗ | ✓ |
-| Compact graph spacing to a width target and warn on overflow | ✗ | ✓ |
-| Show graph coordinates | ✗ | ✓ |
-| Route labelled edges around nodes | ✗ | ✓ |
-| Draw dotted, thick, open, circle-ended and cross-ended edges | ✗ | ✓ |
-| Parse chained edges and grouped endpoints | ✗ | ✓ |
-| Colour graph node labels with Mermaid classes | ✗ | ✓ |
-| Draw framed subgraphs including isolated nodes | ✗ | ✓ |
+| Detect Mermaid diagram type | ✓ | ✓ |
+| Print a diagram title from YAML frontmatter | ◐ | ✓ |
+| Render Mermaid graphs and flowcharts | ◐ | ✓ |
+| Choose left-to-right or top-down layout | ✓ | ✓ |
+| Set horizontal and vertical node spacing | ✓ | ✓ |
+| Set padding inside node borders | ✓ | ✓ |
+| Compact graph spacing to a width target and warn on overflow | ✓ | ✓ |
+| Show graph coordinates | ✓ | ✓ |
+| Route labelled edges around nodes | ✓ | ✓ |
+| Draw dotted, thick, open, circle-ended and cross-ended edges | ✓ | ✓ |
+| Parse chained edges and grouped endpoints | ✓ | ✓ |
+| Colour graph node labels with Mermaid classes | ✓ | ✓ |
+| Draw framed subgraphs including isolated nodes | ✓ | ✓ |
+
+Glyphbolt detects graph, flowchart, sequence and entity relationship headers. The [local flowchart renderer](docs/diagrams.md#flowcharts) supports single-line frontmatter titles and a subset of Mermaid syntax. It uses simple borders for compound node shapes. Edges connect individual nodes, including across subgraph frames. A blocked route reports the source line.
 
 ### Sequence diagrams
 

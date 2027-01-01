@@ -1,0 +1,83 @@
+namespace glyphbolt
+
+pub const MAX_FLOW_NODES: u64 = 128
+pub const MAX_FLOW_EDGES: u64 = 256
+pub const MAX_FLOW_GROUPS: u64 = 32
+pub const MAX_FLOW_SPACING: u64 = 64
+pub const MAX_FLOW_PADDING: u64 = 16
+
+@derive(Copy, Eq)
+pub enum FlowDirection { LR, RL, TB, BT }
+
+/// Width is a target. A compact retry reduces inter-node spacing without
+/// changing labels or the requested padding inside each node. Spacing is a
+/// minimum in cells. Labels and bends may require a larger gap. Coordinates
+/// count display columns and rows from zero inside the diagram body.
+@derive(Copy)
+pub struct FlowOptions {
+    pub width: u64 = 80
+    pub direction: Option<FlowDirection> = .None
+    pub spacing_x: u64 = 4
+    pub spacing_y: u64 = 2
+    pub padding: u64 = 1
+    pub ascii: bool = false
+    pub coordinates: bool = false
+}
+
+@derive(Copy, Eq)
+priv enum FlowShape { Box, Round, Decision, Group }
+
+@derive(Copy, Eq)
+priv enum FlowStroke { Solid, Dotted, Thick }
+
+@derive(Copy, Eq)
+priv enum FlowHead { Arrow, Open, Circle, Cross }
+
+priv struct FlowText {
+    lines: Vec<str> = []
+    width: u64 = 0
+}
+
+priv struct FlowItem {
+    parent: u64
+    line: u64
+    label: FlowText
+    shape: FlowShape = .Box
+    direction: Option<FlowDirection> = .None
+    class_name: str = ""
+    class_line: u64 = 0
+    colour: Colour = .Default
+}
+
+@derive(Copy)
+priv struct FlowArrow {
+    stroke: FlowStroke = .Solid
+    head: FlowHead = .Arrow
+    both: bool = false
+}
+
+priv struct FlowEdge {
+    line: u64
+    source: u64
+    target: u64
+    bundle: u64
+    arrow: FlowArrow
+    label: str
+    width: u64
+}
+
+/// Entries are in source order. Item zero is an invisible root container.
+/// A subgraph owns its immediate children, including edge-less members.
+pub struct Flowchart {
+    priv caption: str
+    priv primary: FlowDirection
+    priv items: Vec<FlowItem> = []
+    priv edges: Vec<FlowEdge> = []
+    priv group_count: u64 = 0
+}
+
+pub fn Flowchart.title(chart: Flowchart) -> view str { chart.caption }
+pub fn Flowchart.direction(chart: Flowchart) -> FlowDirection { chart.primary }
+pub fn Flowchart.node_count(chart: Flowchart) -> u64 { chart.items.len() - chart.group_count - 1 }
+pub fn Flowchart.edge_count(chart: Flowchart) -> u64 { chart.edges.len() }
+pub fn Flowchart.subgraph_count(chart: Flowchart) -> u64 { chart.group_count }

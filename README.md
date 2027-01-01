@@ -21,6 +21,7 @@ The sunset above fits in 80 columns and 20 rows. Glyphbolt uses the foreground a
 - **Banners.** Turn a line of text into a heading with the built-in ASCII font or load a FIGlet or TOIlet font.
 - **Still images.** Pick ASCII for a plain text file, Braille for fine detail or colour blocks for a landscape.
 - **Scripted drawings.** Draw shapes, fill regions and place text on a grid. Try commands interactively or read them from a script.
+- **Mermaid diagrams.** Render flowcharts from a file, a pipe or a short snippet.
 - **Predictable output.** Pipe text in and get clean artwork on stdout. Set the width and colour mode to reproduce a render without a terminal.
 - **Tools for agents.** Get structured errors on stderr and save files without an overwrite prompt. Existing files are protected by default.
 - **A Blood library.** Use the same renderer in your own program without launching a subprocess.
@@ -84,6 +85,20 @@ The [badge script](examples/bolt.draw) builds a lightning bolt from a polygon an
 
 <img src=".github/readme/badge.png" width="504" alt="A yellow lightning bolt beside the words Glyphbolt and Draw with text in a blue frame" />
 
+### Render a flowchart
+
+```sh
+./gbolt diagram 'graph LR; Read -->|ok| Write' --padding 0
+```
+
+```text
+┌────┐     ┌─────┐
+│Read├─ok─▶│Write│
+└────┘     └─────┘
+```
+
+Try the [Publish flowchart](examples/publish.mmd) with `./gbolt diagram --input examples/publish.mmd --ascii`.
+
 ## Why Glyphbolt?
 
 We want the same command that draws a colourful banner in a terminal to produce text you can paste straight into a README. An agent should be able to make that banner, save it and check the result without anyone at the keyboard.
@@ -97,6 +112,7 @@ We wrote Glyphbolt in [Blood](https://github.com/anomalyco/blood) so Blood progr
 - [Fonts, text encodings and filters](docs/banners.md)
 - [Canvas scripts and interactive drawing](docs/drawing.md)
 - [Image formats, colour modes and limits](docs/images.md)
+- [Local Mermaid diagrams](docs/diagrams.md)
 - [Blood library and font caching](docs/library.md)
 - [Performance checks](benchmarks/README.md)
 

@@ -47,6 +47,22 @@ Choose [image colours](images.md#choosing-colours) before sampling. Then encode 
 
 Prepare [shapes](../lib/image_shapes.blood) once for repeated conversions. For a parsed FIGlet or TOIlet font, call `glyphbolt.ImageShapes.from_font(font, "ABCD")?`. For [TrueType outlines](images.md#shape-matching-and-repeated-text), pass the font bytes to `glyphbolt.ImageShapes.from_truetype(bytes, " .AILORT")?`. It reports `ShapeFontError` for invalid data, unsupported outlines, resource limits or an unusable glyph selection. The set owns its masks. You can release the font before rendering.
 
+## Mermaid diagrams
+
+Call [`detect_diagram(source)?`](../lib/diagram.blood) to identify a graph or flowchart, sequence diagram or entity relationship header. Detection stops at the header. Only the [flowchart renderer](diagrams.md) is available. Parse once to reuse the graph, or call `glyphbolt.render_flowchart(source, options)?` directly.
+
+```blood
+let source = "graph LR; A-->B"
+let chart = glyphbolt.parse_flowchart(source)?
+let small = chart.render(.{ padding: 0, width: 7, ascii: true })?
+assert small.compacted && small.warnings.is_empty()
+assert small.grid.width() == 7
+let vertical = chart.render(.{ direction: .Some(.TB) })?
+let art = vertical.grid.to_text(.Plain)
+```
+
+[`FlowOptions`](../lib/flowchart.blood) uses display cells. Read `DiagramOutput.grid` and check `warnings` for `.Width { actual, target }` if the result must fit. Catch `DiagramError` for a one-based source `line`, a typed `kind` and a safe `message()`. The library never writes diagnostics.
+
 ## Reusing fonts and rendering asynchronously
 
 Keep a `FontCache` in a long-running program. Pass the result of `read_font_zip` to `preload`, or supply named strings. This example assumes `source` contains the [Keycaps font](../examples/keycaps.tlf). The caller grants `.Scheduler` for the worker pool.

@@ -147,3 +147,12 @@ Run `blood bench -k bench_scanlines --samples 31` for the 640×352 Radiance
 RGBE and OpenEXR ZIP decoders. Both expand a uniform grey raster and convert
 linear light to sRGB. The test checks that every output byte matches. The
 inputs are highly compressible and exclude file I/O and terminal output.
+
+## Flowchart v1
+
+Run `glyphbolt diagram --input examples/publish.mmd --width 80 --ascii --no-colour`.
+Compare only builds with the same [source](../examples/publish.mmd). Each build
+must match its own [flowchart.txt](flowchart.txt). The informational workload
+includes input, parsing, subgraph layout, labelled routing and file output.
+Run `blood bench -k bench_flowchart --samples 31` for the Unicode library
+render and plain encoding without process startup or file access.

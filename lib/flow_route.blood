@@ -1,0 +1,544 @@
+namespace glyphbolt
+
+// Heap removals and label collision checks across one complete layout.
+priv const MAX_FLOW_WORK: u64 = 2 * MAX_CELLS
+
+// Directions and edge arms use the same north/east/south/west order as the
+// canvas pen. A route crosses a frame only at right angles, never its title.
+@derive(Copy, Eq)
+priv enum FlowWall { Free, Solid, NodeH, NodeV, FrameH, FrameV }
+
+@derive(Copy)
+priv struct FlowPixel {
+    wall: FlowWall = .Free
+    arms: u8 = 0
+    owner: u16 = 0
+    crossing: bool = false
+    head: FlowHead = .Open
+    face: u8 = 0
+    stroke: FlowStroke = .Solid
+}
+
+@derive(Copy)
+priv struct FlowVisit {
+    stamp: u32 = 0
+    cost: u32 = 0
+    previous: u32 = 0
+    direction: u8 = 0
+}
+
+@derive(Copy, Eq, Ord)
+priv struct FlowStep { priority: u32, cost: u32, index: u32 }
+
+// A route can join one fan-out, one fan-in or one grouped operator.
+// It cannot join two trunks. A -> X, A -> Y and B -> X on a single
+// connected line would also imply a link from B to Y.
+@derive(Copy, Eq)
+priv enum FlowTrunk {
+    Single(u64)
+    Fork(u64)
+    Join { target: u64, head: FlowHead }
+    Bundle(u64)
+}
+
+@derive(Copy)
+priv struct FlowLink {
+    trunk: FlowTrunk
+    label_source: bool
+    label_target: bool
+}
+
+priv struct FlowBoard {
+    links: Vec<FlowLink>
+    width: u64
+    cells: Vec<FlowPixel>
+    visits: Vec<FlowVisit>
+    labels: Vec<u64>
+    ports: Vec<Option<FlowPort>>
+    stamp: u32 = 0
+    work: u64 = 0
+}
+
+// A port fixes the heading at a node border, reserving the arrow and a
+// straight section for a label. The search joins the two outside tips.
+@derive(Copy)
+priv struct FlowPort {
+    border: u64
+    side: u8
+    tip: u64
+    marker: u64 = MAX_CELLS
+    label: u64 = MAX_CELLS
+    width: u64 = 0
+}
+
+priv fn flow_obstacles(mut board: FlowBoard, item: FlowItem, box: FlowBox) {
+    let group = item.shape is .Group
+    let title = (box.width - item.label.width) / 2
+    for y in 0..box.height {
+        let row = (box.y + y) * board.width + box.x
+        let horizontal = y == 0 || y + 1 == box.height
+        if group && !horizontal {
+            board.cells[row].wall = .FrameV
+            board.cells[row + box.width - 1].wall = .FrameV
+            continue
+        }
+        for x in 0..box.width {
+            let vertical = x == 0 || x + 1 == box.width
+            board.cells[row + x].wall =
+                if horizontal && vertical { .Solid }
+                else if group && y == 0 && x + 1 >= title && x <= title + item.label.width { .Solid }
+                else if group { .FrameH }
+                else if horizontal { .NodeH }
+                else if vertical { .NodeV }
+                else { .Solid }
+        }
+    }
+}
+
+priv fn flow_board(chart: Flowchart, mut plan: FlowPlan) -> FlowBoard {
+    // Reserve a small outside lane for feedback edges and self-loops. It is
+    // clipped away from the final output unless a route actually uses it.
+    let root = plan.boxes[0]
+    let x = 4u64
+    let y = 4u64
+    for edge in chart.edges { x = std.num.max(x, edge.width + 4) }
+    while root.width + 2 * x > MAX_WIDTH { x /= 2 }
+    while root.height + 2 * y > MAX_HEIGHT { y /= 2 }
+    while (root.width + 2 * x) * (root.height + 2 * y) > MAX_CELLS {
+        x /= 2
+        y /= 2
+    }
+    let width = root.width + 2 * x
+    let height = root.height + 2 * y
+    let count = if chart.edges.is_empty() { 0u64 } else { width * height }
+    let incoming = Vec.filled<u64>(chart.items.len(), 0)
+    let outgoing = Vec.filled<u64>(chart.items.len(), 0)
+    for edge in chart.edges {
+        outgoing[edge.source] += 1
+        incoming[edge.target] += 1
+    }
+    let links: Vec<FlowLink> = []
+    for i in 0..chart.edges.len() {
+        let edge = chart.edges[i]
+        let sources = incoming[edge.target]
+        let targets = outgoing[edge.source]
+        // Only a one-way link has a distinct source and destination on
+        // the shared line. Open and double-headed links need their own path.
+        let trunk: FlowTrunk =
+            if edge.arrow.both || edge.arrow.head == .Open { .Single(i) }
+            else if edge.bundle < i || (i + 1 < chart.edges.len() && chart.edges[i + 1].bundle == i) {
+                .Bundle(edge.bundle)
+            } else if targets >= sources { .Fork(edge.source) }
+            else { .Join { target: edge.target, head: edge.arrow.head } }
+        links.push(FlowLink {
+            trunk, label_source: sources > targets, label_target: targets > sources
+        })
+    }
+    let board = FlowBoard {
+        links: move links,
+        ports: Vec.filled<Option<FlowPort>>(chart.edges.len(), .None),
+        width, labels: Vec.filled<u64>(chart.edges.len(), MAX_CELLS), cells: Vec.filled<FlowPixel>(count, FlowPixel {}),
+        visits: Vec.filled<FlowVisit>(count, FlowVisit {})
+    }
+    for i in 0..plan.boxes.len() {
+        plan.boxes[i].x += x
+        plan.boxes[i].y += y
+        if i != 0 && count > 0 { flow_obstacles(mut board, chart.items[i], plan.boxes[i]) }
+    }
+    board
+}
+
+// All board indices are below MAX_CELLS. Use it as the outside sentinel.
+priv fn flow_next(board: FlowBoard, i: u64, side: u8) -> u64 {
+    let w = board.width
+    match side {
+        0 => if i >= w { i - w } else { MAX_CELLS },
+        1 => if i % w + 1 < w { i + 1 } else { MAX_CELLS },
+        2 => if i + w < board.cells.len() { i + w } else { MAX_CELLS },
+        _ => if i % w > 0 { i - 1 } else { MAX_CELLS },
+    }
+}
+
+priv fn flow_border(board: FlowBoard, box: FlowBox, side: u8) -> u64 {
+    let x = box.x + match side { 1 => box.width - 1, 3 => 0, _ => box.width / 2 }
+    let y = box.y + match side { 0 => 0, 2 => box.height - 1, _ => box.height / 2 }
+    y * board.width + x
+}
+
+priv fn flow_port(board: FlowBoard, index: u64, box: FlowBox, other: FlowBox, side: u8, arrow: FlowArrow,
+                  width: u64, bundle: u64 = 0) -> Option<FlowPort> {
+    let border = flow_border(board, box, side)
+    let length = if side % 2 == 0 { box.width } else { box.height }
+    let unit = if side % 2 == 0 { 1u64 } else { board.width }
+    // A grouped link may fan into a previously labelled port. Reuse its
+    // exact approach instead of printing the same label over and over.
+    if width != 0 {
+        let start = border - length / 2 * unit
+        for k in bundle..index {
+            if board.ports[k] is .Some(old) && old.side == side && old.border > start &&
+                old.border < start + (length - 1) * unit && (old.border - start) % unit == 0 {
+                return .Some(old)
+            }
+        }
+    }
+    // Prefer the centre, then try the space available with maximum padding.
+    // A long label must not turn every port probe into a full-width scan.
+    let positive = if side % 2 == 0 { other.x + other.width / 2 > box.x + box.width / 2 }
+        else { other.y + other.height / 2 > box.y + box.height / 2 }
+    let fallback: Option<FlowPort> = .None
+    for n in 0..2 * MAX_FLOW_PADDING + 1 {
+        let shift = (n + 1) / 2
+        if shift >= length / 2 { break }
+        let plus = (n % 2 == 1) == positive
+        if plus && length / 2 + shift + 1 >= length { continue }
+        let pin = if plus { border + shift * unit } else { border - shift * unit }
+        let port = flow_stub(board, pin, side, arrow.head, width) ?? continue
+        let ink = board.cells[if port.marker == MAX_CELLS { pin } else { port.marker }]
+        if ink.owner == 0 { return .Some(port) }
+        if !flow_shared(board, ink, index) { continue }
+        if ink.stroke == arrow.stroke { return .Some(port) }
+        if fallback.is_none() { fallback = .Some(port) }
+    }
+    fallback
+}
+
+priv fn flow_stub(board: FlowBoard, border: u64, side: u8, head: FlowHead, width: u64) -> Option<FlowPort> {
+    let port = FlowPort { border, side, tip: border, width }
+    if head != .Open {
+        let i = flow_next(board, port.tip, side)
+        if i == MAX_CELLS { return .None }
+        let p = board.cells[i]
+        if p.wall != .Free || (p.arms != 0 && (p.head != head || p.face != (side ^ 2))) { return .None }
+        port.marker = i
+        port.tip = i
+    } else {
+        let i = flow_next(board, border, side)
+        if i == MAX_CELLS || board.cells[i].head != .Open || board.cells[i].wall == .Solid { return .None }
+    }
+    if width == 0 { return .Some(port) }
+    let first = flow_next(board, port.tip, side)
+    if first == MAX_CELLS { return .None }
+    if side % 2 == 0 {
+        if first % board.width < width / 2 { return .None }
+        port.label = first - width / 2
+        port.tip = first
+    } else {
+        // Leave a dash between a horizontal label and the node or arrow.
+        if board.cells[first].wall != .Free || board.cells[first].arms != 0 { return .None }
+        if side == 3 && first % board.width < width { return .None }
+        port.label = if side == 3 { first - width } else { first + 1 }
+        port.tip = if side == 3 { port.label } else { first + width }
+        if port.tip / board.width != first / board.width { return .None }
+        let last = flow_next(board, port.tip, side)
+        if last == MAX_CELLS || board.cells[last].wall != .Free || board.cells[last].arms != 0 { return .None }
+        port.tip = last
+    }
+    if port.label % board.width + width > board.width { return .None }
+    for i in port.label..port.label + width {
+        if board.cells[i].wall != .Free || board.cells[i].arms != 0 { return .None }
+    }
+    .Some(port)
+}
+
+priv fn flow_reserved(port: FlowPort, i: u64) -> bool {
+    i == port.marker || (i >= port.label && i < port.label + port.width)
+}
+
+priv fn flow_heuristic(w: u64, a: u64, b: u64) -> u32 {
+    let x = (a % w).to_i64() - (b % w).to_i64()
+    let y = (a / w).to_i64() - (b / w).to_i64()
+    (x.unsigned_abs() + y.unsigned_abs()).to_u32() * 10
+}
+
+priv fn flow_shared(board: FlowBoard, p: FlowPixel, index: u64) -> bool {
+    !p.crossing && p.owner != 0 &&
+        board.links[p.owner.to_u64() - 1].trunk == board.links[index].trunk
+}
+
+// Prefer short routes, few bends, and shared trunks only when the edges
+// have an endpoint in common. A stamp avoids clearing the board per edge.
+priv fn flow_path(mut board: FlowBoard, chart: Flowchart, index: u64, a: FlowPort, b: FlowPort)
+    -> bool fails { DiagramError } {
+    let edge = chart.edges[index]
+    if a.tip == b.tip || flow_reserved(a, b.tip) || flow_reserved(b, a.tip) { return false }
+    if a.marker != MAX_CELLS && flow_reserved(b, a.marker) { return false }
+    if b.marker != MAX_CELLS && flow_reserved(a, b.marker) { return false }
+    // With just one row (or column) for a branch, penalising adjacent
+    // corners makes the line zigzag between two perfectly usable lanes.
+    let gap = if a.side % 2 == 0 {
+        (a.tip / board.width).to_i64() - (b.tip / board.width).to_i64()
+    } else { (a.tip % board.width).to_i64() - (b.tip % board.width).to_i64() }
+    let narrow = a.side == (b.side ^ 2) && gap.unsigned_abs() <= 2
+    let queue = std.BinaryHeap.new<FlowStep>()
+    board.stamp += 1
+    let stamp = board.stamp
+    board.visits[a.tip] = FlowVisit { stamp, direction: a.side }
+    queue.push(FlowStep { priority: u32.MAX, cost: 0, index: a.tip.to_u32() })
+    while queue.pop() is .Some(step) {
+        board.work += 1
+        if board.work > MAX_FLOW_WORK || queue.len() > MAX_CELLS {
+            fail diagram_error(edge.line, .Limit)
+        }
+        let i = step.index.to_u64()
+        if i == b.tip { return true }
+        let prev = board.visits[i]
+        if step.cost != prev.cost { continue }
+        for side in [0u8, 1, 2, 3] {
+            if i == a.tip && side != a.side { continue }
+            if board.cells[i].wall is .FrameH | .FrameV && side != prev.direction { continue }
+            let j = flow_next(board, i, side)
+            if j == MAX_CELLS { continue }
+            let cost = prev.cost + (if side == prev.direction { 10u32 } else { 32u32 })
+            let base = board.cells[i]
+            if side != prev.direction && base.owner != 0 {
+                // Enter and leave an unrelated route on the same axis.
+                if !flow_shared(board, base, index) { continue }
+                if base.arms & 5 != 0 && base.arms & 10 != 0 { cost -= 16 }
+            }
+            if j == b.tip {
+                if side != (b.side ^ 2) { continue }
+            } else {
+                let p = board.cells[j]
+                if p.head != .Open || flow_reserved(a, j) || flow_reserved(b, j) { continue }
+                match p.wall {
+                    .FrameH => { if side % 2 == 1 { continue }; cost += 12 },
+                    .FrameV => { if side % 2 == 0 { continue }; cost += 12 },
+                    .Free => {},
+                    _ => continue,
+                }
+                // A small clearance penalty keeps parallel lines away
+                // from box borders without blocking a narrow passage.
+                if !narrow {
+                    for near in [(side + 1) % 4, (side + 3) % 4] {
+                        let n = flow_next(board, j, near)
+                        if n != MAX_CELLS && board.cells[n].wall != .Free {
+                            cost += if board.cells[n].wall == .Solid { 48u32 } else { 16u32 }
+                        }
+                    }
+                }
+                if p.owner == 0 { cost += 2 }
+                else if !flow_shared(board, p, index) {
+                    let perpendicular = if side % 2 == 0 { 10u8 } else { 5u8 }
+                    if p.arms != perpendicular { continue }
+                    cost += 18
+                } else if p.stroke != edge.arrow.stroke { cost += 24 }
+            }
+            let old = board.visits[j]
+            if old.stamp == stamp && old.cost <= cost { continue }
+            board.visits[j] = FlowVisit { stamp, cost, previous: step.index, direction: side }
+            let priority = u32.MAX - cost - flow_heuristic(board.width, j, b.tip)
+            queue.push(FlowStep { priority, cost, index: j.to_u32() })
+        }
+    }
+    false
+}
+
+// Find an unobstructed straight section of the route before resorting to
+// fixed end labels. This lets links carry text outside a subgraph frame.
+priv fn flow_label(mut board: FlowBoard, edge: FlowEdge, a: FlowPort, b: FlowPort,
+                   prefer_source: bool, prefer_target: bool) -> Option<u64> fails { DiagramError } {
+    let path = Vec.new<u64>()
+    let i = b.tip
+    let tag = u32.MAX - board.stamp
+    while i != a.tip {
+        path.push(i)
+        board.visits[i].stamp = tag
+        i = board.visits[i].previous.to_u64()
+    }
+    path.push(i)
+    board.visits[i].stamp = tag
+    let width = edge.width
+    let middle = if prefer_source { path.len() - 1 } else if prefer_target { 0u64 } else { path.len() / 2 }
+    let best = path.len()
+    let result: Option<u64> = .None
+    for k in 1..path.len() - 1 {
+        let distance = (k.to_i64() - middle.to_i64()).unsigned_abs()
+        if distance >= best { continue }
+        let center = path[k]
+        let horizontal = path[k - 1] / board.width == path[k + 1] / board.width
+        let start = 0u64
+        if horizontal {
+            if k <= width / 2 + 1 || k + width - width / 2 + 1 >= path.len() { continue }
+            let left = path[k - width / 2 - 1]
+            let right = path[k + width - width / 2]
+            if board.cells[left].wall != .Free || board.cells[right].wall != .Free ||
+                left / board.width != right / board.width ||
+                (left.to_i64() - right.to_i64()).unsigned_abs() != width + 1 { continue }
+            start = std.num.min(left, right) + 1
+        } else {
+            if path[k - 1] % board.width != path[k + 1] % board.width { continue }
+            if center % board.width < width / 2 { continue }
+            start = center - width / 2
+            if start % board.width + width > board.width { continue }
+            if start % board.width > 0 && (board.cells[start - 1].wall != .Free || board.cells[start - 1].arms != 0) { continue }
+            let end = start + width
+            if end % board.width != 0 && (board.cells[end].wall != .Free || board.cells[end].arms != 0) { continue }
+        }
+        board.work += width
+        if board.work > MAX_FLOW_WORK { fail diagram_error(edge.line, .Limit) }
+        let clear = for j in start..start + width {
+            if board.cells[j].wall != .Free || board.cells[j].arms != 0 ||
+                (!horizontal && j != center && board.visits[j].stamp == tag) {
+                break false
+            }
+        } else { true }
+        if clear {
+            result = .Some(start)
+            best = distance
+        }
+    }
+    result
+}
+
+priv fn flow_joint(mut board: FlowBoard, chart: Flowchart, i: u64, side: u8, owner: u16) {
+    let edge = chart.edges[owner.to_u64() - 1]
+    let j = flow_next(board, i, side)
+    for k in [i, j] {
+        let dir = if k == i { side } else { side ^ 2 }
+        board.cells[k].arms |= 1u8 << dir
+        if board.cells[k].owner == 0 {
+            board.cells[k].owner = owner
+            board.cells[k].stroke = edge.arrow.stroke
+        } else if board.cells[k].owner != owner {
+            if !flow_shared(board, board.cells[k], owner.to_u64() - 1) { board.cells[k].crossing = true }
+            if board.cells[k].stroke != edge.arrow.stroke { board.cells[k].stroke = .Solid }
+        }
+    }
+}
+
+priv fn flow_trace(mut board: FlowBoard, chart: Flowchart, owner: u16, a: FlowPort, b: FlowPort) {
+    let edge = chart.edges[owner.to_u64() - 1]
+    let i = b.tip
+    while i != a.tip {
+        let step = board.visits[i]
+        i = step.previous.to_u64()
+        flow_joint(mut board, chart, i, step.direction, owner)
+    }
+    for port in [a, b] {
+        let k = port.border
+        while k != port.tip {
+            if k != port.border || port.marker == MAX_CELLS {
+                flow_joint(mut board, chart, k, port.side, owner)
+            }
+            k = flow_next(board, k, port.side)
+        }
+        if port.marker != MAX_CELLS {
+            board.cells[port.marker].head = edge.arrow.head
+            board.cells[port.marker].face = port.side ^ 2
+        }
+        for n in port.label..port.label + port.width { board.cells[n].wall = .Solid }
+    }
+    board.labels[owner.to_u64() - 1] = std.num.min(a.label, b.label)
+}
+
+// On a bypass, leave space for a label centred on the outside lane.
+priv fn flow_spread(board: FlowBoard, mut port: FlowPort, width: u64) {
+    let distance = (width + 1) / 2 + (if port.marker == MAX_CELLS { 1u64 } else { 0u64 })
+    for _ in 0..distance {
+        let i = flow_next(board, port.tip, port.side)
+        if i == MAX_CELLS || board.cells[i].wall != .Free || board.cells[i].arms != 0 { break }
+        port.tip = i
+    }
+}
+
+priv fn flow_face(side: u8, choice: u8, from: FlowBox, to: FlowBox) -> u8 {
+    if choice % 2 == 0 { return (side + choice) % 4 }
+    let dx = (to.x + to.width / 2).to_i64() - (from.x + from.width / 2).to_i64()
+    let dy = (to.y + to.height / 2).to_i64() - (from.y + from.height / 2).to_i64()
+    let nearest = if side % 2 == 0 && dx != 0 { if dx > 0 { 1u8 } else { 3u8 } }
+        else if side % 2 == 1 && dy != 0 { if dy > 0 { 2u8 } else { 0u8 } }
+        else { (side + 1) % 4 }
+    if choice == 1 { nearest } else { nearest ^ 2 }
+}
+
+priv fn flow_route(mut board: FlowBoard, chart: Flowchart, plan: FlowPlan, index: u64) fails { DiagramError } {
+    let edge = chart.edges[index]
+    let source = plan.boxes[edge.source]
+    let target = plan.boxes[edge.target]
+    let side: u8 = match plan.axes[index] { .TB => 2, .BT => 0, .LR => 1, .RL => 3 }
+    let incoming = side ^ 2
+    // Feedback edges and loops use the outside lane. A loop enters a
+    // different face of the same box, so its arrow never hides its tail.
+    if plan.spans[index] > 1 {
+        incoming = if side % 2 == 0 { 1 } else { 0 }
+        let centre = flow_border(board, target, incoming)
+        let outside = flow_next(board, centre, incoming)
+        if outside == MAX_CELLS || board.cells[outside].owner != 0 ||
+           flow_port(board, index, target, source, incoming, edge.arrow, 0).is_none() {
+            incoming ^= 2
+        }
+        if edge.source != edge.target {
+            let busy = board.cells[flow_border(board, source, incoming)].owner != 0
+            if !busy || plan.spans[index] <= MAX_FLOW_NODES { side = incoming }
+        }
+    }
+    let grouped = board.links[index].trunk is .Bundle(_)
+    let label_source = board.links[index].label_source
+    let label_target = board.links[index].label_target
+    let arrow = edge.arrow
+    if !arrow.both { arrow.head = .Open }
+    let faces = [0u8, 1, 3, 2]
+    for first in faces {
+        for last in faces {
+            let from = flow_face(side, first, source, target)
+            let to = flow_face(incoming, last, target, source)
+            if edge.source == edge.target && from == to { continue }
+            let branch = label_source || label_target || grouped
+            let local = chart.items[edge.source].parent == chart.items[edge.target].parent
+            if edge.width > 0 && (!branch || !local || plan.spans[index] > 1) {
+                let a = flow_port(board, index, source, target, from, arrow, 0) ?? continue
+                let b = flow_port(board, index, target, source, to, edge.arrow, 0) ?? continue
+                if from == to && from % 2 == 1 && plan.spans[index] > 1 {
+                    flow_spread(board, mut a, edge.width)
+                    flow_spread(board, mut b, edge.width)
+                }
+                if flow_path(mut board, chart, index, a, b)? &&
+                   flow_label(mut board, edge, a, b, label_source, label_target)? is .Some(start) {
+                    a.label = start
+                    a.width = edge.width
+                    flow_trace(mut board, chart, (index + 1).to_u16(), a, b)
+                    return
+                }
+            }
+            for use_source in [label_source, !label_source] {
+                if edge.width == 0 && use_source != label_source { continue }
+                let width = if use_source { edge.width } else { 0u64 }
+                let a = flow_port(board, index, source, target, from, arrow, width, edge.bundle) ?? continue
+                let b = flow_port(board, index, target, source, to, edge.arrow, edge.width - width, edge.bundle) ?? continue
+                if flow_path(mut board, chart, index, a, b)? {
+                    if grouped && edge.width > 0 { board.ports[index] = .Some(if use_source { a } else { b }) }
+                    flow_trace(mut board, chart, (index + 1).to_u16(), a, b)
+                    return
+                }
+            }
+        }
+    }
+    fail diagram_error(edge.line, .Route)
+}
+
+priv fn flow_routes(chart: Flowchart, mut plan: FlowPlan, first_line: u64) -> FlowBoard fails { DiagramError } {
+    let board = flow_board(chart, mut plan)
+    // Give straight, adjacent links the centre ports first. Keep each
+    // grouped link together and reserve outside lanes for feedback edges.
+    let order: Vec<(u64, u64, u64)> = []
+    for i in 0..chart.edges.len() {
+        let first = chart.edges[chart.edges[i].bundle]
+        let a = plan.boxes[first.source]
+        let b = plan.boxes[first.target]
+        let cross = if flow_horizontal(plan.axes[i]) {
+            (a.y + a.height / 2).to_i64() - (b.y + b.height / 2).to_i64()
+        } else { (a.x + a.width / 2).to_i64() - (b.x + b.width / 2).to_i64() }
+        // A retry gives the previously blocked statement first choice.
+        let priority = if first.line == first_line { 0u64 } else { plan.spans[i] }
+        order.push((priority, cross.unsigned_abs(), i))
+    }
+    order.sort()
+    for (_, _, i) in order {
+        flow_route(mut board, chart, plan, i)?
+    }
+    // Free search scratch before a compact retry or canvas allocation.
+    board.visits = []
+    board.ports = []
+    board.links = []
+    board
+}

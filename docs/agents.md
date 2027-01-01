@@ -10,4 +10,4 @@ printf 'Glyphbolt\n' | ./gbolt banner --width 80 --no-colour | cmp "$tmp/art.txt
 LC_ALL=C awk 'length > 80 || /[^ -~]/ { exit 1 } END { if (!NR) exit 1 }' "$tmp/art.txt"
 ```
 
-The CLI refuses to overwrite an existing file unless you specify `--overwrite`. Use `--json-errors` for [machine-readable diagnostics](cli.md). See the [roadmap](../ROADMAP.md) for the remaining work on images, animation and diagrams.
+The CLI refuses to overwrite an existing file unless you specify `--overwrite`. Use `--json-errors` for [machine-readable diagnostics](cli.md). For [Mermaid diagrams](diagrams.md), also check stderr on success. A `diagram_width` warning means the complete output exceeds the target. Read `actual` and `target` before embedding the artwork.

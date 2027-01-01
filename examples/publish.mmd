@@ -1,0 +1,18 @@
+---
+title: Publish
+---
+flowchart LR
+    subgraph Input
+        direction TB
+        A[Fetch] --> B[Parse]
+        C[Cache]
+    end
+    subgraph Output
+        direction TB
+        D[Check] --> E(Ship)
+    end
+    B -->|valid| D
+    C -.-> D
+    D -->|retry| B
+    classDef done color:#27c187
+    class E done
