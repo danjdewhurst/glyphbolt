@@ -127,7 +127,7 @@ pub fn layout_figfont_bounded(input: str, font: FigFont, opts: Options, fig: Fig
     validate(input, opts)?
     let banner = FigBanner.new(font, fig.vertical)?
     let changes: Vec<StyleChange> = []
-    let text = clean_text(input, opts.preserve_colour, opts.style, mut changes)
+    let text = prepare_text(input, opts, mut changes)
     let pen = Pen { style: opts.style }
     let next = 0u64
     while next < text.len() {
@@ -140,7 +140,7 @@ pub fn layout_figfont_bounded(input: str, font: FigFont, opts: Options, fig: Fig
             let left = horizontal(opts.text_anchor, opts.width - line.width())
             banner.stack(move line, left)?
             if banner.work > remaining { fail .Limit }
-            if opts.height > 0 && banner.height() > opts.height { fail .TooTall }
+            if opts.blank_lines is .Keep && opts.height > 0 && banner.height() > opts.height { fail .TooTall }
             if banner.height() * opts.width > MAX_CELLS { fail .Limit }
             if pen.at == end && pen.spaces == 0 { break }
         }

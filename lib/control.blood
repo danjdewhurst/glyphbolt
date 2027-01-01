@@ -1,0 +1,442 @@
+namespace glyphbolt
+
+pub const MAX_CONTROL: u64 = 262_144
+priv const MAX_MAPPINGS: u64 = 65_536
+priv const MAX_STAGES: u64 = 8
+
+@derive(Copy, Eq)
+pub enum Encoding { Utf8, Latin1, Cp437 }
+
+@derive(Copy, Eq)
+pub enum DecodeKind { InvalidUtf8, InvalidEncoding, InvalidControl, UnsupportedControl, UnsafeControl, Unmapped, InputLimit, ControlLimit }
+
+@derive(Copy, Eq)
+pub struct DecodeError {
+    pub kind: DecodeKind
+    pub line: u64 = 0
+}
+
+/// Diagnostics include the one-based control line when available, never its contents.
+pub fn DecodeError.message(err: DecodeError) -> str {
+    let n = err.line
+    match err.kind {
+        .InvalidUtf8 => "Expected UTF-8 text. Check the input encoding.",
+        .InvalidEncoding => "Invalid or incomplete input for the FIGlet encoding.",
+        .InvalidControl => "Invalid FIGlet mapping at line $n. Use matching character ranges or numeric pairs.",
+        .UnsupportedControl => "Unsupported FIGlet command at line $n. Use t, numeric pairs, f, u, h, j, b or g.",
+        .UnsafeControl => "Unsafe control character at line $n. Map to printable text, tab or newline.",
+        .Unmapped => "Map the packed or private FIGlet code to Unicode in the control file.",
+        .InputLimit => "Limit both input and decoded text to 1 MiB.",
+        .ControlLimit => "Limit the control file to 256 KiB, 65536 mappings and 8 stages.",
+    }
+}
+
+// The high half of the IBM PC text encoding. Bytes 0..127 retain ASCII
+// semantics, including terminal controls for the renderer to filter.
+priv const CP437: [u32; 128] = [
+    0x00c7, 0x00fc, 0x00e9, 0x00e2, 0x00e4, 0x00e0, 0x00e5, 0x00e7,
+    0x00ea, 0x00eb, 0x00e8, 0x00ef, 0x00ee, 0x00ec, 0x00c4, 0x00c5,
+    0x00c9, 0x00e6, 0x00c6, 0x00f4, 0x00f6, 0x00f2, 0x00fb, 0x00f9,
+    0x00ff, 0x00d6, 0x00dc, 0x00a2, 0x00a3, 0x00a5, 0x20a7, 0x0192,
+    0x00e1, 0x00ed, 0x00f3, 0x00fa, 0x00f1, 0x00d1, 0x00aa, 0x00ba,
+    0x00bf, 0x2310, 0x00ac, 0x00bd, 0x00bc, 0x00a1, 0x00ab, 0x00bb,
+    0x2591, 0x2592, 0x2593, 0x2502, 0x2524, 0x2561, 0x2562, 0x2556,
+    0x2555, 0x2563, 0x2551, 0x2557, 0x255d, 0x255c, 0x255b, 0x2510,
+    0x2514, 0x2534, 0x252c, 0x251c, 0x2500, 0x253c, 0x255e, 0x255f,
+    0x255a, 0x2554, 0x2569, 0x2566, 0x2560, 0x2550, 0x256c, 0x2567,
+    0x2568, 0x2564, 0x2565, 0x2559, 0x2558, 0x2552, 0x2553, 0x256b,
+    0x256a, 0x2518, 0x250c, 0x2588, 0x2584, 0x258c, 0x2590, 0x2580,
+    0x03b1, 0x00df, 0x0393, 0x03c0, 0x03a3, 0x03c3, 0x00b5, 0x03c4,
+    0x03a6, 0x0398, 0x03a9, 0x03b4, 0x221e, 0x03c6, 0x03b5, 0x2229,
+    0x2261, 0x00b1, 0x2265, 0x2264, 0x2320, 0x2321, 0x00f7, 0x2248,
+    0x00b0, 0x2219, 0x00b7, 0x221a, 0x207f, 0x00b2, 0x25a0, 0x00a0,
+]
+
+priv fn decode_bytes(input: [u8], encoding: Encoding) -> str fails { DecodeError } {
+    if encoding is .Utf8 {
+        return try { std.text.from_utf8_slice(input)? } catch {
+            std.Malformed { .. } => fail DecodeError { kind: .InvalidUtf8 },
+        }
+    }
+    let out = ""
+    for b in input {
+        let code = if encoding is .Cp437 && b >= 128 { CP437[b.to_u64() - 128] } else { b.to_u32() }
+        std.text.push_scalar(mut out, code)
+        if out.len() > MAX_INPUT { fail DecodeError { kind: .InputLimit } }
+    }
+    out
+}
+
+@derive(Copy)
+priv struct Mapping { source: i32, target: i32 }
+
+priv fn control_spaces(s: [u8], mut at: u64) {
+    while at < s.len() && std.text.is_ascii_space(s[at]) { at += 1 }
+}
+
+priv fn control_separator(s: [u8], mut at: u64, line: u64) fails { DecodeError } {
+    let before = at
+    control_spaces(s, mut at)
+    if at == before || at == s.len() { fail DecodeError { kind: .InvalidControl, line } }
+}
+
+// FIGlet interprets a leading 0 as octal and 0x as hexadecimal.
+priv fn control_number(s: [u8], mut at: u64, line: u64) -> i32 fails { DecodeError } {
+    let negative = at < s.len() && s[at] == '-'
+    if negative { at += 1 }
+    let radix = 10u8
+    if at < s.len() && s[at] == '0' {
+        radix = 8
+        if at + 1 < s.len() && (s[at + 1] == 'x' || s[at + 1] == 'X') {
+            radix = 16
+            at += 2
+        }
+    }
+    let value: Option<u64> = try std.bytes.parse_u64(s, radix, mut at)
+    let .Some(n) = value else { fail DecodeError { kind: .InvalidControl, line } }
+    // Negative codes name font-private glyphs. FIGlet reserves -1.
+    if negative {
+        if n < 2 || n > 0x7fffffff { fail DecodeError { kind: .InvalidControl, line } }
+        return -n.to_i32()
+    }
+    if n > 0x10ffff && (n < 0x300000 || n > 0x7dffff) { fail DecodeError { kind: .InvalidControl, line } }
+    n.to_i32()
+}
+
+priv fn control_char(s: [u8], mut at: u64, line: u64) -> i32 fails { DecodeError } {
+    if at == s.len() || std.text.is_ascii_space(s[at]) { fail DecodeError { kind: .InvalidControl, line } }
+    let b = s[at]
+    at += 1
+    if b != '\\' { return b.to_i32() }
+    if at == s.len() { fail DecodeError { kind: .InvalidControl, line } }
+    if s[at] == '-' || std.text.is_ascii_digit(s[at]) { return control_number(s, mut at, line)? }
+    let esc = s[at]
+    at += 1
+    match esc {
+        ' ' | '\\' => esc.to_i32(),
+        'a' => 7, 'b' => 8, 'e' => 27, 'f' => 12,
+        'n' => 10, 'r' => 13, 't' => 9, 'v' => 11,
+        _ => fail DecodeError { kind: .InvalidControl, line },
+    }
+}
+
+priv fn control_range(s: [u8], mut at: u64, line: u64, translate: bool) -> (i32, i32) fails { DecodeError } {
+    let first = if translate { control_char(s, mut at, line)? } else { control_number(s, mut at, line)? }
+    let last = first
+    if translate && at < s.len() && s[at] == '-' {
+        at += 1
+        last = control_char(s, mut at, line)?
+    }
+    if last < first || (first < 0 && last >= 0) || (first <= 0xdfff && last >= 0xd800) {
+        fail DecodeError { kind: .InvalidControl, line }
+    }
+    (first, last - first + 1)
+}
+
+priv fn read_mapping(s: [u8], line: u64, mut table: Vec<Mapping>, mut count: u64) fails { DecodeError } {
+    let at = 0u64
+    let translate = s[0] == 't'
+    if translate {
+        at = 1
+        control_separator(s, mut at, line)?
+    }
+    let (source, size) = control_range(s, mut at, line, translate)?
+    control_separator(s, mut at, line)?
+    let (target, length) = control_range(s, mut at, line, translate)?
+    // The rest of the line after whitespace may name the mapped character.
+    if length != size || target + length - 1 > 0x10ffff || (at < s.len() && !std.text.is_ascii_space(s[at])) {
+        fail DecodeError { kind: .InvalidControl, line }
+    }
+    count += size.to_u64()
+    if count > MAX_MAPPINGS { fail DecodeError { kind: .ControlLimit, line } }
+    let style = Style {}
+    for i in 0i32..size {
+        let to = target + i
+        // Keep identity mappings in standard character tables, but never allow
+        // a control file to create an escape, C1 introducer or bidi override.
+        if source != target && to >= 0 && to != 9 && to != 10 &&
+           skip_control(std.text.from_scalar(to.to_u32()), 0, false, mut style) != 0 {
+            fail DecodeError { kind: .UnsafeControl, line }
+        }
+        table.push(Mapping { source: source + i, target: to })
+    }
+}
+
+// Stateful FIGlet modes produce font codes. A user-supplied mapping must
+// explicitly translate non-Unicode codes, even when their numeric value
+// happens to name a valid but unrelated Unicode scalar.
+@derive(Copy)
+priv enum LegacyMode { Off, Hz, ShiftJis, Dbcs, Iso2022 }
+
+@derive(Copy)
+priv enum GraphicSize { Unset, Small, Large, Double }
+
+@derive(Copy)
+priv struct GraphicSet { size: GraphicSize = .Unset, tag: i32 = 0 }
+
+@derive(Copy)
+priv struct Legacy {
+    mode: LegacyMode = .Off
+    double: bool = false
+    sets: [GraphicSet; 4] = [
+        GraphicSet { size: .Small, tag: 66 }, GraphicSet { size: .Large, tag: 65 },
+        GraphicSet {}, GraphicSet {},
+    ]
+    left: u8 = 0
+    right: u8 = 1
+    once: Option<u8> = .None
+}
+
+priv fn graphic_command(s: [u8], line: u64, mut state: Legacy) fails { DecodeError } {
+    let bad = DecodeError { kind: .InvalidControl, line }
+    let at = 1u64
+    control_spaces(s, mut at)
+    if at == s.len() { fail bad }
+    let selector = std.text.ascii_lower(s[at])
+    at += 1
+    control_spaces(s, mut at)
+    if selector == 'r' || selector == 'l' {
+        if at == s.len() || s[at] < '0' || s[at] > '3' { fail bad }
+        let index = s[at] - '0'
+        if selector == 'r' { state.right = index } else { state.left = index }
+        at += 1
+    } else {
+        if selector < '0' || selector > '3' { fail bad }
+        let index = (selector - '0').to_u64()
+        let size: GraphicSize = if s[at..].starts_with("94x94") { at += 5; .Double }
+            else if s[at..].starts_with("94") { at += 2; .Small }
+            else if index != 0 && s[at..].starts_with("96") { at += 2; .Large }
+            else { fail bad }
+        control_spaces(s, mut at)
+        let tag = if at == s.len() || s[at] == '#' { 0i32 } else { control_char(s, mut at, line)? }
+        if tag != 0 && (tag < 48 || tag > 125) { fail bad }
+        state.sets[index] = GraphicSet { size, tag }
+    }
+    control_spaces(s, mut at)
+    if at != s.len() && s[at] != '#' { fail bad }
+    state.mode = .Iso2022
+}
+
+priv fn legacy_byte(src: [u8], mut at: u64) -> u8 fails { DecodeError } {
+    if at == src.len() { fail DecodeError { kind: .InvalidEncoding } }
+    let byte = src[at]
+    at += 1
+    byte
+}
+
+priv fn iso_escape(src: [u8], mut at: u64, mut state: Legacy) fails { DecodeError } {
+    let b = legacy_byte(src, mut at)?
+    if b == 'n' || b == 'o' { state.left = if b == 'n' { 2 } else { 3 }; return }
+    if b == 'N' || b == 'O' { state.once = .Some(if b == 'N' { 2 } else { 3 }); return }
+    if b >= '|' && b <= '~' { state.right = '~' - b + 1; return }
+    let size: GraphicSize = .Small
+    let slot = 0u64
+    if b == 36 {
+        size = .Double
+        b = legacy_byte(src, mut at)?
+        if b >= '(' && b <= '+' {
+            slot = (b - '(').to_u64()
+            b = legacy_byte(src, mut at)?
+        }
+    } else if b >= '(' && b <= '+' {
+        slot = (b - '(').to_u64()
+        b = legacy_byte(src, mut at)?
+    } else if b >= '-' && b <= '/' {
+        slot = (b - '-').to_u64() + 1
+        size = .Large
+        b = legacy_byte(src, mut at)?
+    } else { fail DecodeError { kind: .InvalidEncoding } }
+    if b < 48 || b > 125 { fail DecodeError { kind: .InvalidEncoding } }
+    state.sets[slot] = GraphicSet { size, tag: b.to_i32() }
+}
+
+priv fn iso_code(b: u8, src: [u8], mut at: u64, mut state: Legacy) -> Option<i32> fails { DecodeError } {
+    if b == 27 { iso_escape(src, mut at, mut state)?; return .None }
+    if b == 14 || b == 15 { state.left = if b == 14 { 1 } else { 0 }; return .None }
+    if b == 142 || b == 143 { state.once = .Some(if b == 142 { 2 } else { 3 }); return .None }
+    if b <= 32 { return .Some(b.to_i32()) }
+    if b >= 127 && b < 160 { fail DecodeError { kind: .InvalidEncoding } }
+    let right = b >= 160
+    let slot = state.once ?? (if right { state.right } else { state.left })
+    state.once = .None
+    let set = state.sets[slot.to_u64()]
+    let low = (b & 127).to_i32()
+    let tag = set.tag * 65536
+    if set.size is .Large {
+        return .Some((if set.tag == 65 { 0 } else { tag }) + low + 128)
+    }
+    if set.size is .Unset || low < 33 || low > 126 { fail DecodeError { kind: .InvalidEncoding } }
+    if set.size is .Double {
+        let trail = legacy_byte(src, mut at)?
+        let second = (trail & 127).to_i32()
+        if (trail >= 160) != right || second < 33 || second > 126 { fail DecodeError { kind: .InvalidEncoding } }
+        return .Some(tag + low * 256 + second)
+    }
+    .Some((if set.tag == 66 { 0 } else { tag }) + low)
+}
+
+priv fn legacy_code(src: [u8], mut at: u64, mut state: Legacy) -> Option<i32> fails { DecodeError } {
+    let first = legacy_byte(src, mut at)?
+    let bad = DecodeError { kind: .InvalidEncoding }
+    if state.mode is .Iso2022 { return iso_code(first, src, mut at, mut state)? }
+    if first == 27 { fail bad }
+    if state.mode is .Hz {
+        if first == '~' {
+            let marker = legacy_byte(src, mut at)?
+            if marker == '{' && !state.double { state.double = true; return .None }
+            if marker == '}' && state.double { state.double = false; return .None }
+            if marker == '~' { return .Some(126) }
+            if marker == '\n' { return .None }
+            if marker == '\r' && legacy_byte(src, mut at)? == '\n' { return .None }
+            fail bad
+        }
+        if first >= 128 { fail bad }
+        if !state.double { return .Some(first.to_i32()) }
+        let second = legacy_byte(src, mut at)?
+        if first < 33 || first > 126 || second < 33 || second > 126 { fail bad }
+        return .Some(first.to_i32() * 256 + second.to_i32())
+    }
+    if first < 128 { return .Some(first.to_i32()) }
+    if state.mode is .ShiftJis && first >= 0xa1 && first <= 0xdf { return .Some(first.to_i32()) }
+    let second = legacy_byte(src, mut at)?
+    if state.mode is .ShiftJis && !(((first >= 0x81 && first <= 0x9f) || (first >= 0xe0 && first <= 0xef))
+        && second >= 0x40 && second <= 0xfc && second != 0x7f) { fail bad }
+    .Some(first.to_i32() * 256 + second.to_i32())
+}
+
+priv fn translate_code(original: i32, stages: [Vec<Mapping>]) -> Option<i32> {
+    let code = original
+    let matched = false
+    for stage in stages {
+        let i = stage.view_of().partition_point { pair => pair.source < code }
+        if i < stage.len() && stage[i].source == code {
+            code = stage[i].target
+            matched = true
+        }
+    }
+    if matched { .Some(code) } else { .None }
+}
+
+priv fn decode_legacy(input: [u8], mut state: Legacy, stages: [Vec<Mapping>]) -> str fails { DecodeError } {
+    let at = 0u64
+    let text = ""
+    while at < input.len() {
+        let .Some(key) = legacy_code(input, mut at, mut state)? else { continue }
+        let code = if translate_code(key, stages) is .Some(mapped) { mapped }
+            else if key > 255 { fail DecodeError { kind: .Unmapped } }
+            else if state.mode is .ShiftJis && key >= 0xa1 { key - 0xa1 + 0xff61 }
+            else { key }
+        if code < 0 { fail DecodeError { kind: .Unmapped } }
+        std.text.push_scalar(mut text, code.to_u32())
+        if text.len() > MAX_INPUT { fail DecodeError { kind: .InputLimit } }
+    }
+    if state.double || state.once.is_some() { fail DecodeError { kind: .InvalidEncoding } }
+    text
+}
+
+priv fn control_stages(control: [u8], mut encoding: Encoding, mut state: Legacy) -> Vec<Vec<Mapping>> fails { DecodeError } {
+    let stages: Vec<Vec<Mapping>> = []
+    let table: Vec<Mapping> = []
+    let next = 0u64
+    let count = 0u64
+    let line = 0u64
+    while next < control.len() {
+        line += 1
+        let at = next
+        while next < control.len() && control[next] != '\n' && control[next] != '\r' { next += 1 }
+        let end = next
+        if next < control.len() {
+            next += 1
+            if control[end] == '\r' && next < control.len() && control[next] == '\n' { next += 1 }
+        }
+        control_spaces(control[..end], mut at)
+        if at == end || control[at] == '#' { continue }
+        let s = control[at..end]
+        if line == 1 && std.bytes.eq(s, "flc2a") { continue }
+        if s[0] == 't' || s[0] == '-' || std.text.is_ascii_digit(s[0]) {
+            read_mapping(s, line, mut table, mut count)?
+        } else if s[0] == 'g' {
+            graphic_command(s, line, mut state)?
+        } else if s.len() == 1 || std.text.is_ascii_space(s[1]) {
+            match s[0] {
+                'u' => { encoding = .Utf8; state.mode = .Off },
+                'h' => { state.mode = .Hz },
+                'j' => { state.mode = .ShiftJis },
+                'b' => { state.mode = .Dbcs },
+                'f' => {
+                    if stages.len() + 1 >= MAX_STAGES { fail DecodeError { kind: .ControlLimit, line } }
+                    stages.push(move table)
+                    table = []
+                },
+                _ => fail DecodeError { kind: .UnsupportedControl, line },
+            }
+        } else { fail DecodeError { kind: .UnsupportedControl, line } }
+    }
+    if !table.is_empty() { stages.push(move table) }
+    // A stable sort keeps the first matching rule first, including overlaps.
+    for stage in mut stages { stage.sort_by_key { pair => pair.source } }
+    stages
+}
+
+/// Compiled FIGlet rules. One decoder can process several independent inputs.
+pub struct TextDecoder {
+    priv mode: Encoding
+    priv initial: Legacy
+    priv stages: Vec<Vec<Mapping>>
+}
+
+pub fn TextDecoder.new(encoding: Encoding, control: [u8] = b"") -> TextDecoder fails { DecodeError } {
+    if control.len() > MAX_CONTROL { fail DecodeError { kind: .ControlLimit } }
+    let mode = encoding
+    let initial = Legacy {}
+    let stages = control_stages(control, mut mode, mut initial)?
+    TextDecoder { mode, initial, stages }
+}
+
+pub fn TextDecoder.is_utf8(decoder: TextDecoder) -> bool {
+    decoder.mode is .Utf8 && decoder.initial.mode is .Off
+}
+
+/// Decode raw input for layout. The optional uncompressed FIGlet control file
+/// uses Latin-1 literals and Unicode numeric codes. Render the returned text
+/// with Glyphbolt to handle existing terminal controls and requested colours.
+pub fn decode_text(input: [u8], encoding: Encoding, control: [u8] = b"") -> str fails { DecodeError } {
+    TextDecoder.new(encoding, control)?.decode(input)?
+}
+
+pub fn TextDecoder.decode(decoder: TextDecoder, input: [u8]) -> str fails { DecodeError } {
+    if input.len() > MAX_INPUT { fail DecodeError { kind: .InputLimit } }
+    let mode = decoder.mode
+    let state = decoder.initial
+    let stages = decoder.stages.view_of()
+    if !(state.mode is .Off) { return decode_legacy(input, mut state, stages)? }
+    let text = decode_bytes(input, mode)?
+    if stages.is_empty() { return text }
+    let out = ""
+    let style = Style {}
+    let at = 0u64
+    while at < text.len() {
+        let scalar = std.text.decode_char(text, at)
+        let original = scalar.c.to_i32()
+        let code = translate_code(original, stages) ?? original
+        // Keep complete SGR candidates for the renderer. Drop other escapes
+        // whole so a remapped character cannot complete a malformed prefix.
+        // An explicit Latin-1 byte table can assign glyphs to the C1 range.
+        let c1 = scalar.c >= 0x80 && scalar.c <= 0x9f
+        if scalar.c == 27 || (c1 && (mode is .Utf8 || code == original)) {
+            let end = skip_control(text, at, false, mut style)
+            let csi = scalar.c == 0x9b || (scalar.c == 27 && at + 1 < text.len() && text.byte(at + 1) == '[')
+            if csi && text.byte(end - 1) == 'm' {
+                if end - at > MAX_INPUT - out.len() { fail DecodeError { kind: .InputLimit } }
+                out.push(text[at..end])
+            }
+            at = end
+        } else {
+            if code < 0 { fail DecodeError { kind: .Unmapped } }
+            std.text.push_scalar(mut out, code.to_u32())
+            if out.len() > MAX_INPUT { fail DecodeError { kind: .InputLimit } }
+            at += scalar.len
+        }
+    }
+    out
+}

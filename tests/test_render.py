@@ -9,6 +9,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import unittest
@@ -75,6 +76,74 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(self.both("text", "--", "--json-errors"), b"--json-errors\n")
         self.assertEqual(self.both("text", "--ascii", "a界é"), b"a??\n")
         self.assertEqual(self.both("banner", "界"), self.both("banner", "?"))
+
+    def test_paragraphs_and_blank_artwork_rows(self):
+        data = b"\n   \nOne \r\n\tTwo\n\n\nThree\n\n"
+        self.assertEqual(self.both("text", "--paragraphs", "--blank-lines", "squeeze", data=data),
+                         b"One Two\n\nThree\n")
+        for width in ("40", "80", "160"):
+            for font in ((), ("--font", "examples/keycaps.tlf", "--vertical", "full")):
+                args = ("banner", "--width", width, *font)
+                single = self.both(*args, "One Two")
+                last = self.both(*args, "Three")
+                self.assertEqual(self.both(*args, "--paragraphs", "--blank-lines", "squeeze", data=data),
+                                 single + b"\n" + last)
+                self.assertEqual(self.both(*args, "--paragraphs", "--blank-lines", "trim",
+                                           data=b"\nOne\nTwo\n\n"), single)
+        self.error(2, "invalid_arguments", "text", "x", "--blank-lines", "bad")
+
+    def test_input_encodings_and_file_protection(self):
+        self.assertEqual(self.both("text", "--encoding", "latin1", data=b"caf\xe9"), "café\n".encode())
+        self.assertEqual(self.both("text", "--encoding", "cp437", data=b"\xda\xc4\xbf"), "┌─┐\n".encode())
+        self.error(2, "invalid_input", "text", data=b"\xff")
+        self.error(2, "invalid_arguments", "text", "--encoding", "cp437", "text")
+        self.error(2, "invalid_arguments", "text", "--encoding", "auto")
+        with tempfile.TemporaryDirectory() as folder:
+            table = Path(folder) / "mapped rules.flc"
+            alias = table.with_name("alias")
+            source = table.with_name("name.txt")
+            self.error(1, "control_error", "text", "--control", table, "a")
+            rules = b"flc2a\nt a-z A-Z\nf\n0xe9 69\n"
+            table.write_bytes(rules)
+            os.link(table, alias)
+            source.write_bytes(b"caf\xe9")
+            self.assertEqual(self.both("text", "--control", table, "café"), b"CAFE\n")
+            args = ("banner", "--control", table, "--encoding", "latin1", "--input", source)
+            self.assertEqual(self.both(*args), self.both("banner", "CAFE"))
+            for dest in (table, alias):
+                self.error(1, "output_error", *args, "--output", dest, "--overwrite")
+                self.assertEqual(table.read_bytes(), rules)
+            for bad in (b"t z-a a-z", b"65 27", b"#" * 262145):
+                table.write_bytes(bad)
+                self.error(2, "invalid_control", "text", "--control", table, "A")
+            table.write_bytes(b"# never echo this payload\n\x1b]52;c;test\x07")
+            with subprocess.Popen(["./gbolt", "text", "--json-errors", "--control", table],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                try:
+                    self.assertEqual(proc.wait(timeout=3), 2)  # stdin is open and has no data
+                    self.assertEqual(proc.stdout.read(), b"")
+                    err = json.loads(proc.stderr.read())
+                    self.assertEqual(err["code"], "invalid_control")
+                    self.assertIn("line 2", err["message"])
+                    self.assertNotIn("\x1b", err["message"])
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+
+    def test_generated_figlet_tables(self):
+        with tempfile.TemporaryDirectory() as folder:
+            table = Path(folder) / "encoding.flc"
+            for encoding, value, bad in (("hz", "A~中国", b"~{V"),
+                                         ("shift-jis", "B日本ｱ", b"\x93"),
+                                         ("iso-2022-jp", "C日本¥", b"\x1b$B!")):
+                with self.subTest(encoding=encoding):
+                    rules = subprocess.check_output([sys.executable, "tools/make_control.py", encoding], timeout=5)
+                    self.assertLessEqual(len(rules), 262144)
+                    table.write_bytes(rules)
+                    self.assertEqual(self.both("text", "--control", table, data=value.encode(encoding)),
+                                     (value + "\n").encode())
+                    self.error(2, "invalid_input", "text", "--control", table, data=bad)
+                    self.error(2, "invalid_arguments", "text", "--control", table, value)
 
     def test_file_stdin_and_unsafe_destinations(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -227,6 +296,8 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions banner --direction) == *" rtl "* ]] || exit 9
             [[ $(suggestions text) != *" --font "* ]] || exit 10
             [[ $(suggestions fonts preview demo.tlf) == *" --sample "* ]] || exit 11
+            [[ $(suggestions banner --encoding) == *" cp437 "* ]] || exit 12
+            [[ $(suggestions text --blank-lines) == *" squeeze "* ]] || exit 13
         '''
         for path in {shutil.which("bash"), "/bin/bash"}:
             if path and Path(path).is_file():
@@ -247,5 +318,7 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions banner --horizontal) == *" smush "* ]] || exit 7
                 [[ $(suggestions text) != *" --font "* ]] || exit 8
                 [[ $(suggestions fonts install demo.tlf) == *" --to "* ]] || exit 9
+                [[ $(suggestions banner --encoding) == *" latin1 "* ]] || exit 10
+                [[ $(suggestions text --blank-lines) == *" trim "* ]] || exit 11
             '''
             subprocess.run(["zsh", "-f", "-c", zsh], check=True, timeout=5)

@@ -52,10 +52,16 @@ collision. The smush mode uses the font's own rules.
         return "Usage: glyphbolt $name [OPTIONS] [--] [TEXT]
        gbolt $name [OPTIONS] [--] [TEXT]
 
-Supply one quoted argument, a UTF-8 file or a pipe (up to 1 MiB).
-Use -- before a literal starting with -. No prompts. Output ends in LF.
+Supply one UTF-8 argument, a file or a pipe. Limit: 1 MiB before and after
+decoding. Use -- before literal text starting with -. No prompts.
 $font_help
   --input FILE       Read a regular file instead of stdin.
+  --encoding MODE    File or pipe input: utf8 (default), latin1 or cp437.
+  --control FILE     Apply an uncompressed FIGlet .flc table (256 KiB max).
+                     Encoding commands in the table override --encoding.
+  --paragraphs       Join nonblank lines with a space before wrapping.
+  --blank-lines MODE keep (default), trim outer rows or squeeze internal
+                     gaps to one row and trim. Applies before positioning.
   --output FILE      Save instead of writing to stdout. Default: create only.
   --overwrite        Allow replacement of a different regular file.
   --width N          Canvas columns 1..4096 (stdout terminal width or 80).
@@ -82,6 +88,7 @@ Exit: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout error.
 
 Examples:
   printf 'Glyphbolt\\n' | gbolt $name --width 80 --no-colour
+  printf 'Line\\nbreak\\n' | gbolt $name --paragraphs --blank-lines trim
   glyphbolt $name 'Hello!' --text-anchor n --output art.txt
 "
     }
@@ -108,7 +115,7 @@ Exit codes: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout erro
 }
 
 priv fn completions(shell: str) -> str fails { Usage } {
-    let flags = "--input --output --overwrite --width --height --wrap --tab-width --text-anchor --canvas-anchor --viewport --ignore-terminal --ascii --colour --no-colour --preserve-colour --fg --bg --json-errors --help"
+    let flags = "--input --encoding --control --paragraphs --blank-lines --output --overwrite --width --height --wrap --tab-width --text-anchor --canvas-anchor --viewport --ignore-terminal --ascii --colour --no-colour --preserve-colour --fg --bg --json-errors --help"
     let banner = "$flags --font --font-entry --direction --horizontal --vertical --show-hardblank"
     let actions = "list inspect preview validate install"
     let commands = "text banner fonts completions --help --version --json-errors"
@@ -131,12 +138,14 @@ priv fn completions(shell: str) -> str fails { Usage } {
         esac
     done
     case \"$${COMP_WORDS[COMP_CWORD-1]}\" in
-        --input|--output|--font|--to|install|list|inspect|validate|preview)
+        --input|--control|--output|--font|--to|install|list|inspect|validate|preview)
             while IFS= read -r file; do COMPREPLY+=(\"$$file\"); done < <(compgen -f -- \"$$cur\")
             return ;;
         --width|--height|--tab-width|--viewport|--font-entry|--sample|--|bash|zsh) return ;;
         --direction) words='font ltr rtl' ;;
         --horizontal|--vertical) words='font full fit smush' ;;
+        --encoding) words='utf8 latin1 cp437' ;;
+        --blank-lines) words='keep trim squeeze' ;;
         --wrap) words='word char none' ;;
         --colour) words='auto none 256 rgb' ;;
         --fg|--bg) words='$colours' ;;
@@ -166,10 +175,12 @@ _glyphbolt() {
         esac
     done
     case $$words[CURRENT-1] in
-        --input|--output|--font|--to|install|list|inspect|validate|preview) _files; return ;;
+        --input|--control|--output|--font|--to|install|list|inspect|validate|preview) _files; return ;;
         --width|--height|--tab-width|--viewport|--font-entry|--sample|--|bash|zsh) return ;;
         --direction) choices=(font ltr rtl) ;;
         --horizontal|--vertical) choices=(font full fit smush) ;;
+        --encoding) choices=(utf8 latin1 cp437) ;;
+        --blank-lines) choices=(keep trim squeeze) ;;
         --wrap) choices=(word char none) ;;
         --colour) choices=(auto none 256 rgb) ;;
         --fg|--bg) choices=($colours) ;;
