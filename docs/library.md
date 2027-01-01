@@ -1,0 +1,62 @@
+# Blood library
+
+[Build Glyphbolt](../README.md#get-started) first. Run the examples from the repository root.
+
+Use `glyphbolt.decode_text(bytes, .Utf8, rules)?` before layout to apply a control file. For repeated calls, compile it once with `glyphbolt.TextDecoder.new(.Utf8, rules)?`. Each `decoder.decode(bytes)?` starts with a fresh shift state. Use the renderer to filter terminal sequences before display. Set `paragraphs: true` or `blank_lines: .Trim` or `.Squeeze` in the render options.
+
+The [library](../lib) has no host capabilities. Call `glyphbolt.render` to get text or `glyphbolt.layout` to inspect the grid. Coordinates start at zero. The two columns of a wide glyph refer to the same cell. Out-of-bounds lookups return `None`.
+
+```blood
+let art = glyphbolt.render("Glyphbolt", font: .Banner, width: 80)?
+let grid = glyphbolt.layout("界", width: 2)?
+assert grid.width() == 2
+assert grid.cell(2, 0).is_none()
+```
+
+Use `glyphbolt.parse_figfont(source)?` for an in-memory font. Pass the result to `glyphbolt.render_figfont(text, font, options)?` or `glyphbolt.layout_figfont(text, font, options)?`. An optional `FigOptions` argument controls spacing, direction and hardblanks. `glyphbolt.read_font_zip(bytes)?` checks and expands a pack into names and UTF-8 source strings. Parse each source before use. For name discovery alone, call `glyphbolt.list_font_zip(bytes)?`.
+
+Transform a grid with `grid.filtered([.Crop, .Rotate(2), .Rainbow, .Border(false)])?`. This consumes the grid and returns a new one. The [filter API](../lib/filters.blood) counts clockwise eighth-turns. Use `.Border(true)` for ASCII. Call `grid.fit_width()` first to discard unused right padding while keeping indentation and blank rows. Filters preserve viewport offsets. Call `grid.in_viewport(80, 24, .Centre)?` after filtering to recalculate them.
+
+Use [`Canvas.new()`](../lib/canvas.blood) to draw directly or [`Drawing.new()`](../lib/drawing.blood) to execute one instruction at a time. `execute` returns an optional inspection record. Pass `true` to `grid` for ASCII. The snapshot starts at the top-left of the current bounds.
+
+```blood
+let drawing = glyphbolt.Drawing.new()
+let _ = drawing.execute("rect 0 0 9 3")?
+let _ = drawing.execute("text 2 1 e Hello")?
+assert drawing.grid(true)?.to_text(.Plain) == "+-------+\n| Hello |\n+-------+\n"
+```
+
+Decode image bytes with [`decode_image`](../lib/image_decode.blood) or use `decode_tga` for a known footerless TGA. Use `decode_image(bytes, false)` to ignore JPEG orientation. You can also supply a `PixelImage` with width and height in pixels and a row-major vector of straight RGBA8 bytes. The [sampler](../lib/image_grid.blood) checks the buffer before use and returns a grid. The library defaults to 80 columns, an ASCII ramp and no colour. Set the palette before generating a coloured grid.
+
+```blood
+let pixels = glyphbolt.decode_image(bytes)?
+let plain = pixels.to_grid(width: 80)?.to_text(.Plain)
+let colour = pixels.to_grid(width: 80, symbols: .Half, palette: .Rgb)?.to_text(.Indexed)
+let edges = pixels.to_grid(width: 72, symbols: .Braille, outline: .Hysteresis { low: 12, high: 32 })?.to_text(.Plain)
+let dots = pixels.to_grid(width: 80, dither: .Noise(42), auto_contrast: true)?.to_text(.Plain)
+```
+
+## Reusing fonts and rendering asynchronously
+
+Keep a `FontCache` in a long-running program. Pass the result of `read_font_zip` to `preload`, or supply named strings. This example assumes `source` contains the [Keycaps font](../examples/keycaps.tlf). The caller grants `.Scheduler` for the worker pool.
+
+```blood
+let cache = glyphbolt.FontCache.new()
+cache.preload([glyphbolt.ArchivedFont { name: "keycaps", source }])?
+if cache.get("keycaps") is .Some(font) {
+    let opts = glyphbolt.Options { width: 40 }
+    let direct = glyphbolt.render_figfont("Bolt", font, opts)?
+    provide { std.tasks.PoolTasks } {
+        glyphbolt.render_figfont_async("Bolt", font, opts, .{}) { move task =>
+            // Other work can run here before joining.
+            assert task.join()? == direct
+        }
+    }
+}
+assert cache.evict("keycaps")
+cache.clear()
+```
+
+Keys are case-sensitive and use 1–255 bytes. A cache holds at most 32 fonts, 4 MiB of source data by input size and 262,144 decoded glyph and comment rows. It retains parsed fonts only. Decoded fonts can use more memory than their source. A failed batch leaves existing entries intact. Errors identify the zero-based input index and distinguish the font, source and row limits. Evict a key before reusing it. Lookups borrow the font for the render.
+
+`render_async` has the same task interface for normal text and the built-in banner. Join the task or call `std.tasks.Task.cancel(move task)` inside the callback. A join returns the synchronous result or error. The task cannot escape its scope. Cancellation can still wait for CPU work to finish. A single short banner typically costs less to render synchronously. The CLI stays synchronous and does not create a cache or worker pool.

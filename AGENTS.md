@@ -1,8 +1,8 @@
 # Glyphbolt
 
-Glyphbolt is an [MIT-licensed](LICENSE) terminal art toolkit planned for [Blood](https://github.com/anomalyco/blood). The aim is to render text, images, animation and diagrams with high visual quality, fast startup and low memory use.
+Glyphbolt is an [MIT-licensed](LICENSE) terminal art toolkit written in [Blood](https://github.com/anomalyco/blood). The aim is to render text, images, animation and diagrams with high visual quality, fast startup and low memory use.
 
-Start with the [feature comparison](README.md#feature-comparison). Follow the [roadmap](ROADMAP.md). Keep host access in the CLI and the library independent of the terminal.
+Start with the [feature comparison](COMPARISON.md). Follow the [roadmap](ROADMAP.md). Keep host access in the CLI and the library independent of the terminal.
 
 ## What makes Glyphbolt special?
 
@@ -33,10 +33,10 @@ Keep the renderer usable from a Blood program without starting a subprocess or t
 
 ## Before you start
 
-- Find the user-visible behaviour in the README. Decide what input, output and failure case will demonstrate it. The comparison records capabilities. It does not set implementation order.
+- Find the user-visible behaviour in the README and linked guides. Decide what input, output and failure case will demonstrate it. The comparison records capabilities. It does not set implementation order.
 - Follow the request. Keep the change focused and preserve unrelated behaviour. Prefer a better default or a simpler algorithm before adding a flag.
 - Inspect the current worktree with `git status --short`. Preserve local edits. Keep reference clones, benchmark runs and scratch files in temporary storage.
-- When investigating another tool, check its pinned revision in [Sources](README.md#sources). Distinguish released behaviour from development builds, optional dependencies and browser-only features.
+- When investigating another tool, check its pinned revision in [Sources](COMPARISON.md#sources). Distinguish released behaviour from development builds, optional dependencies and browser-only features.
 
 ## Working locally
 
@@ -94,7 +94,7 @@ For performance-sensitive work, compare the baseline and change on the same mach
 
 ## Documentation and pull requests
 
-- Update the README comparison when behaviour changes. Mark ✓ only after verifying the capability. Use ◐ for a limited implementation and explain the limit. Keep ✗ for absent support and ? for unresolved evidence.
+- Update the feature comparison when behaviour changes. Mark ✓ only after verifying the capability. Use ◐ for a limited implementation and explain the limit. Keep ✗ for absent support and ? for unresolved evidence.
 - Preserve one row per distinct capability. Update the source link and date when rechecking a different upstream revision. Keep proposed commands clearly identified until they work.
 - Open a pull request only when asked. Summarise the user-visible change, what you verified and any regressions or gaps. Include safe visual evidence and comparable measurements when relevant.
 - Keep durable guidance here. Remove stale instructions when the project changes.
