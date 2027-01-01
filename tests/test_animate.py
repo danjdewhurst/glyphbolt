@@ -375,8 +375,8 @@ class TerminalAnimationTests(unittest.TestCase):
         self.assertTrue(out.endswith(b"Bolt" + RESTORE + b"\r\n"))
 
     def test_signal_while_unblocking_writer(self):
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            status, out, err = self.terminal("./glyphbolt", "Bolt", "--continuous", "--fps", "30",
+        for sig, flags in ((signal.SIGINT, ("--frames", "1")), (signal.SIGTERM, ("--continuous",))):
+            status, out, err = self.terminal("./glyphbolt", "Bolt", *flags, "--fps", "30",
                                              "--alternate-screen", action=sig, stall=0.15)
             self.assertIn(status, (-sig, 128 + sig))
             self.assertEqual(err, b"")

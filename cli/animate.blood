@@ -106,10 +106,11 @@ priv fn display_frames(mut movie: glyphbolt.Animation, mode: glyphbolt.ColourMod
                 // Stop before a smaller terminal can wrap a line and make
                 // relative cursor movement overwrite unrelated rows.
                 if !fits_terminal(cols, rows) { return .TooSmall }
+                let write_start = clock.elapsed_ns()
                 if std.os.term_exit_write_bounded(1, bytes, FRAME_WRITE_MS) != 0 { return .WriteFailed }
-                // Keep absolute deadlines for small timing errors. If we
-                // missed a whole frame, resume at the requested cadence.
-                if clock.elapsed_ns() / 1000 >= due_us - epoch_us + frame.duration_us {
+                // Reset after a long write stall. Keep absolute deadlines
+                // when rendering alone cannot sustain the requested rate.
+                if clock.elapsed_ns() - write_start >= std.num.max(250_000, frame.duration_us) * 1000 {
                     clock = std.time.Timer.start()
                     epoch_us = start_us
                 }
