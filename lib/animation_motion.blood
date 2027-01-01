@@ -1,0 +1,110 @@
+namespace glyphbolt
+
+@derive(Copy, Eq)
+pub enum Easing { Hold, Linear, InQuad, OutQuad, InOutQuad, Smooth }
+
+@derive(Copy, Eq)
+pub enum Curve { Line, Quadratic { control: Point }, Cubic { a: Point, b: Point } }
+
+/// Absolute coordinates. The easing applies on the way to this waypoint.
+pub struct Waypoint {
+    pub frame: u64
+    pub to: Point
+    pub curve: Curve = .Line
+    pub ease: Easing = .Linear
+}
+
+// Evaluate easing as a fraction so half-cell ties stay exact. Rounding
+// 5/6 to 0.833333 first would turn 212.5 on a white fade into 212.
+@derive(Copy)
+priv struct Phase { at: i64, span: i64 }
+
+// A weighted line fits in i64 even at the coordinate limit. At these
+// denominators the quadratic and cubic numerators are exact in f64 too
+// (65536 × denominator^degree fits in the 53-bit significand).
+priv const LINE_SPAN: i64 = 100_000_000_000_000
+priv const QUADRATIC_SPAN: i64 = 370_000
+priv const CUBIC_SPAN: i64 = 5_000
+
+priv fn eased(elapsed: u64, span: u64, ease: Easing, curve: Curve = .Line) -> Phase {
+    let n = elapsed.to_i64()
+    let d = span.to_i64()
+    let rest = d - n
+    let (at, total) = match ease {
+        .Hold => (0i64, 1i64),
+        .Linear => (n, d),
+        .InQuad => (n * n, d * d),
+        .OutQuad => (d * d - rest * rest, d * d),
+        .InOutQuad => (if n * 2 < d { 2 * n * n } else { d * d - 2 * rest * rest }, d * d),
+        .Smooth => (n * n * (3 * d - 2 * n), d * d * d),
+    }
+    let limit = match curve { .Line => LINE_SPAN, .Quadratic(_) => QUADRATIC_SPAN, .Cubic { .. } => CUBIC_SPAN }
+    if total <= limit { return Phase { at, span: total } }
+    // Cancel common factors to preserve exact ties even on long paths.
+    let a = at
+    let b = total
+    while a != 0 {
+        let remainder = b % a
+        b = a
+        a = remainder
+    }
+    if !(curve is .Line) || total / b <= LINE_SPAN { return Phase { at: at / b, span: total / b } }
+    // Smooth easing can produce denominators up to 10^18. Bound the
+    // products used by integer line and colour interpolation.
+    let scale = (total + LINE_SPAN - 1) / LINE_SPAN
+    Phase { at: (at + scale / 2) / scale, span: (total + scale / 2) / scale }
+}
+
+priv fn line_cell(a: i64, b: i64, t: Phase) -> i64 {
+    let v = a * (t.span - t.at) + b * t.at
+    if v < 0 { (v - t.span / 2) / t.span } else { (v + t.span / 2) / t.span }
+}
+
+// Evaluate the Bernstein polynomial with the common denominator intact.
+// Dividing at each control point can move a glyph across a half-cell tie.
+priv fn curve_point(start: Point, key: Waypoint, t: Phase) -> Point {
+    let end = key.to
+    let u = (t.span - t.at).to_f64()
+    let v = t.at.to_f64()
+    let d = t.span.to_f64()
+    let (x, y, denom) = match key.curve {
+        .Quadratic(p) => {
+            let (l, m, r) = (u * u, 2.0 * u * v, v * v)
+            (l * start.x.to_f64() + m * p.x.to_f64() + r * end.x.to_f64(),
+             l * start.y.to_f64() + m * p.y.to_f64() + r * end.y.to_f64(), d * d)
+        },
+        .Cubic { a, b } => {
+            let (l, p, q, r) = (u * u * u, 3.0 * u * u * v, 3.0 * u * v * v, v * v * v)
+            (l * start.x.to_f64() + p * a.x.to_f64() + q * b.x.to_f64() + r * end.x.to_f64(),
+             l * start.y.to_f64() + p * a.y.to_f64() + q * b.y.to_f64() + r * end.y.to_f64(), d * d * d)
+        },
+        .Line => return Point { x: line_cell(start.x, end.x, t), y: line_cell(start.y, end.y, t) },
+    }
+    Point { x: std.f64.round(x / denom).to_i64(), y: std.f64.round(y / denom).to_i64() }
+}
+
+// Index of the first unreached waypoint. Snapshots never replay a prefix.
+priv fn next_waypoint(path: [Waypoint], frame: u64) -> u64 {
+    path.partition_point { key => key.frame <= frame }
+}
+
+priv fn actor_position(actor: Actor, frame: u64) -> Point {
+    let path: [Waypoint] = actor.track.path
+    let start = actor.track.start ?? actor.sprite.at
+    if path.is_empty() || frame <= actor.track.delay { return start }
+    let i = next_waypoint(path, frame)
+    if i == path.len() { return path[i - 1].to }
+    let origin = if i == 0 { start } else { path[i - 1].to }
+    let begin = if i == 0 { actor.track.delay } else { path[i - 1].frame }
+    let key: view Waypoint = path[i]
+    let t = eased(frame - begin, key.frame - begin, key.ease, key.curve)
+    curve_point(origin, key, t)
+}
+
+/// Sample the leading column and row, even if the glyph is hidden or
+/// outside the canvas. This does not move the clock or trigger callbacks.
+pub fn Animation.position(movie: Animation, id: u64, frame: u64) -> Point fails { AnimationError } {
+    if id >= movie.len() { fail .InvalidSprite }
+    if frame >= movie.options.frames { fail .InvalidFrame }
+    actor_position(movie.actors[id], frame)
+}

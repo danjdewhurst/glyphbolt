@@ -10,7 +10,7 @@ The overview compares shared features. The tables below compare tools within eac
 
 | Project | Main use | Standard input | Auto width | RGB | Animation | HTML export | Animated GIF export |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Glyphbolt** | Text, banners, drawings, images and diagrams | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| **Glyphbolt** | Text, banners, drawings, images, diagrams and animation | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
 | FIGlet.js | Text banners | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | pyfiglet | Text banners | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
 | FIGlet | Text banners | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
@@ -275,41 +275,43 @@ AIC supports background alpha for PNG and RGB backgrounds for GIF. When stdout i
 | Force ASCII drawing characters via CLI | ✓ | ✗ | ✓ | ✓ | ✗ |
 | Force xterm 256-colour output | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Preserve ANSI colours from input | ✓ | ✓ | ✗ | ✗ | ✗ |
-| Declare the terminal background colour for fades | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Choose gradient stops, step counts and direction | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Declare the terminal background colour for fades | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Choose gradient stops, step counts and direction | ✓ | ✓ | ✗ | ✗ | ✗ |
 
-Glyphbolt exposes these controls for static text and banners. Input colour support covers standard, bright, indexed and RGB foreground and background SGR with semicolon or colon separators.
+Glyphbolt supports layout and input colours for static text, banners and [text animation](docs/animation.md). Fades and gradients apply to animation. Input colour support covers standard, bright, indexed and RGB foreground and background SGR with semicolon or colon separators.
 
 ### Playback and effects
 
 | Feature | Glyphbolt | TTE | Mermaid | Drip | bloodflame |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| Change frame rate via CLI | ✗ | ✓ | ✗ | ✓ | ✗ |
-| Choose a random seed via CLI | ✗ | ✓ | ✗ | ✓ | ✗ |
-| Run continuously | ✗ | ✓ | ✗ | ✓ | ✓ |
-| Limit frame count via CLI | ✗ | ✗ | ✗ | ✓ | ✗ |
-| Render one mid-animation snapshot via the CLI | ✗ | ✗ | ✗ | ✓ | ✗ |
-| Animate inline without switching screens | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Animate in the alternate screen | ✗ | ✓ | ✗ | ✓ | ✓ |
+| Change frame rate via CLI | ✓ | ✓ | ✗ | ✓ | ✗ |
+| Choose a random seed via CLI | ✓ | ✓ | ✗ | ✓ | ✗ |
+| Run continuously | ✓ | ✓ | ✗ | ✓ | ✓ |
+| Limit frame count via CLI | ✓ | ✗ | ✗ | ✓ | ✗ |
+| Render one mid-animation snapshot via the CLI | ✓ | ✗ | ✗ | ✓ | ✗ |
+| Animate inline without switching screens | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Animate in the alternate screen | ✓ | ✓ | ✗ | ✓ | ✓ |
 | Select a random effect from an inclusion or exclusion list | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Repeat effects a set number of times | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Reuse the canvas for successive effects | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Hold the final frame | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Suppress the final newline | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Hold the final frame | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Suppress the final newline | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Use an interactive effect picker | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Edit text and step through frames interactively | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Generate shell completions | ✓ | ✓ | ✓ | ✗ | ✗ |
 | Load custom effect plugins | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Configure effects through generated CLI flags | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Iterate rendered frames from a library | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Animate characters along waypoints and curves | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Set movement easing | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Sequence symbol and colour changes in scenes | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Trigger callbacks on path and scene events | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Iterate rendered frames from a library | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Animate characters along waypoints and curves | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Set movement easing | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Sequence symbol and colour changes in scenes | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Trigger callbacks on path and scene events | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Save and replay terminal frame recordings | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Shuffle a directory of recordings | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Export animated WebP | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Animate arbitrary input text | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Animate arbitrary input text | ✓ | ✓ | ✗ | ✗ | ✗ |
+
+Glyphbolt plays `wipe` and `slide` inline or on the alternate screen. Loops and timed holds require an ANSI terminal. Redirected frames are finite and unpaced. The [Blood API](docs/animation.md#blood-library) exposes custom motion, scene keys and callbacks.
 
 Drip renders inline only for a single snapshot. Its banner text is fixed. Bloodflame seeds its simulation internally.
 
@@ -358,7 +360,7 @@ Drip renders inline only for a single snapshot. Its banner text is fixed. Bloodf
 | rings | ✗ | ✓ | ✗ | ✗ | ✗ |
 | scattered | ✗ | ✓ | ✗ | ✗ | ✗ |
 | slice | ✗ | ✓ | ✗ | ✗ | ✗ |
-| slide | ✗ | ✓ | ✗ | ✗ | ✗ |
+| slide | ✓ | ✓ | ✗ | ✗ | ✗ |
 | smoke | ✗ | ✓ | ✗ | ✗ | ✗ |
 | spotlights | ✗ | ✓ | ✗ | ✗ | ✗ |
 | spray | ✗ | ✓ | ✗ | ✗ | ✗ |
@@ -369,7 +371,7 @@ Drip renders inline only for a single snapshot. Its banner text is fixed. Bloodf
 | unstable | ✗ | ✓ | ✗ | ✗ | ✗ |
 | vhstape | ✗ | ✓ | ✗ | ✗ | ✗ |
 | waves | ✗ | ✓ | ✗ | ✗ | ✗ |
-| wipe | ✗ | ✓ | ✗ | ✗ | ✗ |
+| wipe | ✓ | ✓ | ✗ | ✗ | ✗ |
 
 </details>
 

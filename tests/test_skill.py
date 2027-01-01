@@ -11,8 +11,8 @@ class SkillTests(unittest.TestCase):
     def test_recipes(self):
         skill = Path("skills/glyphbolt/SKILL.md").read_text()
         recipes = re.findall(r"^```sh\n(.*?)^```$", skill, re.M | re.S)
-        self.assertEqual(len(recipes), 7)
-        banner, image, braille, colour, flowchart, sequence, entity = map(self.render, recipes)
+        self.assertEqual(len(recipes), 8)
+        banner, image, braille, colour, flowchart, sequence, entity, snapshot = map(self.render, recipes)
         self.assertEqual(banner, Path("benchmarks/banner.txt").read_bytes())
         self.assertEqual(image, Path("benchmarks/image.txt").read_bytes())
         self.assertRegex(braille.decode(), r"[\u2801-\u28ff]")
@@ -23,6 +23,7 @@ class SkillTests(unittest.TestCase):
         self.assertEqual(flowchart, Path("benchmarks/flowchart.txt").read_bytes())
         self.assertEqual(sequence, Path("benchmarks/sequence.txt").read_bytes())
         self.assertEqual(entity, Path("benchmarks/entity.txt").read_bytes())
+        self.assertEqual(snapshot, b"Glyph\n")
 
     def render(self, recipe):
         name, *args = shlex.split(recipe)

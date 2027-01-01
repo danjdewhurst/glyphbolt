@@ -1,6 +1,6 @@
 ---
 name: glyphbolt
-description: Use Glyphbolt to turn text, logos and images into ASCII banners, Braille line art or colour block artwork for READMEs and terminals. Also use it to render Mermaid flowcharts, sequence diagrams and entity relationships, draw text badges and refine terminal art for a specific width.
+description: Use Glyphbolt to turn text, logos and images into ASCII banners, Braille line art or colour block artwork for READMEs and terminals. Also use it to render Mermaid flowcharts, sequence diagrams and entity relationships, animate text, draw text badges and refine terminal art for a specific width.
 ---
 
 # Glyphbolt
@@ -51,6 +51,12 @@ For entity relationships, read the markers beside their tables. Check that the k
 
 ```sh
 glyphbolt diagram --input catalogue.mmd --width 80 --ascii --no-colour
+```
+
+**Text animation.** Check a single frame with a fixed seed. Frame numbers start at zero. Use `--effect slide` or `--effect wipe` and set a finite `--frames` count. Omit `--snapshot` to play on a terminal or pipe all frames without delays.
+
+```sh
+glyphbolt animate Glyphbolt --width 9 --effect wipe --seed 7 --frames 9 --snapshot 4 --no-colour
 ```
 
 For a badge with exact text and borders, use `glyphbolt draw --help` and pass a script with `--input FILE`. Coordinates start at the top left and increase right and down. Use the batch command for unattended work.

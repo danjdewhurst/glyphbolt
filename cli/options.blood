@@ -1,7 +1,7 @@
 namespace cli
 
 @derive(Copy, Eq)
-priv enum Command { Default, Version, Text, Banner, Diagram, Draw, Fonts, Image, Completions }
+priv enum Command { Default, Version, Text, Banner, Diagram, Draw, Fonts, Image, Animate, Completions }
 
 @derive(Copy, Eq)
 priv enum FontAction { List, Inspect, Preview, Validate, Install }
@@ -17,6 +17,7 @@ priv struct Request {
     auto_orient: bool = true
     shapes: ShapeOptions = ShapeOptions {}
     seed: u64 = 0
+    playback: Playback = Playback {}
     image: glyphbolt.ImageOptions = glyphbolt.ImageOptions { palette: .Rgb }
     operand: Option<str> = .None
     input: str = ""
@@ -98,8 +99,9 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
     }
     match key {
         "--seed" => {
-            if !(req.command is .Image) { fail Usage { message: "Use --seed with image." } }
-            req.seed = image_amount(value, std.u64.MAX)?
+            if req.command is .Animate { req.seed = animation_number(key, value, 0, std.u64.MAX)? }
+            else if req.command is .Image { req.seed = image_amount(value, std.u64.MAX)? }
+            else { fail Usage { message: "Use --seed with animate or image." } }
         },
         "--input" => { req.input = value.clone() },
         "--control" => { req.control = value.clone() },
@@ -161,6 +163,7 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
             }
         },
         _ => {
+            if req.command is .Animate { return set_animation_value(mut req.playback, key, value)? }
             if !(req.command is .Image) { fail Usage { message: "Unknown render option." } }
             match key {
                 "--symbols" if value == "match" => { req.shapes.matching = true },
@@ -238,6 +241,14 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
                 "--preserve-colour" => { req.options.preserve_colour = true },
                 "--show-hardblank" => { req.fig.show_hardblank = true },
                 "--overwrite" => { req.overwrite = true },
+                "--continuous" | "--alternate-screen" | "--no-newline" => {
+                    if !(req.command is .Animate) { fail Usage { message: "Use this option with animate." } }
+                    match arg {
+                        "--continuous" => { req.playback.continuous = true },
+                        "--alternate-screen" => { req.playback.alternate = true },
+                        _ => { req.playback.newline = false },
+                    }
+                },
                 "--formats" | "--no-orient" | "--auto-contrast" |
                 "--stretch" | "--invert" | "--flip-x" | "--flip-y" => {
                     if !(req.command is .Image) { fail Usage { message: "Use this option with image." } }
@@ -263,8 +274,8 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
         } else if req.command is .Default {
             req.command = match arg {
                 "text" => .Text, "banner" => .Banner, "draw" => .Draw, "fonts" => .Fonts,
-                "image" => .Image, "diagram" => .Diagram, "completions" => .Completions,
-                _ => fail Usage { message: "Expected text, banner, diagram, draw, fonts, image or completions." },
+                "image" => .Image, "diagram" => .Diagram, "animate" => .Animate, "completions" => .Completions,
+                _ => fail Usage { message: "Expected text, banner, diagram, draw, fonts, image, animate or completions." },
             }
         } else if req.command is .Fonts && req.action.is_none() {
             req.action = .Some(match arg {
@@ -338,7 +349,8 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
     if !req.font.is_empty() && !(req.command is .Banner) {
         fail Usage { message: "Use --font with banner." }
     }
-    if !(req.command is .Text | .Banner | .Draw) && !seen.is_empty() {
+    if req.command is .Animate && !req.help { check_animation_options(req, seen)? }
+    if !(req.command is .Text | .Banner | .Draw | .Animate) && !seen.is_empty() {
         fail Usage { message: "Render options need text or banner." }
     }
     check_text_io(req)?

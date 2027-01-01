@@ -1,0 +1,89 @@
+namespace glyphbolt
+
+test "animation gradients quantize evenly, preserve painted backgrounds and stay attached to sprites" {
+    let gradient = Gradient { stops: [0x000000, 0xff0000, 0xffffff], steps: 5 }
+    let grid = layout("ABCDE", width: 5, height: 2, style: .{ bg: .Indexed(4) })?
+    let movie = grid.animate(frames: 2, gradient: .Some(move gradient))?
+    let expected: [Colour; 5] = [
+        .Rgb { r: 0, g: 0, b: 0 }, .Rgb { r: 128, g: 0, b: 0 }, .Rgb { r: 255, g: 0, b: 0 },
+        .Rgb { r: 255, g: 128, b: 128 }, .Rgb { r: 255, g: 255, b: 255 },
+    ]
+    for i in 0u64..5 {
+        let .Some(s) = movie.sprite(i) else { assert false; return }
+        assert s.style.fg == expected[i] && s.style.bg == .Indexed(4)
+    }
+    movie.track(4, .{ path: [.{ frame: 1, to: .{ x: 0, y: 1 } }] })?
+    let moved = movie.frame(1)?.grid
+    let .Some(white) = moved.cell(0, 1) else { assert false; return }
+    assert white.text == "E" && white.style.fg == expected[4]
+    assert moved.to_text(.Plain) == "ABCD\nE\n"
+    let bands = Gradient { stops: [0, 0xffffff], steps: 2 }
+    let two = grid.animate(frames: 1, gradient: .Some(move bands))?
+    for i in 0u64..5 {
+        let .Some(s) = two.sprite(i) else { assert false; return }
+        assert s.style.fg == (if i < 2 { expected[0] } else { expected[4] })
+    }
+}
+
+test "animation gradient directions use logical canvas corners and handle one-cell axes" {
+    let grid = layout("abc\ndef\nghi", width: 3)?
+    let black = Colour.Rgb { r: 0, g: 0, b: 0 }
+    let white = Colour.Rgb { r: 255, g: 255, b: 255 }
+    let grey = Colour.Rgb { r: 128, g: 128, b: 128 }
+    let corners: [[Colour; 4]; 4] = [
+        [black, white, black, white], [black, black, white, white],
+        [black, grey, grey, white], [grey, white, black, grey],
+    ]
+    let directions: [GradientDirection; 4] = [.Horizontal, .Vertical, .Diagonal, .ReverseDiagonal]
+    for i in 0..directions.len() {
+        let g = Gradient { stops: [0, 0xffffff], steps: 3, direction: directions[i] }
+        let opts = AnimationOptions { frames: 1, gradient: .Some(move g) }
+        let movie = grid.animate(opts)?
+        for j in 0u64..4 {
+            let id = [0u64, 2, 6, 8][j]
+            let .Some(s) = movie.sprite(id) else { assert false; return }
+            assert s.style.fg == corners[i][j]
+        }
+        let single = layout("X", width: 1)?.animate(opts)?
+        let .Some(s) = single.sprite(0) else { assert false; return }
+        assert s.style.fg == black
+    }
+}
+
+test "animation scenes fade against the declared matte and restore the original glyph" {
+    let movie = layout("X", width: 2)?.animate(frames: 5, background: 0x102030)?
+    movie.track(0, .{
+        scenes: [.{ frame: 0, text: "界", opacity: 0 }, .{ frame: 4, ease: .Linear }],
+    })?
+    assert movie.frame(0)?.grid.to_text(.Truecolour) == "\n"
+    assert movie.frame(0)?.grid.to_text(.Plain) == "\n"
+    let mid = movie.frame(2)?.grid
+    assert mid.to_text(.Truecolour) == "\x1b[38;2;136;144;152m界\x1b[0m\n"
+    assert mid.to_text(.Plain) == "界\n"
+    let original = movie.frame(4)?.grid
+    assert original.to_text(.Truecolour) == "X\n"
+    let from = Style { fg: .Indexed(196), bg: .Indexed(4) }
+    let to = Style { fg: .Indexed(244), bg: .Rgb { r: 255, g: 0, b: 0 } }
+    movie.track(0, .{
+        scenes: [.{ frame: 0, style: .Some(from) }, .{ frame: 4, text: "!", style: .Some(to), ease: .Linear }],
+    })?
+    let .Some(a) = movie.frame(0)?.grid.cell(0, 0) else { assert false; return }
+    let .Some(b) = movie.frame(2)?.grid.cell(0, 0) else { assert false; return }
+    let .Some(c) = movie.frame(4)?.grid.cell(0, 0) else { assert false; return }
+    assert a.style == from && c.style == to
+    assert b.text == "X" && c.text == "!"
+    assert b.style.fg == .Rgb { r: 192, g: 64, b: 64 }
+    assert b.style.bg == .Rgb { r: 128, g: 0, b: 64 }
+}
+
+test "animation interpolates from configured terminal defaults to a first scene key" {
+    let movie = layout("A", width: 1)?.animate(frames: 3, foreground: 0x200040, background: 0x004020)?
+    let colour = Style { fg: .Rgb { r: 0, g: 32, b: 128 }, bg: .Indexed(15) }
+    movie.track(0, .{ scenes: [.{ frame: 2, style: .Some(colour), ease: .Linear }] })?
+    assert movie.frame(0)?.grid.to_text(.Truecolour) == "A\n"
+    let .Some(mid) = movie.frame(1)?.grid.cell(0, 0) else { assert false; return }
+    assert mid.style.fg == .Rgb { r: 16, g: 16, b: 96 }
+    assert mid.style.bg == .Rgb { r: 128, g: 160, b: 144 }
+    let .Some(end) = movie.frame(2)?.grid.cell(0, 0) else { assert false; return }
+    assert end.style == colour
+}

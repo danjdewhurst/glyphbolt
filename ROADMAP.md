@@ -93,8 +93,8 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 
 ## 6. Build deterministic animation and playback
 
-- [ ] Use a controllable clock and a library frame iterator. Add waypoints, curves, easing, scenes, symbol and colour changes, callbacks, fade backgrounds and configurable gradients. [160–161, 179–183]
-- [ ] Animate arbitrary text. Set frame rate, seed, continuous or bounded playback, snapshots, inline or alternate screen, final hold and trailing newline behaviour. Default unattended playback to a finite run. [162–168, 172–173, 187]
+- [x] Use a controllable clock and a library frame iterator. Add waypoints, curves, easing, scenes, symbol and colour changes, callbacks, fade backgrounds and configurable gradients. [160–161, 179–183]
+- [x] [Animate arbitrary text](docs/animation.md). Set frame rate, seed, continuous or bounded playback, snapshots, inline or alternate screen, final hold and trailing newline behaviour. Default unattended playback to a finite run. [162–168, 172–173, 187]
 - [ ] Play GIF, APNG, AVIF, JPEG XL and WebP. Composite partial frames, honour disposal and loop metadata, select still frames, override speed and run slideshows. [117–124]
 - [ ] Record, replay and shuffle frame recordings. Export animated GIF and WebP with consistent timing. [184–186]
 
@@ -102,9 +102,10 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 
 ## 7. Deliver the effect catalogue and simulations
 
-- [ ] Register wipe and slide first. Add random selection with inclusion and exclusion lists, repeat counts and canvas reuse. Add the interactive picker, text editing, frame stepping, opt-in plugins and generated effect flags. Let agents select and configure effects without entering the editor. [169–171, 174–175, 177–178]
+- [x] Implement the first two named effects, wipe and slide, with deterministic previews. [221, 232]
+- [ ] Add random selection with inclusion and exclusion lists, repeat counts and canvas reuse. Add the interactive picker, text editing, frame stepping, opt-in plugins and generated effect flags. Let agents select and configure effects without entering the editor. [169–171, 174–175, 177–178]
 - [ ] Build the pulsing BLOOD banner, stretching drips, droplets, splash ripples and filling pool. Simulate fire with diffusion, cooling, glow, drifting sparks, keyboard controls and live resizing. [188–195]
-- [ ] Implement the [37 named effects](COMPARISON.md#effect-names) in small batches. Include the initial wipe and slide effects in this count. Give each effect a deterministic preview. [196–232]
+- [ ] Implement the remaining 35 [named effects](COMPARISON.md#effect-names) in small batches. Give each effect a deterministic preview. [196–220, 222–231]
 
 **Exit check.** Compare the registered names with the full baseline list. Run each effect headlessly with a frame limit and inspect first, middle and final frames. Check filtered selection, repeat counts and canvas reuse. Test resize, cancellation and invalid plugin configuration.
 
