@@ -124,6 +124,21 @@ printf '\223\372\226\173\n' | ./gbolt text --control "$tmp/jp.flc"
 - **Rules.** Use one uncompressed FIGlet control file of up to 256 KiB. Write `t` with Latin-1 literals, escaped character codes or equal-length ranges, or use pairs of decimal, octal or hex numbers. Glyphbolt also reads adjacent escapes and escaped ranges without a leading `t`, as found in FIGlet’s `upper.flc`. FIGlet 2.2.5 ignores those unprefixed ranges. The first match wins. Use `f` to start another translation pass. Limits are eight passes and 65,536 expanded entries in total. The file may start with `flc2a`. Start a comment with `#`.
 - **Encoding commands.** The last of `u` (UTF-8), `h` (HZ), `j` (Shift-JIS), `b` (double-byte) or `g` (ISO 2022 graphic sets) overrides `--encoding`. Map packed and private character codes to Unicode before rendering. The generated Japanese tables exclude vendor extensions such as CP932. The ISO 8859-8 left-to-right and right-to-left marks are dropped. Invalid sequences, missing packed-code mappings and rules that introduce terminal controls or other bidirectional controls fail. The decoder supports ISO 2022 designations and shifts, without enforcing every profile's switching rules.
 
+### Filtering text and banners
+
+Use `--filter` up to 16 times. Each filter sees the previous result. A border placed before a colour filter takes the same colours as the lettering. A border placed last uses the terminal default.
+
+```sh
+./gbolt banner Glyphbolt --filter border --filter rainbow --colour rgb
+./gbolt banner Metallic --filter metallic --filter border --colour rgb
+./gbolt text '↗  PATH' --filter rotate-45 --filter border --filter rainbow
+printf '  left\n  right\n' | ./gbolt text --filter crop --filter mirror --filter border --ascii
+```
+
+- **Colour.** `rainbow` replaces foreground colours. `metallic` adds bands of steel, tinted by existing RGB foregrounds. Both keep background colours. Use `--colour 256` or `--colour rgb` to save ANSI artwork. Plain output skips colour filters.
+- **Geometry.** `mirror` reflects left to right. `flip` reflects top to bottom. Use `rotate-N` with 0, 45, 90, 135, 180, 225, 270 or 315 degrees clockwise. Directional symbols turn when an equivalent exists. A diagonal turn makes a square of side width + height − 1. Quarter turns reserve two columns for each source row containing a wide character. Repeated turns can expand these rows. A zero-width space separates graphemes that would otherwise combine.
+- **Margins.** `crop` trims all four blank margins and preserves painted backgrounds. Cropping a blank canvas gives a 0×0 grid. `border` adds a one-cell frame on each side. Use `--ascii` for an ASCII frame. Automatic width reserves space for borders and drops unused right padding with the default top-left anchors. An explicit `--width` sets the canvas size **before** filtering. Each intermediate canvas must fit the [layout limits](#cli-behaviour). Position in the viewport stays fixed.
+
 ### Blood library
 
 Use `glyphbolt.decode_text(bytes, .Utf8, rules)?` before layout to apply a control file. For repeated calls, compile it once with `glyphbolt.TextDecoder.new(.Utf8, rules)?`. Each `decoder.decode(bytes)?` starts with a fresh shift state. Use the renderer to filter terminal sequences before display. Set `paragraphs: true` or `blank_lines: .Trim` or `.Squeeze` in the render options.
@@ -138,6 +153,8 @@ assert grid.cell(2, 0).is_none()
 ```
 
 Use `glyphbolt.parse_figfont(source)?` for an in-memory font. Pass the result to `glyphbolt.render_figfont(text, font, options)?` or `glyphbolt.layout_figfont(text, font, options)?`. An optional `FigOptions` argument controls spacing, direction and hardblanks. `glyphbolt.read_font_zip(bytes)?` checks and expands a pack into names and UTF-8 source strings. Parse each source before use. For name discovery alone, call `glyphbolt.list_font_zip(bytes)?`.
+
+Transform a grid with `grid.filtered([.Crop, .Rotate(2), .Rainbow, .Border(false)])?`. This consumes the grid and returns a new one. The [filter API](lib/filters.blood) counts clockwise eighth-turns. Use `.Border(true)` for ASCII. Call `grid.fit_width()` first to discard unused right padding while keeping indentation and blank rows.
 
 #### Reusing fonts and rendering asynchronously
 
@@ -246,18 +263,20 @@ Glyphbolt reads HZ, Shift-JIS and ISO 2022 through [control files](#paragraphs-a
 
 #### Filters and drawing
 
+Use [`text --filter`](#filtering-text-and-banners) for the normal-size lettering that TOIlet calls `term`. Glyphbolt reads the text directly. It needs no font file.
+
 | Feature | Glyphbolt | FIGlet.js | pyfiglet | FIGlet | TOIlet | Charcoal |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Apply a rainbow colour filter | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
-| Apply a metallic colour filter | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
-| Chain named filters in a specified order | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
-| Filter normal-size text using the `term` font | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
-| Mirror output horizontally | ✗ | ✗ | ✓ | ✗ | ✓ | ✓ |
-| Flip output vertically | ✗ | ✗ | ✓ | ✗ | ✓ | ✓ |
-| Rotate output by a quarter turn | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ |
-| Rotate the canvas in 45° increments | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
-| Trim empty canvas margins | ✗ | ✗ | ◐ | ✗ | ✓ | ◐ |
-| Add a border to rendered output | ✗ | ✗ | ✗ | ✗ | ✓ | ◐ |
+| Apply a rainbow colour filter | ✓ | ✗ | ✗ | ✗ | ✓ | ✗ |
+| Apply a metallic colour filter | ✓ | ✗ | ✗ | ✗ | ✓ | ✗ |
+| Chain named filters in a specified order | ✓ | ✗ | ✗ | ✗ | ✓ | ✗ |
+| Filter normal-size text using the `term` font | ✓ | ✗ | ✗ | ✗ | ✓ | ✗ |
+| Mirror output horizontally | ✓ | ✗ | ✓ | ✗ | ✓ | ✓ |
+| Flip output vertically | ✓ | ✗ | ✓ | ✗ | ✓ | ✓ |
+| Rotate output by a quarter turn | ✓ | ✗ | ✗ | ✗ | ✓ | ✓ |
+| Rotate the canvas in 45° increments | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| Trim empty canvas margins | ✓ | ✗ | ◐ | ✗ | ✓ | ◐ |
+| Add a border to rendered output | ✓ | ✗ | ✗ | ✗ | ✓ | ◐ |
 | Export IRC colour codes | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Export banners as SVG or TGA | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Export PostScript, troff or BBCode | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |

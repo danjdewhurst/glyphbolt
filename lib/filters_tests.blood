@@ -1,0 +1,182 @@
+namespace glyphbolt
+
+test "filters apply in order to the logical canvas and keep viewport offsets" {
+    let grid = layout("x", width: 5, height: 3, text_anchor: .SE,
+                      viewport_width: 7, viewport_height: 4, canvas_anchor: .SE)?
+    let mirrored = grid.filtered([.Mirror, .Flip])?
+    assert mirrored.width() == 5 && mirrored.height() == 3
+    assert mirrored.to_text(.Plain) == "\n  x\n\n\n"
+    let frame = mirrored.filtered([.Crop, .Border(false)])?
+    assert frame.width() == 3 && frame.height() == 3
+    assert frame.to_text(.Plain) == "\n  ┌─┐\n  │x│\n  └─┘\n"
+    let untrimmed = layout("a\nb", width: 3)?.filtered([.Border(true), .Crop])?
+    assert untrimmed.to_text(.Plain) == "+---+\n|a  |\n|b  |\n+---+\n"
+}
+
+test "filters rotate a rectangle clockwise at all eight angles" {
+    let expected = [
+        "abc\ndef\n",
+        " a\nd b\n e c\n  f\n",
+        "da\neb\nfc\n",
+        "  d\n e a\nf b\n c\n",
+        "fed\ncba\n",
+        " f\nc e\n b d\n  a\n",
+        "cf\nbe\nad\n",
+        "  c\n b f\na e\n d\n",
+    ]
+    for step in 0u8..16u8 {
+        let grid = layout("abc\ndef", width: 3)?.filtered([.Rotate(step)])?
+        assert grid.to_text(.Plain) == expected[(step % 8).to_u64()]
+        if step % 2 == 1 { assert grid.width() == 4 && grid.height() == 4 }
+        else if step % 4 == 2 { assert grid.width() == 2 && grid.height() == 3 }
+        else { assert grid.width() == 3 && grid.height() == 2 }
+    }
+}
+
+test "filters transform directional symbols without reversing combining marks" {
+    let mirrored = layout("←┌╔[<é🧑‍💻\\", width: 9)?.filtered([.Mirror])?
+    assert mirrored.to_text(.Plain) == "/🧑‍💻é>]╗┐→\n"
+    let flipped = layout("↑↗┌┬/▀", width: 6)?.filtered([.Flip])?
+    assert flipped.to_text(.Plain) == "↓↘└┴\\▄\n"
+    let rotated = layout("┌─┐\n│x│\n└─┘", width: 3)?.filtered([.Rotate(2)])?
+    assert rotated.to_text(.Plain) == "┌─┐\n│x│\n└─┘\n"
+    let diagonal = layout("↑─/", width: 3)?.filtered([.Rotate(1)])?
+    assert diagonal.to_text(.Plain) == "↗\n ╲\n  -\n"
+}
+
+test "filters keep wide cells intact across every angle" {
+    for step in 0u8..8u8 {
+        let grid = layout("界X\nY🧑‍💻", width: 3)?.filtered([.Rotate(step)])?
+        let wide = 0u64
+        let narrow = 0u64
+        for y in 0..grid.height() {
+            for x in 0..grid.width() {
+                let .Some(c) = grid.cell(x, y) else { assert false; return }
+                if c.text == "界" || c.text == "🧑‍💻" {
+                    assert c.width == 2
+                    wide += 1
+                } else if c.text == "X" || c.text == "Y" {
+                    assert c.width == 1
+                    narrow += 1
+                } else { assert c.text == " " }
+            }
+        }
+        assert wide == 4 && narrow == 2
+        if step % 4 == 2 { assert grid.width() == 4 && grid.height() == 3 }
+    }
+    let grid = layout("AB\n界", width: 2)?.filtered([.Rotate(2)])?
+    assert grid.to_text(.Plain) == "界A\n  B\n"
+}
+
+test "filters retain colours on transformed cells and crop keeps painted spaces" {
+    let grid = layout("\x1b[44;31m A\x1b[0mB", width: 8, preserve_colour: true)?
+                    .filtered([.Crop, .Mirror])?
+    assert grid.width() == 3 && grid.height() == 1
+    assert grid.to_text(.Truecolour) == "B\x1b[31;44mA \x1b[0m\n"
+    let metallic = grid.filtered([.Rainbow, .Metallic])?
+    assert metallic.to_text(.Plain) == "BA\n"
+    assert metallic.to_text(.Indexed).contains("\x1b[38;5;")
+    assert metallic.to_text(.Truecolour).contains("\x1b[38;2;")
+    let .Some(a) = metallic.cell(1, 0) else { assert false; return }
+    let .Some(b) = metallic.cell(0, 0) else { assert false; return }
+    assert a.style.fg != b.style.fg
+    assert a.style.bg == .Indexed(4) && b.style.bg == .Default
+}
+
+test "filters handle empty and fully blank grids" {
+    for text in ["", "   \n   "] {
+        let grid = layout(text, .{})?.filtered([.Crop, .Rotate(1), .Rotate(2)])?
+        assert grid.width() == 0 && grid.height() == 0
+        assert grid.to_text(.Plain) == ""
+        assert grid.filtered([.Border(true)])?.to_text(.Plain) == "++\n++\n"
+    }
+}
+
+test "filter chains reject excess work before allocating the destination" {
+    let full = Vec.filled<Filter>(MAX_FILTERS, .Mirror)
+    assert layout("x", width: 1)?.filtered(full)?.to_text(.Plain) == "x\n"
+    assert layout("a", width: 1024)?.filtered([.Rotate(1)])?.height() == 1024
+    assert layout("", width: MAX_WIDTH - 2)?.filtered([.Border(true)])?.width() == MAX_WIDTH
+    let too_many = Vec.filled<Filter>(MAX_FILTERS + 1, .Mirror)
+    assert (try layout("a", width: 1)?.filtered(too_many)) is .Err(.Limit)
+    assert (try layout("", width: MAX_WIDTH)?.filtered([.Border(true)])) is .Err(.Limit)
+    assert (try layout("", width: 1, height: MAX_HEIGHT)?.filtered([.Border(false)])) is .Err(.Limit)
+    assert (try layout("", width: 1, height: MAX_WIDTH + 1)?.filtered([.Rotate(2)])) is .Err(.Limit)
+    assert (try layout("a", width: 1025)?.filtered([.Rotate(1)])) is .Err(.Limit)
+    assert (try layout("a", width: 1, canvas_anchor: .E, viewport_width: MAX_WIDTH)?
+                      .filtered([.Border(true)])) is .Err(.Limit)
+}
+
+test "filters keep regional indicators separate after rotation and re-rendering" {
+    let rotated = layout("🇦\n🇧", width: 2)?.filtered([.Rotate(2)])?
+    let split = "🇧\u{200b}🇦"
+    assert rotated.width() == 4 && rotated.height() == 2
+    assert std.text.str_width(split) == 4
+    assert rotated.to_text(.Plain) == "$split\n\n"
+    let changes: Vec<StyleChange> = []
+    assert clean_text(split, false, .{}, mut changes) == split
+    let painted = rotated.filtered([.Crop, .Rainbow, .Mirror, .Mirror])?
+    let encoded = painted.to_text(.Truecolour)
+    let restored = layout(encoded, width: 4, preserve_colour: true)?
+    assert restored.to_text(.Plain) == "$split\n"
+    assert restored.to_text(.Truecolour) == encoded
+    for x in 0u64..4u64 {
+        let .Some(cell) = restored.cell(x, 0) else { assert false; return }
+        assert cell.text == (if x < 2 { "🇧" } else { "🇦" })
+        assert cell.width == 2
+    }
+    assert render(split, width: 2)? == "🇧\n🇦\n"
+    assert render(split, width: 2, ascii: true)? == "??\n"
+    assert render("a\u{200b}b", width: 2)? == "ab\n"
+    assert render("🇧🇦", width: 2)? == "🇧🇦\n"
+}
+
+test "filters keep foreground on interior spaces but ignore it at crop edges" {
+    let original = layout("  A B", width: 8, style: Style { fg: .Indexed(2) })?
+    let grid = original.filtered([.Crop, .Mirror])?
+    assert grid.width() == 3 && grid.height() == 1
+    assert grid.to_text(.Truecolour) == "\x1b[32mB A\x1b[0m\n"
+}
+
+test "fit width keeps indentation and blank rows, and reflections omit invisible trailing spaces" {
+    let source = layout("\n   A\nB", style: Style { fg: .Indexed(1) })?.fit_width()
+    assert source.width() == 4 && source.height() == 3
+    let grid = source.filtered([.Mirror])?
+    assert grid.to_text(.Plain) == "\nA\n   B\n"
+    assert grid.to_text(.Truecolour) == "\n\x1b[31mA\x1b[0m\n   \x1b[31mB\x1b[0m\n"
+    assert grid.filtered([.Mirror])?.to_text(.Plain) == "\n   A\nB\n"
+}
+
+test "filters can frame and colour a strict ASCII banner" {
+    let glyph = layout("a", font: .Banner, width: 80)?
+    let coloured = glyph.filtered([.Crop, .Border(true), .Rainbow])?
+    assert coloured.width() <= 7 && coloured.height() == FONT_HEIGHT + 2
+    assert coloured.to_text(.Truecolour).contains("\x1b[38;2;")
+    let plain = coloured.to_text(.Plain)
+    assert plain.starts_with("+-") && plain.ends_with("-+\n")
+    let bytes: [u8] = plain
+    for b in bytes { assert b == '\n' || (b >= 32 && b < 127) }
+}
+
+test "filter colours respect chain order and leave plain text alone" {
+    let source = "ABC"
+    let rainbow = layout(source, width: 3)?.filtered([.Rainbow])?
+    let steel = layout(source, width: 3)?.filtered([.Metallic])?
+    let tinted = layout(source, width: 3)?.filtered([.Rainbow, .Metallic])?
+    let replaced = layout(source, width: 3)?.filtered([.Metallic, .Rainbow])?
+    assert rainbow.to_text(.Truecolour) == replaced.to_text(.Truecolour)
+    assert tinted.to_text(.Truecolour) != rainbow.to_text(.Truecolour)
+    assert tinted.to_text(.Truecolour) != steel.to_text(.Truecolour)
+    assert tinted.to_text(.Plain) == "$source\n"
+}
+
+test "filters preserve long rows of flags and ordinary symbols" {
+    let flags = std.text.repeat("🇫🇷🇮🇹", 1024)
+    let reflected = layout(flags, width: MAX_WIDTH)?.filtered([.Mirror])?
+    let expected = std.text.repeat("🇮🇹🇫🇷", 1024)
+    assert reflected.to_text(.Plain) == "$expected\n"
+    let symbols = "▘▝▗▖▛▜▟▙▚▞◤◥◢◣▀▐▄▌▲▶▼◀╭╮╯╰"
+    let round_trip = layout(symbols, width: std.text.str_width(symbols))?
+                       .filtered([.Mirror, .Mirror, .Flip, .Flip, .Rotate(2), .Rotate(6)])?
+    assert round_trip.to_text(.Plain) == "$symbols\n"
+}

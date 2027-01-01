@@ -92,6 +92,48 @@ class RenderTests(unittest.TestCase):
                                            data=b"\nOne\nTwo\n\n"), single)
         self.error(2, "invalid_arguments", "text", "x", "--blank-lines", "bad")
 
+    def test_ordered_filters_and_bounds(self):
+        self.assertEqual(self.both("text", "abc", "--filter", "mirror"), b"cba\n")
+        self.assertEqual(self.both("text", "abc", "--width", "5", "--filter", "mirror"), b"  cba\n")
+        self.assertEqual(self.both("text", "abc", "--filter", "rotate-90"), b"a\nb\nc\n")
+        self.assertEqual(self.both("text", "   A", "--filter", "mirror", "--fg", "red"), b"A\n")
+        args = ("text", "  ABC", "--width", "6", "--ascii")
+        tight = self.both(*args, "--filter", "crop", "--filter", "border")
+        fixed = self.both(*args, "--filter", "border", "--filter", "crop")
+        self.assertEqual(tight, b"+---+\n|ABC|\n+---+\n")
+        self.assertEqual(fixed, b"+------+\n|  ABC |\n+------+\n")
+        self.assertEqual(self.both("text", "界é", "--filter", "mirror", "--filter", "border"),
+                         "┌───┐\n│é界│\n└───┘\n".encode())
+        for angle in range(0, 360, 45):
+            out = self.both("text", "aB\ncD", "--filter", f"rotate-{angle}")
+            self.assertEqual(sorted(b"".join(out.split())), sorted(b"aBcD"))
+            self.assertNotIn(b" \n", out)
+        self.assertEqual(self.both("text", "abc", *(["--filter", "mirror"] * 16)), b"abc\n")
+        self.error(2, "invalid_arguments", "text", "a", *(["--filter", "flip"] * 17))
+        self.error(2, "invalid_arguments", "banner", "a", "--filter", "rotate-42")
+        self.error(2, "invalid_arguments", "fonts", "list", "--filter", "flip")
+        self.error(2, "layout_error", "text", "x", "--filter", "border", "--viewport", "2x1")
+        self.error(2, "layout_error", "text", "x", "--filter", "border", "--width", "4096")
+        self.error(2, "layout_error", "text", "x", "--filter", "rotate-45", "--width", "1025")
+
+    def test_filtered_files_colours_and_external_fonts(self):
+        for font in ((), ("--font", "examples/keycaps.tlf")):
+            args = ("banner", "Glyphbolt", *font, "--filter", "crop", "--filter", "border",
+                    "--filter", "rainbow", "--filter", "metallic", "--ascii")
+            plain = self.both(*args)
+            self.assertNotRegex(plain, rb"[^\x20-\x7e\n]| \n")
+            self.assertEqual(plain, self.both(*args, "--no-colour"))
+            self.assertTrue(plain.startswith(b"+-"))
+            with tempfile.TemporaryDirectory() as folder:
+                for colour, tag in (("256", b"\x1b[38;5;"), ("rgb", b"\x1b[38;2;")):
+                    path = Path(folder) / f"{colour}.ansi"
+                    out = self.both(*args, "--colour", colour)
+                    self.assertIn(tag, out)
+                    self.assertEqual(re.sub(rb"\x1b\[[0-9;]*m", b"", out), plain)
+                    self.assertTrue(out.endswith(b"\x1b[0m\n"))
+                    self.assertEqual(run("./gbolt", *args, "--colour", colour, "--output", path).returncode, 0)
+                    self.assertEqual(path.read_bytes(), out)
+
     def test_input_encodings_and_file_protection(self):
         self.assertEqual(self.both("text", "--encoding", "latin1", data=b"caf\xe9"), "café\n".encode())
         self.assertEqual(self.both("text", "--encoding", "cp437", data=b"\xda\xc4\xbf"), "┌─┐\n".encode())
@@ -201,6 +243,7 @@ class RenderTests(unittest.TestCase):
                     ((), b"abcde\r\nf\r\n"),
                     (("--ignore-terminal",), b"abcdef\r\n"),
                     (("--width", "3"), b"abc\r\ndef\r\n"),
+                    (("--filter", "border", "--ascii"), b"+---+\r\n|abc|\r\n|def|\r\n+---+\r\n"),
                     (("--fg", "red"), b"\x1b[31mabcde\x1b[0m\r\n\x1b[31mf\x1b[0m\r\n"),
                 ]:
                     proc = run(name, "text", *args, data=b"abcdef", stdout=slave, env=env)
@@ -298,6 +341,7 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions fonts preview demo.tlf) == *" --sample "* ]] || exit 11
             [[ $(suggestions banner --encoding) == *" cp437 "* ]] || exit 12
             [[ $(suggestions text --blank-lines) == *" squeeze "* ]] || exit 13
+            [[ $(suggestions text --filter) == *" rotate-45 "* ]] || exit 14
         '''
         for path in {shutil.which("bash"), "/bin/bash"}:
             if path and Path(path).is_file():
@@ -320,5 +364,6 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions fonts install demo.tlf) == *" --to "* ]] || exit 9
                 [[ $(suggestions banner --encoding) == *" latin1 "* ]] || exit 10
                 [[ $(suggestions text --blank-lines) == *" trim "* ]] || exit 11
+                [[ $(suggestions banner --filter) == *" metallic "* ]] || exit 12
             '''
             subprocess.run(["zsh", "-f", "-c", zsh], check=True, timeout=5)

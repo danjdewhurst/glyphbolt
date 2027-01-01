@@ -76,6 +76,11 @@ $font_help
   --colour MODE      auto (plain when redirected), none, 256 or rgb.
   --no-colour        Same as --colour none.
   --preserve-colour  Read ANSI foreground and background colours from input.
+  --filter NAME      Apply in order, up to 16. Default: no filters.
+                     rainbow, metallic, mirror, flip, crop, border, rotate-N
+                     (clockwise N = 0, 45, 90, 135, 180, 225, 270, 315).
+                     Filters may resize the canvas. Set --width to keep
+                     right padding. Use --ascii for a plain + - | border.
   --fg COLOUR        Set foreground (default: default).
   --bg COLOUR        Set background (default: default).
   --json-errors      Report errors on stderr as JSON with code and message.
@@ -89,6 +94,7 @@ Exit: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout error.
 Examples:
   printf 'Glyphbolt\\n' | gbolt $name --width 80 --no-colour
   printf 'Line\\nbreak\\n' | gbolt $name --paragraphs --blank-lines trim
+  gbolt $name 'Bolt' --filter crop --filter border --filter rainbow
   glyphbolt $name 'Hello!' --text-anchor n --output art.txt
 "
     }
@@ -115,10 +121,11 @@ Exit codes: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout erro
 }
 
 priv fn completions(shell: str) -> str fails { Usage } {
-    let flags = "--input --encoding --control --paragraphs --blank-lines --output --overwrite --width --height --wrap --tab-width --text-anchor --canvas-anchor --viewport --ignore-terminal --ascii --colour --no-colour --preserve-colour --fg --bg --json-errors --help"
+    let flags = "--input --encoding --control --paragraphs --blank-lines --filter --output --overwrite --width --height --wrap --tab-width --text-anchor --canvas-anchor --viewport --ignore-terminal --ascii --colour --no-colour --preserve-colour --fg --bg --json-errors --help"
     let banner = "$flags --font --font-entry --direction --horizontal --vertical --show-hardblank"
     let actions = "list inspect preview validate install"
     let commands = "text banner fonts completions --help --version --json-errors"
+    let filters = "rainbow metallic mirror flip crop border rotate-0 rotate-45 rotate-90 rotate-135 rotate-180 rotate-225 rotate-270 rotate-315"
     let positions = "nw n ne w c e sw s se"
     let colours = "default black red green yellow blue magenta cyan white bright-black bright-red bright-green bright-yellow bright-blue bright-magenta bright-cyan bright-white"
     if shell == "bash" {
@@ -142,6 +149,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
             while IFS= read -r file; do COMPREPLY+=(\"$$file\"); done < <(compgen -f -- \"$$cur\")
             return ;;
         --width|--height|--tab-width|--viewport|--font-entry|--sample|--|bash|zsh) return ;;
+        --filter) words='$filters' ;;
         --direction) words='font ltr rtl' ;;
         --horizontal|--vertical) words='font full fit smush' ;;
         --encoding) words='utf8 latin1 cp437' ;;
@@ -177,6 +185,7 @@ _glyphbolt() {
     case $$words[CURRENT-1] in
         --input|--control|--output|--font|--to|install|list|inspect|validate|preview) _files; return ;;
         --width|--height|--tab-width|--viewport|--font-entry|--sample|--|bash|zsh) return ;;
+        --filter) choices=($filters) ;;
         --direction) choices=(font ltr rtl) ;;
         --horizontal|--vertical) choices=(font full fit smush) ;;
         --encoding) choices=(utf8 latin1 cp437) ;;

@@ -33,7 +33,8 @@ priv fn stdout(text: str, json: bool) -> u8 needs { std.sys.Stdio } {
 }
 
 // Only query the output descriptor. Piped stdin says nothing about the display.
-priv fn resolve_options(req: Request) -> glyphbolt.Options needs { std.sys.Stdio, std.sys.Env, std.os.Libc } {
+priv fn resolve_options(req: Request) -> glyphbolt.Options
+    needs { std.sys.Stdio, std.sys.Env, std.os.Libc } fails { glyphbolt.RenderError } {
     let o = req.options
     let tty = req.output.is_empty() && std.sys.Stdio.is_tty(1)
     if tty && !req.ignore_terminal && o.viewport_width == 0 {
@@ -43,7 +44,16 @@ priv fn resolve_options(req: Request) -> glyphbolt.Options needs { std.sys.Stdio
             o.viewport_height = std.num.min(dims.rows.to_u64(), glyphbolt.MAX_HEIGHT)
         }
     }
-    if o.width == 0 { o.width = if o.viewport_width > 0 { o.viewport_width } else { 80 } }
+    if o.width == 0 {
+        o.width = if o.viewport_width > 0 { o.viewport_width } else { 80 }
+        // Reserve the frame on an automatically sized terminal.
+        for filter in req.filters {
+            if filter is .Border(_) {
+                if o.width <= 2 { fail .TooWide }
+                o.width -= 2
+            }
+        }
+    }
     if req.auto_colour && tty && (std.sys.Env.var("NO_COLOR") ?? "").is_empty() &&
        std.sys.Env.var("TERM") != .Some("dumb") {
         let capability = std.sys.Env.var("COLORTERM") ?? ""
@@ -118,7 +128,7 @@ priv fn run(args: Vec<str>, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Env
 priv fn render_request(req: Request, json: bool) -> u8
     needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.os.Libc }
     fails { Usage, FontFailure, std.sys.IoError, glyphbolt.RenderError } {
-    let opts = resolve_options(req)
+    let opts = resolve_options(req)?
     if req.command is .Fonts { return stdout(font_command(req, opts)?, json) }
     let font: Option<glyphbolt.FigFont> = if req.font.is_empty() { .None } else { .Some(load_font(req.font, req.entry)?) }
     let control = if req.control.is_empty() { std.bytes.Bytes.new() } else {
@@ -158,10 +168,30 @@ priv fn render_request(req: Request, json: bool) -> u8
         },
         _ => ?
     }
-    let output = if font is .Some(selected) {
-        glyphbolt.render_figfont(input, selected, opts, req.fig)?
+    let grid = if font is .Some(selected) {
+        glyphbolt.layout_figfont(input, selected, opts, req.fig)?
     } else {
-        glyphbolt.render(input, opts)?
+        glyphbolt.layout(input, opts)?
+    }
+    // Unused columns must not turn into dozens of blank rows on rotation.
+    if !req.filters.is_empty() && req.options.width == 0 &&
+       opts.text_anchor is .NW && opts.canvas_anchor is .NW {
+        for filter in req.filters {
+            if filter is .Crop { break }
+            if filter is .Mirror | .Rotate(_) | .Border(_) {
+                grid = grid.fit_width()
+                break
+            }
+        }
+    }
+    // A redirected plain banner needs no per-cell colour runs.
+    let output = if req.filters.is_empty() {
+        grid.to_text(opts.colour)
+    } else if opts.colour is .Plain {
+        let geometry = req.filters.filter { f => !(f is .Rainbow | .Metallic) }
+        grid.filtered(geometry)?.to_text(.Plain)
+    } else {
+        grid.filtered(req.filters)?.to_text(opts.colour)
     }
     if req.output.is_empty() { return stdout(output, json) }
     try {

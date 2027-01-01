@@ -1,0 +1,12 @@
+namespace glyphbolt
+
+/// Layout, style, frame and encode the same short banner as bench_banner.
+pub fn bench_filtered_banner(mut b: std.perf.Bencher) -> u64 {
+    let total = 0u64
+    while b.step() {
+        let grid = layout("Glyphbolt", font: .Banner, width: 80) ?? return 0
+        let out = grid.filtered([.Crop, .Rainbow, .Metallic, .Border(false)]) ?? return 0
+        total += out.to_text(.Truecolour).len().black_box()
+    }
+    total
+}
