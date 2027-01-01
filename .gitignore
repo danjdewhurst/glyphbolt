@@ -7,3 +7,6 @@
 *.o
 *.obj
 /glyphbolt
+
+/performance.json
+/benchmarks/__pycache__/

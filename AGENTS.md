@@ -98,3 +98,7 @@ For performance-sensitive work, compare the baseline and change on the same mach
 - Preserve one row per distinct capability. Update the source link and date when rechecking a different upstream revision. Keep proposed commands clearly identified until they work.
 - Open a pull request only when asked. Summarise the user-visible change, what you verified and any regressions or gaps. Include safe visual evidence and comparable measurements when relevant.
 - Keep durable guidance here. Remove stale instructions when the project changes.
+
+## Performance checks
+
+Every PR runs the [performance comparison](benchmarks/README.md) in the required Blood checks job. Inspect the summary and explain meaningful changes. Keep workloads comparable and verify output before interpreting timings. Add representative workloads as new features land.
