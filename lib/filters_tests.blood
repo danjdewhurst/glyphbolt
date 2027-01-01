@@ -147,6 +147,23 @@ test "fit width keeps indentation and blank rows, and reflections omit invisible
     assert grid.filtered([.Mirror])?.to_text(.Plain) == "\n   A\nB\n"
 }
 
+test "fit after a mirror discards invisible spaces and retains painted columns" {
+    let red = Colour.Indexed(1)
+    let mirror = layout("  A", width: 8, style: Style { fg: red })?.filtered([.Mirror])?.fit_width()
+    assert mirror.width() == 6
+    assert mirror.filtered([.Mirror, .Border(true)])?.to_text(.Plain) == "+------+\n|A     |\n+------+\n"
+    let painted = layout("  A", width: 8, style: Style { bg: red })?.filtered([.Mirror])?.fit_width()
+    assert painted.width() == 8
+}
+
+test "reposition after filtering validates the final dimensions" {
+    let grid = layout("A", width: 4)?.filtered([.Crop, .Border(true)])?.in_viewport(5, 4, .SE)?
+    assert grid.to_text(.Plain) == "\n  +-+\n  |A|\n  +-+\n"
+    assert grid.in_viewport(2, 2, .Centre)?.to_text(.Plain) == "+-+\n|A|\n+-+\n"
+    assert (try layout("A", .{})?.in_viewport(MAX_WIDTH + 1, 1, .E)) is .Err(.InvalidSize)
+    assert (try layout("", width: 1, height: 257)?.in_viewport(MAX_WIDTH, 1, .E)) is .Err(.Limit)
+}
+
 test "filters can frame and colour a strict ASCII banner" {
     let glyph = layout("a", font: .Banner, width: 80)?
     let coloured = glyph.filtered([.Crop, .Border(true), .Rainbow])?

@@ -116,6 +116,18 @@ class RenderTests(unittest.TestCase):
         self.error(2, "layout_error", "text", "x", "--filter", "border", "--width", "4096")
         self.error(2, "layout_error", "text", "x", "--filter", "rotate-45", "--width", "1025")
 
+    def test_position_the_final_filtered_canvas(self):
+        for anchor in ("e", "c", "se"):
+            args = ("text", "--ascii", "--viewport", "20x5", "--canvas-anchor", anchor)
+            framed = self.both(*args, "x", "--filter", "border")
+            self.assertEqual(framed, b"\n" * (2 if anchor == "se" else 1) +
+                             b"+------------------+\n|x                 |\n+------------------+\n")
+            rotated = self.both(*args, "ab", "--width", "7", "--filter", "crop",
+                                "--filter", "rotate-90", "--filter", "border")
+            left = b" " * (8 if anchor == "c" else 17)
+            self.assertEqual(rotated, b"\n" * (1 if anchor == "se" else 0) +
+                             b"".join(left + line + b"\n" for line in (b"+-+", b"|a|", b"|b|", b"+-+")))
+
     def test_filtered_files_colours_and_external_fonts(self):
         for font in ((), ("--font", "examples/keycaps.tlf")):
             args = ("banner", "Glyphbolt", *font, "--filter", "crop", "--filter", "border",

@@ -79,8 +79,9 @@ $font_help
   --filter NAME      Apply in order, up to 16. Default: no filters.
                      rainbow, metallic, mirror, flip, crop, border, rotate-N
                      (clockwise N = 0, 45, 90, 135, 180, 225, 270, 315).
-                     Filters may resize the canvas. Set --width to keep
-                     right padding. Use --ascii for a plain + - | border.
+                     Set --width to keep right padding before filtering.
+                     Rotations can exceed terminal size. Try a smaller width.
+                     Use --ascii for a plain + - | border.
   --fg COLOUR        Set foreground (default: default).
   --bg COLOUR        Set background (default: default).
   --json-errors      Report errors on stderr as JSON with code and message.

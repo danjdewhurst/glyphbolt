@@ -10,3 +10,14 @@ pub fn bench_filtered_banner(mut b: std.perf.Bencher) -> u64 {
     }
     total
 }
+
+/// Exercise reversed row traversal, wide glyphs and quarter-turn lanes.
+pub fn bench_rotate_mirror(mut b: std.perf.Bencher) -> u64 {
+    let total = 0u64
+    while b.step() {
+        let grid = layout("┌────┐\n│A界B│\n└────┘", width: 6) ?? return 0
+        let out = grid.filtered([.Mirror, .Rotate(2)]) ?? return 0
+        total += out.to_text(.Plain).len().black_box()
+    }
+    total
+}

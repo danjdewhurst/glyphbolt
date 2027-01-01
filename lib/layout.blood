@@ -20,8 +20,8 @@ priv fn append_run(mut row: Row, text: str, style: Style) {
     }
 }
 
-priv fn trim_row(mut row: Row) {
-    let (count, end) = visible_end(row, .Plain)
+priv fn trim_row(mut row: Row, mode: ColourMode = .Plain) {
+    let (count, end) = visible_end(row, mode)
     row.runs.truncate(count)
     if count > 0 && end < row.runs[count - 1].text.len() {
         row.runs[count - 1].text = row.runs[count - 1].text[..end].clone()
@@ -173,10 +173,17 @@ priv fn position_grid(move grid: Grid, opts: Options) -> Grid fails { RenderErro
     if opts.height > 0 && grid.rows.len() > opts.height { fail .TooTall }
     grid.lines = if opts.height > 0 { opts.height } else { grid.rows.len() }
     grid.top = vertical(opts.text_anchor, grid.lines - grid.rows.len())
-    let w = std.num.max(opts.viewport_width, grid.columns)
-    let h = std.num.max(opts.viewport_height, grid.lines)
-    grid.left = horizontal(opts.canvas_anchor, w - grid.columns)
-    grid.above = vertical(opts.canvas_anchor, h - grid.lines)
+    grid.in_viewport(opts.viewport_width, opts.viewport_height, opts.canvas_anchor)?
+}
+
+/// Reposition the finished canvas, including any filter-induced size changes.
+/// A smaller viewport keeps the artwork intact with no negative offsets.
+pub fn Grid.in_viewport(move grid: Grid, width: u64, height: u64, anchor: Anchor) -> Grid fails { RenderError } {
+    if width > MAX_WIDTH || height > MAX_HEIGHT { fail .InvalidSize }
+    let w = std.num.max(width, grid.columns)
+    let h = std.num.max(height, grid.lines)
+    grid.left = horizontal(anchor, w - grid.columns)
+    grid.above = vertical(anchor, h - grid.lines)
     if (grid.left + grid.columns) * grid.lines > MAX_CELLS { fail .Limit }
     grid
 }

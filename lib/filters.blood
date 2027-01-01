@@ -277,6 +277,9 @@ priv fn apply_filter(grid: Grid, filter: Filter) -> Grid fails { RenderError } {
 /// Drop unused columns on the right without losing indentation or blank rows.
 /// Useful when the layout width is a wrapping limit rather than a fixed size.
 pub fn Grid.fit_width(move grid: Grid) -> Grid {
+    // Remove invisible runs as well as reducing the reported width. A later
+    // reflection must never visit a space beyond the new right edge.
+    for row in mut grid.rows { trim_row(mut row, .Truecolour) }
     let right = 0u64
     walk_grid(grid, false, false) { x, _y, _text, width, _style =>
         right = std.num.max(right, x + width)

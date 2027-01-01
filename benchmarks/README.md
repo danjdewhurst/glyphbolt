@@ -71,3 +71,7 @@ metallic colour, adds a Unicode border and serializes the result to RGB ANSI.
 This measures all four filters and encoding without terminal I/O. Compare
 with the same filter benchmark across builds. A plain banner omits the
 filters and colour bytes.
+
+Run `blood bench -k bench_rotate_mirror --samples 31` for reversed row
+traversal and a quarter turn. Its six-column box contains a wide glyph,
+so the centre row needs two columns after rotation.

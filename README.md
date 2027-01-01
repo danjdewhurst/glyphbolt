@@ -137,7 +137,7 @@ printf '  left\n  right\n' | ./gbolt text --filter crop --filter mirror --filter
 
 - **Colour.** `rainbow` replaces foreground colours. `metallic` adds bands of steel, tinted by existing RGB foregrounds. Both keep background colours. Use `--colour 256` or `--colour rgb` to save ANSI artwork. Plain output skips colour filters.
 - **Geometry.** `mirror` reflects left to right. `flip` reflects top to bottom. Use `rotate-N` with 0, 45, 90, 135, 180, 225, 270 or 315 degrees clockwise. Directional symbols turn when an equivalent exists. A diagonal turn makes a square of side width + height − 1. Quarter turns reserve two columns for each source row containing a wide character. Repeated turns can expand these rows. A zero-width space separates graphemes that would otherwise combine.
-- **Margins.** `crop` trims all four blank margins and preserves painted backgrounds. Cropping a blank canvas gives a 0×0 grid. `border` adds a one-cell frame on each side. Use `--ascii` for an ASCII frame. Automatic width reserves space for borders and drops unused right padding with the default top-left anchors. An explicit `--width` sets the canvas size **before** filtering. Each intermediate canvas must fit the [layout limits](#cli-behaviour). Position in the viewport stays fixed.
+- **Margins.** `crop` trims all four blank margins and preserves painted backgrounds. Cropping a blank canvas gives a 0×0 grid. `border` adds a one-cell frame on each side. Use `--ascii` for an ASCII frame. Automatic width reserves space for borders and drops unused right padding with the default top-left anchors. An explicit `--width` sets the canvas size **before** filtering. Each intermediate canvas must fit the [layout limits](#cli-behaviour). The CLI positions the finished canvas in the viewport. A rotated result can exceed the terminal size. Try a smaller starting width.
 
 ### Blood library
 
@@ -154,7 +154,7 @@ assert grid.cell(2, 0).is_none()
 
 Use `glyphbolt.parse_figfont(source)?` for an in-memory font. Pass the result to `glyphbolt.render_figfont(text, font, options)?` or `glyphbolt.layout_figfont(text, font, options)?`. An optional `FigOptions` argument controls spacing, direction and hardblanks. `glyphbolt.read_font_zip(bytes)?` checks and expands a pack into names and UTF-8 source strings. Parse each source before use. For name discovery alone, call `glyphbolt.list_font_zip(bytes)?`.
 
-Transform a grid with `grid.filtered([.Crop, .Rotate(2), .Rainbow, .Border(false)])?`. This consumes the grid and returns a new one. The [filter API](lib/filters.blood) counts clockwise eighth-turns. Use `.Border(true)` for ASCII. Call `grid.fit_width()` first to discard unused right padding while keeping indentation and blank rows.
+Transform a grid with `grid.filtered([.Crop, .Rotate(2), .Rainbow, .Border(false)])?`. This consumes the grid and returns a new one. The [filter API](lib/filters.blood) counts clockwise eighth-turns. Use `.Border(true)` for ASCII. Call `grid.fit_width()` first to discard unused right padding while keeping indentation and blank rows. Filters preserve viewport offsets. Call `grid.in_viewport(80, 24, .Centre)?` after filtering to recalculate them.
 
 #### Reusing fonts and rendering asynchronously
 

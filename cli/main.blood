@@ -168,6 +168,10 @@ priv fn render_request(req: Request, json: bool) -> u8
         },
         _ => ?
     }
+    // A border, crop or rotation can change both dimensions. Defer the
+    // viewport offset and its area check until the final canvas is known.
+    let anchor = opts.canvas_anchor
+    if !req.filters.is_empty() { opts.canvas_anchor = .NW }
     let grid = if font is .Some(selected) {
         glyphbolt.layout_figfont(input, selected, opts, req.fig)?
     } else {
@@ -175,7 +179,7 @@ priv fn render_request(req: Request, json: bool) -> u8
     }
     // Unused columns must not turn into dozens of blank rows on rotation.
     if !req.filters.is_empty() && req.options.width == 0 &&
-       opts.text_anchor is .NW && opts.canvas_anchor is .NW {
+       opts.text_anchor is .NW && anchor is .NW {
         for filter in req.filters {
             if filter is .Crop { break }
             if filter is .Mirror | .Rotate(_) | .Border(_) {
@@ -184,15 +188,17 @@ priv fn render_request(req: Request, json: bool) -> u8
             }
         }
     }
-    // A redirected plain banner needs no per-cell colour runs.
-    let output = if req.filters.is_empty() {
-        grid.to_text(opts.colour)
-    } else if opts.colour is .Plain {
-        let geometry = req.filters.filter { f => !(f is .Rainbow | .Metallic) }
-        grid.filtered(geometry)?.to_text(.Plain)
-    } else {
-        grid.filtered(req.filters)?.to_text(opts.colour)
+    if !req.filters.is_empty() {
+        // A redirected plain banner needs no per-cell colour runs.
+        if opts.colour is .Plain {
+            let geometry = req.filters.filter { f => !(f is .Rainbow | .Metallic) }
+            grid = grid.filtered(geometry)?
+        } else {
+            grid = grid.filtered(req.filters)?
+        }
+        grid = grid.in_viewport(opts.viewport_width, opts.viewport_height, anchor)?
     }
+    let output = grid.to_text(opts.colour)
     if req.output.is_empty() { return stdout(output, json) }
     try {
         if req.overwrite && !req.font.is_empty() { let _ = can_replace(req.output, req.font)? }
