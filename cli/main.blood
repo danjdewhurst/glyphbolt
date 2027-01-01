@@ -4,8 +4,72 @@ priv fn startup_message() -> str {
     "${glyphbolt.NAME} (development build)\n"
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(startup_message())?
+priv fn help_text() -> str {
+    "Usage: glyphbolt [--json-errors] [--help | --version]
+       gbolt     [--json-errors] [--help | --version]
+
+With no options, print the build description. No input is read.
+
+  -h, --help         Show this help.
+      --version      Print the build description.
+      --json-errors  Write errors as JSON on stderr (default: plain text).
+
+JSON fields: code and message. Exit codes:
+  0  Success or closed output pipe
+  1  Cannot write to stdout (output_error)
+  2  Invalid arguments (invalid_arguments)
+
+Example: gbolt --json-errors --version
+"
+}
+
+priv fn report(json: bool, code: str, message: str) needs { std.sys.Stdio } {
+    // Only fixed, JSON-safe diagnostics reach this function.
+    let line = if json {
+        "{\"code\":\"${code}\",\"message\":\"${message}\"}\n"
+    } else {
+        "glyphbolt: ${message}\n"
+    }
+    try {
+        std.sys.Stdio.write_err_bytes_no_sigpipe(line)?
+    } catch {
+        // If stderr is closed, the exit status still reports the original error.
+        std.sys.IoError { .. } => { return },
+    }
+}
+
+priv fn run(args: std.Vec<str>) -> u8 needs { std.sys.Stdio } {
+    let json = false
+    let help = false
+    let version = false
+    let invalid = false
+    for arg in args {
+        match arg {
+            "--json-errors" => { json = true },
+            "--help" | "-h" => { help = true },
+            "--version" => { version = true },
+            _ => { invalid = true },
+        }
+    }
+    if invalid || (help && version) {
+        report(json, "invalid_arguments", "Expected --help or --version with optional --json-errors. See glyphbolt --help.")
+        return 2
+    }
+    let output = if help { help_text() } else { startup_message() }
+    try {
+        std.sys.Stdio.write_out_no_sigpipe(output)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .BrokenPipe { return 0 }
+            report(json, "output_error", "Could not write to stdout.")
+            return 1
+        },
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    run(std.os.args())
 }
 
 test "the CLI identifies the library in one plain text line" {

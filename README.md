@@ -1,6 +1,6 @@
 # Glyphbolt
 
-Glyphbolt is a planned [Blood](https://github.com/anomalyco/blood) toolkit for rendering text, images, animations and diagrams in the terminal. **People and AI agents are both first-class users.** The intended command is `glyphbolt`, with `gbolt` as shorthand.
+Glyphbolt is a planned [Blood](https://github.com/anomalyco/blood) toolkit for rendering text, images, animations and diagrams in the terminal. **People and AI agents are both first-class users.** The command is `glyphbolt`, with `gbolt` as shorthand.
 
 ## Designed for AI agents
 
@@ -17,7 +17,7 @@ See the [agent-friendly CLI guidelines](AGENTS.md#agent-friendly-cli) for how we
 
 ## Development setup
 
-The [Blood workspace](workspace.blood) contains a host-independent [library](lib) and a [CLI](cli). The executable currently prints `Glyphbolt (development build)`. Rendering and the `gbolt` shorthand are [planned](ROADMAP.md).
+The [Blood workspace](workspace.blood) contains a host-independent [library](lib) and a [CLI](cli). Build `glyphbolt` in the repository root to enable the `gbolt` symlink on systems that support symbolic links.
 
 Install [Blood](https://github.com/anomalyco/blood) and a compatible Clang compiler. Run these commands from the repository root. The workspace selects Blood 0.0.30 without changing your global default.
 
@@ -27,12 +27,19 @@ blood check
 blood lint
 blood test
 blood build cli.main --release -o ./glyphbolt
-./glyphbolt
+./glyphbolt --help
+./gbolt --version
 ```
+
+### CLI behaviour
+
+Both names accept the same options. Run with no arguments or `--version` to print the build description. Use `-h` or `--help` for usage. The CLI reads no stdin yet. Rendering is [planned](ROADMAP.md).
+
+Success exits with 0. A closed output pipe also stops quietly. Other stdout failures exit with 1 (`output_error`). Unknown arguments or combining help with version exit with 2 (`invalid_arguments`). Errors go to stderr as plain text by default. Add `--json-errors` anywhere to get one JSON object with a stable `code` and a human-readable `message`. For example, `./gbolt --json-errors --unknown` leaves stdout empty and exits with 2.
 
 ## Feature comparison
 
-Glyphbolt has no rendering features yet. Speed, memory use and rendering quality still need benchmarks.
+Glyphbolt supports built-in help and JSON errors under both command names. It has no rendering features yet. Speed, memory use and rendering quality still need benchmarks.
 
 [Banners and drawing](#banners-and-drawing) · [Images](#images) · [Animation](#animation) · [Diagrams](#diagrams) · [Sources](#sources)
 
