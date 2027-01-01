@@ -1,0 +1,77 @@
+namespace glyphbolt
+
+pub const MAX_CACHED_FONTS: u64 = 32
+pub const MAX_CACHED_SOURCE_BYTES: u64 = 4 * MAX_INPUT
+pub const MAX_CACHED_ROWS: u64 = 2 * MAX_FONT_ROWS
+
+@derive(Copy, Eq)
+pub enum FontCacheError {
+    InvalidName { index: u64 }
+    Duplicate { index: u64 }
+    InvalidFont { index: u64, error: FigError }
+    FontLimit { index: u64 }
+    SourceLimit { index: u64 }
+    RowLimit { index: u64 }
+}
+
+priv struct CachedFont {
+    font: FigFont
+    source_bytes: u64
+}
+
+/// An explicit, caller-owned cache. Lookups borrow the parsed font. The cache
+/// retains no raw source strings and never silently evicts another entry.
+pub struct FontCache {
+    priv fonts: std.BTreeMap<str, CachedFont> = std.BTreeMap.new()
+    priv bytes: u64 = 0
+    priv rows: u64 = 0
+}
+
+pub fn FontCache.new() -> FontCache { FontCache {} }
+pub fn FontCache.len(cache: FontCache) -> u64 { cache.fonts.len() }
+
+pub fn FontCache.get(cache: FontCache, name: str) -> Option<view FigFont> from { cache } {
+    let .Some(entry) = cache.fonts.get_view(name) else { return .None }
+    .Some(entry.font)
+}
+
+// Even an empty row owns a string record. Count surviving glyphs after tag overrides.
+priv fn cached_rows(font: FigFont) -> u64 {
+    font.glyph_count() * font.height + font.comments.len()
+}
+
+/// Add a complete batch or leave the cache unchanged. Names are case-sensitive
+/// keys of 1 to 255 bytes. Evict a key before replacing it. Indices start at zero.
+pub fn FontCache.preload(mut cache: FontCache, sources: [ArchivedFont]) fails { FontCacheError } {
+    let available = MAX_CACHED_FONTS - cache.len()
+    if sources.len() > available { fail .FontLimit(available) }
+    let added = 0u64
+    errdefer {
+        for item in sources[..added] { let _ = cache.evict(item.name) }
+    }
+    for i in 0..sources.len() {
+        let item: view ArchivedFont = sources[i]
+        if item.name.is_empty() || item.name.len() > 255 { fail .InvalidName(i) }
+        if cache.fonts.contains(item.name) { fail .Duplicate(i) }
+        let source_bytes = item.source.len()
+        if source_bytes > MAX_CACHED_SOURCE_BYTES - cache.bytes { fail .SourceLimit(i) }
+        let font = parse_figfont(item.source) catch { error => fail .InvalidFont { index: i, error } }
+        let rows = cached_rows(font)
+        if rows > MAX_CACHED_ROWS - cache.rows { fail .RowLimit(i) }
+        cache.fonts.insert(item.name.clone(), CachedFont { font, source_bytes })
+        cache.bytes += source_bytes
+        cache.rows += rows
+        added += 1
+    }
+}
+
+pub fn FontCache.evict(mut cache: FontCache, name: str) -> bool {
+    let .Some(entry) = cache.fonts.remove(name) else { return false }
+    cache.bytes -= entry.source_bytes
+    cache.rows -= cached_rows(entry.font)
+    true
+}
+
+pub fn FontCache.clear(mut cache: FontCache) {
+    cache = FontCache.new()
+}

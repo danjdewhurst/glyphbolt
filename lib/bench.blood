@@ -9,3 +9,38 @@ pub fn bench_banner(mut b: std.perf.Bencher) -> u64 {
     }
     total
 }
+
+// Keep data construction outside the measured loop. A small, one-line
+// FIGfont makes the relative cost of repeated parsing easy to see.
+priv fn bench_source() -> str {
+    let data = "flf2a\x7f 1 1 4 -1 0\n"
+    for c in 32u32..127 {
+        std.text.push_char(mut data, std.text.Char(c))
+        data.push(if c == 64 { "##\n" } else { "@@\n" })
+    }
+    data
+}
+
+pub fn bench_parse_and_render(mut b: std.perf.Bencher) -> u64 {
+    let source = bench_source()
+    let total = 0u64
+    while b.step() {
+        let .Ok(font) = try parse_figfont(source) else { return 0 }
+        let result = render_figfont("Glyphbolt", font, .{}) ?? ""
+        total += result.len().black_box()
+    }
+    total
+}
+
+pub fn bench_cached_render(mut b: std.perf.Bencher) -> u64 {
+    let cache = FontCache.new()
+    let batch = [ArchivedFont { name: "sample", source: bench_source() }]
+    if (try cache.preload(batch)).is_err() { return 0 }
+    let total = 0u64
+    while b.step() {
+        let .Some(font) = cache.get("sample") else { return 0 }
+        let result = render_figfont("Glyphbolt", font, .{}) ?? ""
+        total += result.len().black_box()
+    }
+    total
+}

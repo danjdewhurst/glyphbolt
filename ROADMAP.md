@@ -29,7 +29,7 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 
 - [x] Parse external FIGlet and TOIlet fonts, including ZIP files. List, inspect, preview, validate and install fonts and packs. Bound decompression and reject unsafe paths. [2–9]
 - [x] Parse in-memory fonts. [10]
-- [ ] Support cache preload and eviction, and synchronous and asynchronous rendering. [11, 13]
+- [x] Support cache preload and eviction, and synchronous and asynchronous rendering. [11, 13]
 - [x] Implement horizontal and vertical fitting, kerning, smushing rules and bitmasks, hardblanks, direction and alignment. [14–20]
 - [ ] Handle paragraph joining, control files, legacy encodings and blank lines. [23–26]
 - [x] Set named or RGB colours. [27–28]

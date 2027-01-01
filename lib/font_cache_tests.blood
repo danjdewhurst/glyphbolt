@@ -1,0 +1,121 @@
+namespace glyphbolt
+
+priv fn cache_fixture(name: str) -> ArchivedFont {
+    ArchivedFont { name: name.clone(), source: fig_fixture("flf2a$$ 1 1 4 -1 0\n") }
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn cached_glyph_width(cache: FontCache, name: str) -> Option<u64> {
+    let .Some(font) = cache.get(name) else { return .None }
+    let .Some(glyph) = font.glyph(65) else { return .None }
+    .Some(glyph.width)
+}
+
+test "font cache borrows independent FIGlet and TOIlet entries without copying" {
+    let cache = FontCache.new()
+    let other = FontCache.new()
+    {
+        let pack = zip.Archive.new()
+        pack.put("a.flf", fig_fixture("flf2a$$ 1 1 4 -1 0\n"), .Deflated)?
+        pack.put("b.tlf", fig_fixture("tlf2a$$ 1 1 4 0 0\n"), .Stored)?
+        cache.preload(read_font_zip(pack.to_bytes())?)?
+    }
+    assert cache.len() == 2 && other.len() == 0
+    assert cached_glyph_width(cache, "a.flf") == .Some(2)
+    assert cached_glyph_width(cache, "A.flf").is_none()
+    let .Some(b) = cache.get("b.tlf") else { assert false; return }
+    assert b.format is .Toilet
+    assert cache.evict("a.flf")
+    assert !cache.evict("a.flf")
+    assert cached_glyph_width(cache, "b.tlf") == .Some(2)
+    cache.clear()
+    assert cache.len() == 0 && cache.get("b.tlf").is_none()
+    cache.preload([cache_fixture("b.tlf")])?
+    assert cache.len() == 1
+}
+
+test "font cache failed batches preserve prior entries and both budgets" {
+    let cache = FontCache.new()
+    cache.preload([cache_fixture("first")])?
+    let bytes = cache.bytes
+    let rows = cache.rows
+    let bad = ArchivedFont { name: "broken", source: "not a font" }
+    let invalid = try cache.preload([cache_fixture("next"), move bad])
+    assert invalid is .Err(.InvalidFont { index: 1, error: FigError { kind: .Header, line: 1 } })
+    for duplicate in ["first", "next"] {
+        let result = try cache.preload([cache_fixture("next"), cache_fixture(duplicate)])
+        assert result is .Err(.Duplicate(1))
+    }
+    assert (try cache.preload([cache_fixture("")])) is .Err(.InvalidName(0))
+    assert cache.len() == 1 && cache.get("next").is_none()
+    assert cached_glyph_width(cache, "first") == .Some(2)
+    assert cache.bytes == bytes && cache.rows == rows
+}
+
+test "font cache entry budget is reusable after eviction" {
+    let cache = FontCache.new()
+    let batch: Vec<ArchivedFont> = []
+    for i in 0..MAX_CACHED_FONTS { batch.push(cache_fixture("font-$i")) }
+    cache.preload(batch)?
+    assert (try cache.preload([cache_fixture("extra")])) is .Err(.FontLimit(0))
+    assert cache.evict("font-1")
+    assert (try cache.preload([cache_fixture("first"), cache_fixture("extra")])) is .Err(.FontLimit(1))
+    assert cache.get("first").is_none()
+    cache.preload([cache_fixture("extra")])?
+    assert cache.len() == MAX_CACHED_FONTS
+    cache.clear()
+    assert cache.rows == 0 && cache.bytes == 0
+}
+
+@tag("stress")
+test "font cache charges empty glyph rows independently of source bytes" {
+    let data = "flf2a$$ 128 1 2 -1 0\n"
+    let glyph = ""
+    for _ in 0..128 { glyph.push("@\n") }
+    for i in 0..(MAX_FONT_ROWS / 128) {
+        if i >= STANDARD_GLYPHS { data.push("${i + 1000}\n") }
+        data.push(glyph)
+    }
+    let cache = FontCache.new()
+    for i in 0..(MAX_CACHED_ROWS / MAX_FONT_ROWS) {
+        cache.preload([ArchivedFont { name: "tall-$i", source: data.clone() }])?
+    }
+    assert cache.rows == MAX_CACHED_ROWS
+    assert (try cache.preload([cache_fixture("small")])) is .Err(.RowLimit(0))
+    assert cache.evict("tall-0")
+    let result = try cache.preload([cache_fixture("first"), ArchivedFont { name: "again", source: data }])
+    assert result is .Err(.RowLimit(1))
+    assert cache.get("first").is_none() && cache.rows == MAX_FONT_ROWS
+    cache.preload([cache_fixture("small")])?
+}
+
+@tag("stress")
+test "font cache bounds total source bytes and reclaims the budget" {
+    let data = fig_fixture("flf2a$$ 1 1 4 -1 0\n")
+    while data.len() < MAX_INPUT {
+        let width = std.num.min(MAX_FONT_LINE, MAX_INPUT - data.len() - 1)
+        std.text.push_pad_start(mut data, "", width, std.text.Char(32))
+        data.push("\n")
+    }
+    let cache = FontCache.new()
+    for i in 0..(MAX_CACHED_SOURCE_BYTES / MAX_INPUT) {
+        cache.preload([ArchivedFont { name: "large-$i", source: data.clone() }])?
+    }
+    assert cache.bytes == MAX_CACHED_SOURCE_BYTES
+    assert (try cache.preload([cache_fixture("small")])) is .Err(.SourceLimit(0))
+    assert cache.evict("large-0")
+    let result = try cache.preload([cache_fixture("first"), ArchivedFont { name: "again", source: data }])
+    assert result is .Err(.SourceLimit(1))
+    assert cache.get("first").is_none() && cache.bytes == MAX_CACHED_SOURCE_BYTES - MAX_INPUT
+    cache.preload([cache_fixture("small")])?
+}
+
+test "the measured cache workloads render the same nonempty text" {
+    let cache = FontCache.new()
+    let data = bench_source()
+    let direct = render_figfont("Glyphbolt", parse_figfont(data)?, .{})?
+    cache.preload([ArchivedFont { name: "sample", source: data }])?
+    let .Some(font) = cache.get("sample") else { assert false; return }
+    assert direct == "Glyphbolt\n"
+    assert render_figfont("Glyphbolt", font, .{})? == direct
+}

@@ -1,0 +1,24 @@
+namespace glyphbolt
+
+/// Start one render in the caller's task service. The callback owns the task
+/// and must join it or cancel it within this scope.
+@inline
+pub fn render_async(input: str, options: Options,
+    use_task: |move std.tasks.Task<str, RenderError>| -> ())
+    needs { std.tasks.Tasks } {
+    scope {
+        let task = fork { render(input, options)? }
+        use_task(move task)
+    }
+}
+
+/// Share a parsed or cached font for the lifetime of this task scope.
+@inline
+pub fn render_figfont_async(input: str, font: FigFont, options: Options, fig: FigOptions,
+    use_task: |move std.tasks.Task<str, RenderError>| -> ())
+    needs { std.tasks.Tasks } {
+    scope {
+        let task = fork { render_figfont(input, font, options, fig)? }
+        use_task(move task)
+    }
+}
