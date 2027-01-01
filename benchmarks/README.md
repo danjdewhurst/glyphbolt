@@ -42,6 +42,6 @@ Use `blood bench` to measure the library alone.
 
 Run `glyphbolt banner --width 80 --no-colour --font examples/keycaps.tlf Glyphbolt`
 with the same protocol. Both builds read the [same font](../examples/keycaps.tlf)
-from the candidate checkout. Compare each output with [keycaps.txt](keycaps.txt).
+from the candidate checkout. Compare both outputs with the candidate’s [keycaps.txt](keycaps.txt).
 This workload includes file access, TOIlet parsing, layout and UTF-8 output.
 Like Banner v1, this is informational.

@@ -115,6 +115,14 @@ priv fn fig_wrap(mut pen: Pen, text: str, end: u64, changes: [StyleChange],
 /// font replaces opts.font. Both axes honour font metadata by default.
 pub fn layout_figfont(input: str, font: FigFont, opts: Options, fig: FigOptions = FigOptions {})
     -> Grid fails { RenderError } {
+    let work = MAX_FIG_WORK
+    layout_figfont_bounded(input, font, opts, fig, mut work)?
+}
+
+/// Share a work budget between several renders. Counts expanded row bytes
+/// and positioned cells including overlaps. Each render retains its own cap.
+pub fn layout_figfont_bounded(input: str, font: FigFont, opts: Options, fig: FigOptions, mut remaining: u64)
+    -> Grid fails { RenderError } {
     validate(input, opts)?
     let banner = FigBanner.new(font, fig.vertical)?
     let changes: Vec<StyleChange> = []
@@ -130,11 +138,13 @@ pub fn layout_figfont(input: str, font: FigFont, opts: Options, fig: FigOptions 
             let line = fig_wrap(mut pen, text, end, changes, font, opts, fig)?
             let left = horizontal(opts.text_anchor, opts.width - line.width())
             banner.stack(move line, left)?
+            if banner.work > remaining { fail .Limit }
             if opts.height > 0 && banner.height() > opts.height { fail .TooTall }
             if banner.height() * opts.width > MAX_CELLS { fail .Limit }
             if pen.at == end && pen.spaces == 0 { break }
         }
     }
+    remaining -= banner.work
     let rows = banner.into_rows(show_hardblank: fig.show_hardblank, ascii: opts.ascii)
     position_grid(Grid { rows, columns: opts.width }, opts)?
 }

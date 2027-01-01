@@ -42,12 +42,13 @@ test "font ZIP checks payload integrity even for ignored files" {
     archive.put("notes.txt", "plain", .Stored)?
     assert (try read_font_zip(archive.to_bytes())) is .Err(.NoFonts)
     archive.put("bad.flf", [255u8], .Deflated)?
-    assert (try read_font_zip(archive.to_bytes())) is .Err(.InvalidUtf8)
+    assert (try read_font_zip(archive.to_bytes())) is .Err(.InvalidUtf8("bad.flf"))
     archive.put("bad.flf", "valid", .Stored)?
     archive.put_entry(zip.Entry {
         path: "notes.txt", method: .Stored, uncompressed_size: 1, raw_compressed: [1], crc32: 0,
     })?
     assert (try read_font_zip(archive.to_bytes())) is .Err(.Invalid)
+    assert (try read_font_zip(archive.to_bytes(), "bad.flf")) is .Err(.Invalid)
     assert (try read_font_zip("PK")) is .Err(.Invalid)
 }
 

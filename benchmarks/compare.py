@@ -69,7 +69,10 @@ def benchmark(paths, workload="startup-v2", fixture_name="startup.txt", args=())
     order = list(paths)
     expected = {}
     for name, path in paths.items():
-        fixture = path.parent / "benchmarks" / fixture_name
+        # Keycaps uses the candidate's font for both binaries. Keep its
+        # expected art paired with that input if the sample font changes.
+        owner = paths["candidate"] if workload == "keycaps-v1" else path
+        fixture = owner.parent / "benchmarks" / fixture_name
         # The first baseline predates the fixture.
         if name == "base" and workload == "startup-v2" and not fixture.exists():
             expected[name] = b"Glyphbolt (development build)\n"

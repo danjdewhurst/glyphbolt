@@ -49,3 +49,32 @@ test "a failed write leaves no partial output" {
         assert std.sys.Fs.list(".")?.len() == 1
     }
 }
+
+priv layer SecondWriteFails: std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        if std.bytes.eq(bytes, "second") { fail std.sys.io(.Denied, "") }
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+    ..
+}
+
+test "a late install failure leaves only earlier complete files" {
+    provide { std.sys.MemFs } {
+        let files = [
+            glyphbolt.ArchivedFont { name: "one.flf", source: "first" },
+            glyphbolt.ArchivedFont { name: "two.tlf", source: "second" },
+        ]
+        provide { SecondWriteFails } {
+            let denied = try {
+                install_fonts("fonts", files)?
+                false
+            } catch {
+                std.sys.IoError { kind: .Denied, .. } => true,
+                _ => ?
+            }
+            assert denied
+        }
+        assert std.sys.Fs.read_text("fonts/one.flf")? == "first"
+        assert std.sys.Fs.list("fonts")?.len() == 1
+    }
+}

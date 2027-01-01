@@ -125,7 +125,10 @@ test "font controls cannot reach glyphs, header, comments or code tags" {
 }
 
 test "bad glyph rows and partial files report the first affected line" {
-    for row in ["", "X@@@", "X@ ", "xxxxx@@", "\u{301}x@@", "\u{200d}@@"] {
+    assert fig_row("X @@", 1, false)? == "X "
+    let padded = fig_fixture("flf2a$$ 1 1 4 -1 0\n").replace("@@\n", "@@   \n")
+    assert parse_figfont(padded)?.glyph_count() == 102
+    for row in ["", "   ", "X@@@", "xxxxx@@", "\u{301}x@@", "\u{200d}@@"] {
         let bad = try parse_figfont("flf2a$$ 1 1 4 -1 0\n$row\n")
         assert bad is .Err(FigError { kind: .Glyph, line: 2 })
     }

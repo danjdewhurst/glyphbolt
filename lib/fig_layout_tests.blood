@@ -64,3 +64,23 @@ test "FIGlet height, glyph widths, work and dimensions stay bounded" {
     assert render_figfont("AA", large, Options { width: 2 })? == "A\nA\n"
     assert render_figfont("A A", large, Options { width: 2 })? == "A\nA\n"
 }
+
+test "word replay preserves smushed pairs in both directions and vertical fitting closes blank lines" {
+    let source = fig_fixture("flf2a$$ 1 1 4 1 0 0 129\n")
+    source.push("65\nAA@@\n66\nBB@@\n")
+    let font = parse_figfont(source)?
+    let opts = Options { width: 9 }
+    assert render_figfont("AAB BBA", font, opts)? == "AAABB\nBBBAA\n"
+    assert render_figfont("AAB BBA", font, opts, rtl: .Some(true))? == "BBAAA\nAABBB\n"
+    assert render_figfont("A\n\nB", font, opts, vertical: .Fit)? == "AA\nBB\n"
+    assert render_figfont("A\n\nB", font, opts, vertical: .Full)? == "AA\n\nBB\n"
+}
+
+test "a shared FIGlet budget includes work in earlier renders" {
+    let font = identity_font()?
+    let work = 10u64
+    let grid = layout_figfont_bounded("AB", font, .{}, .{}, mut work)?
+    assert grid.to_text(.Plain) == "AB\n"
+    assert work == 3
+    assert (try layout_figfont_bounded("AB", font, .{}, .{}, mut work)) is .Err(.Limit)
+}

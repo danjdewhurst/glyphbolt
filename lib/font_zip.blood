@@ -3,8 +3,8 @@ namespace glyphbolt
 pub const MAX_FONT_ZIP_BYTES: u64 = 16_777_216
 priv const MAX_ZIP_ENTRIES: u64 = 512
 
-@derive(Copy, Eq)
-pub enum FontZipError { Invalid, UnsafePath, Duplicate, Limit, NoFonts, InvalidUtf8 }
+@derive(Eq)
+pub enum FontZipError { Invalid, UnsafePath, Duplicate, Limit, NoFonts, MissingEntry, InvalidUtf8 { name: str } }
 
 /// A portable basename, including its extension, and the original UTF-8 file.
 /// The caller must parse the source as a font before using or installing it.
@@ -49,7 +49,8 @@ priv fn zip_error(error: zip.Error) -> FontZipError {
 
 /// Read a single font or pack in archive order, discarding directory names.
 /// Check every entry (even non-font metadata) before returning any files.
-pub fn read_font_zip(data: [u8]) -> Vec<ArchivedFont> fails { FontZipError } {
+/// An exact selection only needs to decode the requested font as UTF-8.
+pub fn read_font_zip(data: [u8], select: str = "") -> Vec<ArchivedFont> fails { FontZipError } {
     let limits = zip.Options {
         max_entries: MAX_ZIP_ENTRIES,
         max_archive_bytes: MAX_FONT_ZIP_BYTES,
@@ -78,11 +79,18 @@ pub fn read_font_zip(data: [u8]) -> Vec<ArchivedFont> fails { FontZipError } {
         }
         let name = std.path.file_name_in(.Posix, entry.path) catch { std.NotFound => fail .UnsafePath }
         if !font_suffix(name) { continue }
-        if !is_font_name(name) { fail .UnsafePath }
+        // Finder stores resource forks in AppleDouble files alongside its
+        // actual fonts. Ignore their contents after checking type and CRC.
+        if entry.path.starts_with("__MACOSX/") && name.starts_with("._") { continue }
         if !names.insert(std.text.ascii_lower_str(name)) { fail .Duplicate }
-        let source = bytes.into_str() catch { std.Malformed { .. } => fail .InvalidUtf8 }
+        if !select.is_empty() && name != select { continue }
+        if !is_font_name(name) { fail .UnsafePath }
+        let source = bytes.into_str() catch { std.Malformed { .. } => fail .InvalidUtf8(name) }
         fonts.push(ArchivedFont { name, source })
     }
-    if fonts.is_empty() { fail .NoFonts }
+    if fonts.is_empty() {
+        if !select.is_empty() { fail .MissingEntry }
+        fail .NoFonts
+    }
     fonts
 }

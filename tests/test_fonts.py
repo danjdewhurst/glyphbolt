@@ -141,6 +141,34 @@ class FontCommands(unittest.TestCase):
         self.assertTrue((self.dest / "two.tlf").is_symlink())
         self.assertFalse((self.dest / "one.flf").exists())
 
+    def test_finder_metadata_and_selected_entries(self):
+        self.pack(("one.flf", identity()), ("__MACOSX/sub/._one.flf", b"\x00\xff"))
+        self.assertEqual(self.both("fonts", "validate", self.archive), b"one.flf\n")
+        args = ("banner", "--font", self.archive, "--font-entry", "one.flf", "ABC")
+        self.pack(("one.flf", identity()), ("Other's.flf", b"bad name"), ("old.flf", b"\xff"))
+        self.assertEqual(self.both(*args), b"ABC\n")
+        self.error("invalid_archive", "fonts", "validate", self.archive)
+        self.pack(("one.flf", identity()), ("old.flf", b"\xff"))
+        self.assertIn("old.flf", self.error("invalid_archive", "fonts", "validate", self.archive))
+        self.pack(("one.flf", identity()), ("__MACOSX/../._hidden.flf", b"metadata"))
+        self.error("invalid_archive", *args)
+        self.pack(("one.flf", identity()), ("keys.tlf", SAMPLE))
+        message = self.error("layout_error", "fonts", "preview", self.archive, "--width", "1")
+        self.assertIn("keys.tlf", message)
+
+    def test_directory_link_is_explicit_but_child_links_are_never_written(self):
+        self.dest.mkdir()
+        link = self.root / "link"
+        link.symlink_to(self.dest)
+        self.assertEqual(run("./gbolt", "fonts", "install", self.font, "--to", link).returncode, 0)
+        self.assertEqual((self.dest / self.font.name).read_bytes(), identity())
+        (self.dest / KEYCAPS.name).symlink_to(self.font)
+        self.assertEqual(self.both("fonts", "list", link), b"Identity font.flf\n")
+        self.error("output_exists", "fonts", "install", KEYCAPS, "--to", link, status=1)
+        self.assertEqual(self.font.read_bytes(), identity())
+        (self.dest / "broken.tlf").write_bytes(b"\xff")
+        self.assertIn("broken.tlf", self.error("invalid_font", "fonts", "preview", link))
+
     def test_malformed_archives_and_limits(self):
         self.pack(("valid.flf", identity()), ("notes.txt", b"x" * 1_048_577))
         self.error("invalid_archive", "fonts", "validate", self.archive)
