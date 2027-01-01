@@ -20,18 +20,11 @@ priv fn append_run(mut row: Row, text: str, style: Style) {
     }
 }
 
-priv fn trim_row(mut row: Row) {
-    while !row.runs.is_empty() {
-        let last = row.runs.len() - 1
-        let end = row.runs[last].text.len()
-        while end > 0 && row.runs[last].text.byte(end - 1) == ' ' { end -= 1 }
-        if end > 0 {
-            if end < row.runs[last].text.len() {
-                row.runs[last].text = row.runs[last].text[..end].clone()
-            }
-            break
-        }
-        row.runs.truncate(last)
+priv fn trim_row(mut row: Row, mode: ColourMode = .Plain) {
+    let (count, end) = visible_end(row, mode)
+    row.runs.truncate(count)
+    if count > 0 && end < row.runs[count - 1].text.len() {
+        row.runs[count - 1].text = row.runs[count - 1].text[..end].clone()
     }
 }
 
@@ -49,7 +42,7 @@ priv fn add_row(mut grid: Grid, letters: [Cell], opts: Options) fails { RenderEr
     if opts.blank_lines is .Keep && opts.height > 0 && height > opts.height { fail .TooTall }
     if height > MAX_HEIGHT || height * opts.width > MAX_CELLS { fail .Limit }
     let end = letters.len()
-    while end > 0 && letters[end-1].text == " " { end -= 1 }
+    while end > 0 && (letters[end-1].text == " " || letters[end-1].width == 0) { end -= 1 }
     let width = line_width(letters[..end], if banner { 1 } else { 0 })
     let left = horizontal(opts.text_anchor, opts.width - width)
     for y in 0..rows {
@@ -66,6 +59,12 @@ priv fn add_row(mut grid: Grid, letters: [Cell], opts: Options) fails { RenderEr
         if banner { trim_row(mut row) }
         grid.rows.push(move row)
     }
+}
+
+// Adjacent regional indicators, among others, can turn into a different
+// grapheme. Keep a zero-width boundary when two glyphs would join.
+priv fn joins_glyphs(a: str, b: str) -> bool {
+    std.text.next_grapheme("$a$b", 0) > a.len()
 }
 
 // Buffer only the current display line. On a word break carry its unfinished
@@ -155,6 +154,12 @@ pub fn layout(input: str, opts: Options) -> Grid fails { RenderError } {
                     place(mut grid, mut line, Cell { text: display.clone(), width: columns, style }, opts)?
                 }
                 column += count * width
+            } else if !ascii && after < end && !line.letters.is_empty() {
+                let previous = line.letters.len() - 1
+                let following = text[after..std.text.next_grapheme(text, after)]
+                if std.text.grapheme_width(following) > 0 && joins_glyphs(line.letters[previous].text, following) {
+                    line.letters.push(Cell { text: "\u{200b}", width: 0, style: line.letters[previous].style })
+                }
             }
             at = after
         }
@@ -168,10 +173,17 @@ priv fn position_grid(move grid: Grid, opts: Options) -> Grid fails { RenderErro
     if opts.height > 0 && grid.rows.len() > opts.height { fail .TooTall }
     grid.lines = if opts.height > 0 { opts.height } else { grid.rows.len() }
     grid.top = vertical(opts.text_anchor, grid.lines - grid.rows.len())
-    let w = std.num.max(opts.viewport_width, grid.columns)
-    let h = std.num.max(opts.viewport_height, grid.lines)
-    grid.left = horizontal(opts.canvas_anchor, w - grid.columns)
-    grid.above = vertical(opts.canvas_anchor, h - grid.lines)
+    grid.in_viewport(opts.viewport_width, opts.viewport_height, opts.canvas_anchor)?
+}
+
+/// Reposition the finished canvas, including any filter-induced size changes.
+/// A smaller viewport keeps the artwork intact with no negative offsets.
+pub fn Grid.in_viewport(move grid: Grid, width: u64, height: u64, anchor: Anchor) -> Grid fails { RenderError } {
+    if width > MAX_WIDTH || height > MAX_HEIGHT { fail .InvalidSize }
+    let w = std.num.max(width, grid.columns)
+    let h = std.num.max(height, grid.lines)
+    grid.left = horizontal(anchor, w - grid.columns)
+    grid.above = vertical(anchor, h - grid.lines)
     if (grid.left + grid.columns) * grid.lines > MAX_CELLS { fail .Limit }
     grid
 }

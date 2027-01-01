@@ -38,7 +38,7 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 
 ## 3. Add filters and programmable drawing
 
-- [ ] Chain rainbow and metallic filters on banners or normal text. Mirror, flip, rotate in 45° increments, crop and frame the result. [29–38]
+- [x] Chain rainbow and metallic filters on banners or normal text. Mirror, flip, rotate in 45° increments, crop and frame the result. [29–38]
 - [ ] Add an expandable canvas with directional printing, shapes, flood fill, repeating backgrounds, copying, overlapping transformations, reflected glyphs and cell inspection. Bound canvas growth and script work. [43–50]
 - [ ] Expose the same drawing operations in a REPL. After milestone 6, add timed refresh and delayed stepping. [51–53]
 

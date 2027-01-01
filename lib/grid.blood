@@ -107,20 +107,39 @@ priv fn vertical(anchor: Anchor, space: u64) -> u64 {
     }
 }
 
+// A reflection can move leading spaces to the end. Preserve a
+// painted background in ANSI, but never pad the end of plain text.
+priv fn visible_end(row: Row, mode: ColourMode) -> (u64, u64) {
+    let count = row.runs.len()
+    let end = 0u64
+    while count > 0 {
+        let last: view Run = row.runs[count - 1]
+        end = last.text.len()
+        if !(mode is .Plain) && !(last.style.bg is .Default) { break }
+        while end > 0 && last.text.byte(end - 1) == ' ' { end -= 1 }
+        if end > 0 { break }
+        count -= 1
+    }
+    (count, end)
+}
+
 /// A viewport positions the canvas without clipping it or filling the rest of the screen.
 pub fn Grid.to_text(grid: Grid, mode: ColourMode) -> str {
     let out = ""
     for _ in 0..grid.above + grid.top { out.push("\n") }
     for row in grid.rows {
         let active = Style {}
-        if !row.runs.is_empty() {
+        let (count, end) = visible_end(row, mode)
+        if count > 0 {
             std.text.push_pad_start(mut out, "", grid.left + row.left, std.text.Char(32))
-            for run in row.runs {
+            for i in 0..count {
+                let run: view Run = row.runs[i]
                 if active != run.style {
                     change_style(mut out, active, run.style, mode)
                     active = run.style
                 }
-                out.push(run.text)
+                if i + 1 == count { out.push(run.text[..end]) }
+                else { out.push(run.text) }
             }
             change_style(mut out, active, Style {}, mode)
         }

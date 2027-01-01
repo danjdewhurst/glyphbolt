@@ -1,0 +1,305 @@
+namespace glyphbolt
+
+pub const MAX_FILTERS: u64 = 16
+
+/// Rainbow replaces foreground colours. Metallic adds steel bands, tinted
+/// by any existing RGB foreground. Both retain backgrounds.
+/// Mirror reflects left to right. Flip reflects top to bottom. Rotate counts
+/// clockwise 45-degree steps modulo eight. Directional glyphs change when
+/// a matching symbol exists. Crop trims all four unpainted space margins.
+/// Border adds one cell per side, with ASCII or light box drawing.
+@derive(Copy, Eq)
+pub enum Filter {
+    Rainbow, Metallic, Mirror, Flip, Rotate { steps: u8 }, Crop, Border { ascii: bool }
+}
+
+// A horizontal spectrum with a slight slope, and bands of polished steel.
+// Keep RGB until encoding so the caller's indexed fallback applies as usual.
+priv const SPECTRUM: [u32; 18] = [
+    0xff5874, 0xff7357, 0xff9948, 0xffbf47, 0xffe065, 0xcfeb65,
+    0x8ae379, 0x54dc97, 0x34d5b6, 0x35cfdb, 0x48bdfa, 0x65a4ff,
+    0x828aff, 0xa482ff, 0xc47dfa, 0xe576e5, 0xfa6dc1, 0xff6097,
+]
+priv const STEEL: [u32; 10] = [
+    0x72879d, 0x9fb8ce, 0xcde1f4, 0xffffff, 0x91a6be,
+    0x526980, 0x718398, 0xb4c7d5, 0xf1f6fa, 0xa0b4c8,
+]
+
+priv fn filter_colour(filter: Filter, x: u64, y: u64, original: Colour) -> Colour {
+    let value = if filter is .Rainbow { SPECTRUM[(x + y) % SPECTRUM.len()] }
+                else { STEEL[(x + y * 2) % STEEL.len()] }
+    let red = value >> 16u32
+    let green = (value >> 8u32) & 255
+    let blue = value & 255
+    if filter is .Metallic && original is .Rgb { r, g, b } {
+        // Tint the steel with any previously applied RGB foreground.
+        red = (red * 2 + r.to_u32()) / 3
+        green = (green * 2 + g.to_u32()) / 3
+        blue = (blue * 2 + b.to_u32()) / 3
+    }
+    .Rgb { r: red.to_u8(), g: green.to_u8(), b: blue.to_u8() }
+}
+
+// Each ring lists a symbol's clockwise orientations, all the same UTF-8
+// length. The second field gives the mirror of the first, the third is the
+// number of 45-degree steps between adjacent symbols.
+priv fn orient(move text: str, filter: Filter) -> str {
+    let (ring, mirror, stride): (str, u64, u64) = match text {
+        "-" | "\\" | "|" | "/" => ("-\\|/", 0, 1),
+        "─" | "╲" | "│" | "╱" => ("─╲│╱", 0, 1),
+        "↑" | "↗" | "→" | "↘" | "↓" | "↙" | "←" | "↖" => ("↑↗→↘↓↙←↖", 0, 1),
+        "┼" | "╳" => ("┼╳", 0, 1),
+        "┌" | "┐" | "┘" | "└" => ("┌┐┘└", 1, 2),
+        "┏" | "┓" | "┛" | "┗" => ("┏┓┛┗", 1, 2),
+        "╔" | "╗" | "╝" | "╚" => ("╔╗╝╚", 1, 2),
+        "╭" | "╮" | "╯" | "╰" => ("╭╮╯╰", 1, 2),
+        "┬" | "┤" | "┴" | "├" => ("┬┤┴├", 0, 2),
+        "┳" | "┫" | "┻" | "┣" => ("┳┫┻┣", 0, 2),
+        "╦" | "╣" | "╩" | "╠" => ("╦╣╩╠", 0, 2),
+        "═" | "║" => ("═║", 0, 2),
+        "━" | "┃" => ("━┃", 0, 2),
+        "▀" | "▐" | "▄" | "▌" => ("▀▐▄▌", 0, 2),
+        "▘" | "▝" | "▗" | "▖" => ("▘▝▗▖", 1, 2),
+        "▛" | "▜" | "▟" | "▙" => ("▛▜▟▙", 1, 2),
+        "▚" | "▞" => ("▚▞", 1, 2),
+        "◤" | "◥" | "◢" | "◣" => ("◤◥◢◣", 1, 2),
+        "▲" | "▶" | "▼" | "◀" => ("▲▶▼◀", 0, 2),
+        "(" | ")" => ("()", 1, 4),
+        "[" | "]" => ("[]", 1, 4),
+        "{" | "}" => ("{}", 1, 4),
+        "<" | ">" => ("<>", 1, 4),
+        _ => return move text,
+    }
+    let index = ring.find(text) ?? 0
+    let pos = index / text.len()
+    let count = ring.len() / text.len()
+    let next = match filter {
+        .Mirror => mirror + count - pos,
+        .Flip => mirror + count + 4 / stride - pos,
+        .Rotate(steps) if steps.to_u64() % stride == 0 => pos + steps.to_u64() / stride,
+        _ => pos,
+    }
+    let start = next % count * text.len()
+    ring[start..start + text.len()].clone()
+}
+
+@derive(Copy)
+priv struct PlacedGlyph {
+    x: u64
+    width: u64
+    run: u64
+    start: u64
+    end: u64
+}
+
+// Walk in destination column order. For reversed rows, record at most one
+// reference per column. Scanning regional indicators backwards repeatedly
+// would rescan the prefix for every flag.
+priv fn walk_grid(grid: Grid, backwards: bool, upwards: bool,
+                  visit: |u64, u64, view str, u64, Style| -> ()) {
+    let reverse: Vec<PlacedGlyph> = []
+    for i in 0..grid.rows.len() {
+        let y = if upwards { grid.rows.len() - 1 - i } else { i }
+        let row: view Row = grid.rows[y]
+        let x = row.left
+        for k in 0..row.runs.len() {
+            let run: view Run = row.runs[k]
+            let at = 0u64
+            while at < run.text.len() {
+                let end = std.text.next_grapheme(run.text, at)
+                let text: view str = run.text[at..end]
+                let width = std.text.grapheme_width(text)
+                if width > 0 && (text != " " || run.style != Style {}) {
+                    if backwards { reverse.push(PlacedGlyph { x, width, run: k, start: at, end }) }
+                    else { visit(x, grid.top + y, text, width, run.style) }
+                }
+                x += width
+                at = end
+            }
+        }
+        for j in 0..reverse.len() {
+            let g = reverse[reverse.len() - 1 - j]
+            let run: view Run = row.runs[g.run]
+            visit(g.x, grid.top + y, run.text[g.start..g.end], g.width, run.style)
+        }
+        reverse.clear()
+    }
+}
+
+priv struct FilterShape {
+    width: u64
+    height: u64
+    left: u64 = 0
+    top: u64 = 0
+    lanes: Vec<u64> = []
+}
+
+priv fn filter_shape(grid: Grid, filter: Filter) -> FilterShape fails { RenderError } {
+    let shape = FilterShape { width: grid.columns, height: grid.lines }
+    match filter {
+        .Crop => {
+            let left = grid.columns
+            let top = grid.lines
+            let right = 0u64
+            let bottom = 0u64
+            walk_grid(grid, false, false) { x, y, text, width, style =>
+                if text == " " && style.bg is .Default { return }
+                left = std.num.min(left, x)
+                top = std.num.min(top, y)
+                right = std.num.max(right, x + width)
+                bottom = std.num.max(bottom, y + 1)
+            }
+            if bottom == 0 { return FilterShape { width: 0, height: 0 } }
+            shape = FilterShape { width: right - left, height: bottom - top, left, top }
+        },
+        .Border(_) => {
+            shape.width += 2
+            shape.height += 2
+        },
+        .Rotate(_) if grid.columns == 0 || grid.lines == 0 => {
+            return FilterShape { width: 0, height: 0 }
+        },
+        .Rotate(n) if n % 2 == 1 => {
+            shape.width = grid.columns + grid.lines - 1
+            shape.height = shape.width
+        },
+        .Rotate(n) if n % 4 == 2 => {
+            // A terminal can't turn a wide grapheme on its side. Each source
+            // row receives a column lane as wide as its widest grapheme.
+            if grid.left + grid.lines > MAX_WIDTH { fail .Limit }
+            let lanes = Vec.filled<u64>(grid.lines, 1)
+            walk_grid(grid, false, false) { _x, y, _text, width, _style =>
+                lanes[y] = std.num.max(lanes[y], width)
+            }
+            shape.width = 0
+            shape.height = grid.columns
+            for i in 0..grid.lines {
+                let y = if n % 8 == 2 { grid.lines - i - 1 } else { i }
+                let width = lanes[y]
+                lanes[y] = shape.width
+                shape.width += width
+            }
+            shape.lanes = move lanes
+        },
+        _ => {},
+    }
+    if grid.left + shape.width > MAX_WIDTH || grid.above + shape.height > MAX_HEIGHT ||
+       (grid.left + shape.width) * shape.height > MAX_CELLS { fail .Limit }
+    shape
+}
+
+priv fn destination(grid: Grid, shape: FilterShape, filter: Filter,
+                    x: u64, y: u64, width: u64) -> (u64, u64) {
+    let right = grid.columns - x - width
+    let bottom = grid.lines - y - 1
+    match filter {
+        .Mirror => (right, y),
+        .Flip => (x, bottom),
+        .Border(_) => (x + 1, y + 1),
+        .Crop => (x - shape.left, y - shape.top),
+        // Diagonal turns use an integer lattice. Adjacent diagonals are two
+        // columns apart, so even a wide glyph cannot cover its neighbour.
+        .Rotate(n) => match n % 8 {
+            1 => (x + bottom, x + y),
+            2 => (shape.lanes[y], x),
+            3 => (right + bottom, x + width - 1 + bottom),
+            4 => (right, bottom),
+            5 => (right + y, right + bottom),
+            6 => (shape.lanes[y], right),
+            7 => (x + y, grid.columns - x - 1 + y),
+            _ => (x, y),
+        },
+        _ => (x, y),
+    }
+}
+
+@derive(Copy)
+priv struct RowCursor { end: u64 = 0, previous: u64 = 0 }
+
+priv fn put_filtered(mut row: Row, mut cursor: RowCursor, x: u64, text: str, width: u64, style: Style) {
+    if row.runs.is_empty() { row.left = x }
+    else if x > cursor.end {
+        append_run(mut row, std.text.repeat(" ", x - cursor.end), .{})
+        cursor.previous = 1
+    }
+    if cursor.previous > 0 && (cursor.previous > 1 || text.len() > 1) {
+        let last = row.runs.len() - 1
+        let run: view str = row.runs[last].text
+        if joins_glyphs(run[run.len() - cursor.previous..], text) {
+            row.runs[last].text.push("\u{200b}")
+        }
+    }
+    append_run(mut row, text, style)
+    cursor.previous = text.len()
+    cursor.end = x + width
+}
+
+priv fn apply_filter(grid: Grid, filter: Filter) -> Grid fails { RenderError } {
+    let shape = filter_shape(grid, filter)?
+    let out = Grid {
+        columns: shape.width, lines: shape.height, left: grid.left, above: grid.above,
+        rows: Vec.filled<Row>(shape.height, Row {}),
+    }
+    let cursors = Vec.filled<RowCursor>(shape.height, RowCursor {})
+    if filter is .Border(ascii) {
+        let bar = std.text.repeat(if ascii { "-" } else { "─" }, grid.columns)
+        append_run(mut out.rows[0], if ascii { "+$bar+" } else { "┌$bar┐" }, .{})
+        append_run(mut out.rows[shape.height - 1], if ascii { "+$bar+" } else { "└$bar┘" }, .{})
+        for i in 1..shape.height - 1 {
+            put_filtered(mut out.rows[i], mut cursors[i], 0, if ascii { "|" } else { "│" }, 1, .{})
+        }
+    }
+    let turn = if filter is .Rotate(n) { n % 8 } else { 0u8 }
+    let backwards = filter is .Mirror || turn == 4
+    let upwards = turn >= 1 && turn <= 3
+    walk_grid(grid, backwards, upwards) { x, y, borrowed, width, style =>
+        if filter is .Crop && (x < shape.left || x >= shape.left + shape.width ||
+                              y < shape.top || y >= shape.top + shape.height) { return }
+        let (u, v) = destination(grid, shape, filter, x, y, width)
+        let next = style
+        if filter is .Rainbow | .Metallic {
+            next.fg = filter_colour(filter, x, y, style.fg)
+        }
+        if filter is .Mirror | .Flip | .Rotate(_) {
+            put_filtered(mut out.rows[v], mut cursors[v], u, orient(borrowed.to_owned(), filter), width, next)
+        } else {
+            put_filtered(mut out.rows[v], mut cursors[v], u, borrowed.to_owned(), width, next)
+        }
+    }
+    if filter is .Border(ascii) {
+        for i in 1..shape.height - 1 {
+            put_filtered(mut out.rows[i], mut cursors[i], shape.width - 1, if ascii { "|" } else { "│" }, 1, .{})
+        }
+    }
+    out
+}
+
+/// Drop unused columns on the right without losing indentation or blank rows.
+/// Useful when the layout width is a wrapping limit rather than a fixed size.
+pub fn Grid.fit_width(move grid: Grid) -> Grid {
+    // Remove invisible runs as well as reducing the reported width. A later
+    // reflection must never visit a space beyond the new right edge.
+    for row in mut grid.rows { trim_row(mut row, .Truecolour) }
+    let right = 0u64
+    walk_grid(grid, false, false) { x, _y, _text, width, _style =>
+        right = std.num.max(right, x + width)
+    }
+    grid.columns = right
+    grid
+}
+
+/// Transform the whole logical canvas in order, retaining viewport offsets.
+/// Crop first to work on a tight canvas. A blank crop has size 0×0.
+/// Odd rotations produce a square of side width + height - 1. Quarter turns
+/// reserve two columns for each row containing a wide glyph. A zero-width
+/// space separates adjacent graphemes only when they would otherwise join.
+/// Returns Limit above MAX_FILTERS or if any intermediate size exceeds the
+/// usual grid bounds.
+pub fn Grid.filtered(move grid: Grid, filters: [Filter]) -> Grid fails { RenderError } {
+    if filters.len() > MAX_FILTERS { fail .Limit }
+    for filter in filters {
+        if filter is .Rotate(n) && n % 8 == 0 { continue }
+        grid = apply_filter(grid, filter)?
+    }
+    grid
+}

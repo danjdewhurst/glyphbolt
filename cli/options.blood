@@ -13,6 +13,7 @@ priv struct Request {
     input: str = ""
     control: str = ""
     encoding: glyphbolt.Encoding = .Utf8
+    filters: Vec<glyphbolt.Filter> = []
     font: str = ""
     entry: str = ""
     fig: glyphbolt.FigOptions = glyphbolt.FigOptions {}
@@ -66,6 +67,22 @@ priv fn fitting(value: str, vertical: bool) -> glyphbolt.FigFit fails { Usage } 
     }
 }
 
+priv fn filter_value(value: str) -> glyphbolt.Filter fails { Usage } {
+    match value {
+        "rainbow" => .Rainbow,
+        "metallic" => .Metallic,
+        "mirror" => .Mirror,
+        "flip" => .Flip,
+        "crop" => .Crop,
+        "border" => .Border(false),
+        "rotate-0" => .Rotate(0), "rotate-45" => .Rotate(1),
+        "rotate-90" => .Rotate(2), "rotate-135" => .Rotate(3),
+        "rotate-180" => .Rotate(4), "rotate-225" => .Rotate(5),
+        "rotate-270" => .Rotate(6), "rotate-315" => .Rotate(7),
+        _ => fail Usage { message: "Unknown filter. See glyphbolt text --help for names and angles." },
+    }
+}
+
 priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
     match key {
         "--input" => { req.input = value.clone() },
@@ -81,6 +98,12 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
                 "keep" => .Keep, "trim" => .Trim, "squeeze" => .Squeeze,
                 _ => fail Usage { message: "Expected --blank-lines keep, trim or squeeze." },
             }
+        },
+        "--filter" => {
+            if req.filters.len() >= glyphbolt.MAX_FILTERS {
+                fail Usage { message: "Use at most 16 filters." }
+            }
+            req.filters.push(filter_value(value)?)
         },
         "--font" => { req.font = value.clone() },
         "--font-entry" => { req.entry = value.clone() },
@@ -158,7 +181,7 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
                 _ => {},
             }
             let key = if arg == "--no-colour" { "--colour" } else { arg.to_owned() }
-            if !seen.insert(move key) {
+            if !seen.insert(move key) && arg != "--filter" {
                 fail Usage { message: "Supply each render option once." }
             }
             match arg {
@@ -235,6 +258,11 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
     }
     if !req.input.is_empty() && req.operand.is_some() {
         fail Usage { message: "Use either --input FILE or literal text." }
+    }
+    if req.options.ascii {
+        for filter in mut req.filters {
+            if filter is .Border(_) { filter = .Border(true) }
+        }
     }
     if req.command is .Banner { req.options.font = .Banner }
     req

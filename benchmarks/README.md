@@ -62,3 +62,16 @@ Run `blood bench -k bench_paragraphs --samples 31`. Each iteration parses a
 FIGlet uppercase rule, decodes Latin-1 text, joins two pairs of lines, renders
 an 80-column ASCII banner and reduces the gap to one row. This includes rule
 compilation but excludes process startup and file access.
+
+## Filter chain
+
+Run `blood bench -k bench_filtered_banner --samples 31`. The test lays out
+the same 80-column banner as `bench_banner`, crops it, applies rainbow and
+metallic colour, adds a Unicode border and serializes the result to RGB ANSI.
+This measures all four filters and encoding without terminal I/O. Compare
+with the same filter benchmark across builds. A plain banner omits the
+filters and colour bytes.
+
+Run `blood bench -k bench_rotate_mirror --samples 31` for reversed row
+traversal and a quarter turn. Its six-column box contains a wide glyph,
+so the centre row needs two columns after rotation.
