@@ -1,0 +1,231 @@
+namespace glyphbolt
+
+// Limit both input and decoded storage. Even an empty glyph needs a row
+// record for each line, and the header's advertised counts can be wrong.
+priv const MAX_FONT_GLYPHS: u64 = 16_384
+priv const MAX_FONT_ROWS: u64 = 131_072
+priv const MAX_FONT_LINE: u64 = 16_384
+priv const STANDARD_GLYPHS: u64 = 102 // 95 ASCII characters and seven German letters
+
+@derive(Copy, Eq)
+pub enum FigFormat { Figlet, Toilet }
+
+@derive(Copy, Eq)
+pub enum FigProblem { Header, Glyph, Tag, Truncated, UnsafeControl, Limit }
+
+/// The first invalid line, numbered from one. Truncation names the missing line.
+@derive(Copy, Eq)
+pub struct FigError { pub kind: FigProblem, pub line: u64 }
+
+/// One rectangular character. Rows retain hardblanks but have no endmarks.
+pub struct FigGlyph {
+    pub width: u64
+    pub rows: Vec<str>
+}
+
+/// A parsed font owns its rows. Missing full-layout flags are derived from
+/// the old layout. Tagged counts include overrides, unlike glyph_count().
+pub struct FigFont {
+    pub format: FigFormat
+    pub hardblank: str
+    pub height: u64
+    pub baseline: u64
+    pub max_length: u64
+    pub old_layout: i32
+    pub full_layout: u64
+    pub right_to_left: bool
+    pub comments: Vec<str> = []
+    pub tagged_count: u64 = 0
+    pub declared_tagged_count: Option<u64> = .None
+    priv glyphs: std.BTreeMap<i32, FigGlyph> = std.BTreeMap.new()
+}
+
+/// Exact lookup. FIGlet reserves code zero for a font's missing character.
+pub fn FigFont.glyph(font: FigFont, code: i32) -> Option<view FigGlyph> {
+    font.glyphs.get_view(code)
+}
+
+/// Distinct character codes, including the mandatory ASCII range.
+pub fn FigFont.glyph_count(font: FigFont) -> u64 { font.glyphs.len() }
+
+@derive(Copy)
+priv struct FigCursor { at: u64 = 0, line: u64 = 0 }
+
+// Reuse the renderer's control policy. Never interpret escapes in font data.
+// Only permit DEL as an explicitly declared hardblank, and tabs as metadata
+// separators. Neither control may escape into the returned strings.
+priv fn fig_line(src: str, mut pos: FigCursor, tabs: bool, del: bool)
+    -> view str from { src } fails { FigError } {
+    pos.line += 1
+    let start = pos.at
+    if start == src.len() { fail FigError { kind: .Truncated, line: pos.line } }
+    let end = std.bytes.next_line(src, mut pos.at)
+    if end - start > MAX_FONT_LINE { fail FigError { kind: .Limit, line: pos.line } }
+    let line: view str = src[start..end]
+    let style = Style {}
+    let at = 0u64
+    while at < line.len() {
+        let b = line.byte(at)
+        if (b >= 32 && b < 127) || (del && b == 127) || (tabs && b == '\t') {
+            at += 1
+        } else {
+            if skip_control(line, at, false, mut style) != at {
+                fail FigError { kind: .UnsafeControl, line: pos.line }
+            }
+            at += std.text.decode_char(line, at).len
+        }
+    }
+    line
+}
+
+priv fn fig_header(line: str) -> (FigFont, u64) fails { FigError } {
+    let invalid = FigError { kind: .Header, line: 1 }
+    if line.len() > 256 { fail FigError { kind: .Limit, line: 1 } }
+    let format: FigFormat = if line.starts_with("flf2a") { .Figlet }
+        else if line.starts_with("tlf2a") { .Toilet }
+        else { fail invalid }
+    let fields = line.split_whitespace()
+    if fields.len() < 6 || fields.len() > 9 || fields[0].len() <= 5 { fail invalid }
+    let marker = std.text.decode_char(line, 5)
+    if marker.len + 5 != fields[0].len() || std.text.is_whitespace(marker.c) ||
+       (marker.c != 127 && std.text.char_width(marker.c) != 1) { fail invalid }
+    let values = [0i64; 8]
+    for i in 1..fields.len() {
+        let parsed: Option<i64> = try std.num.parse_i64(fields[i])
+        let .Some(n) = parsed else { fail invalid }
+        values[i - 1] = n
+    }
+    let height = values[0]
+    let base = values[1]
+    let length = values[2]
+    let old = values[3]
+    let comments = values[4]
+    let direction = values[5]
+    let layout = values[6]
+    let tags = values[7]
+    if height < 1 || base < 1 || base > height || length < 1 || old < -1 || old > 63 ||
+       comments < 0 || direction < 0 || direction > 1 || layout < 0 || layout > 32767 ||
+       tags < 0 { fail invalid }
+    if height > 128 || length > MAX_WIDTH.to_i64() + 2 || comments > 4096 ||
+       tags > (MAX_FONT_GLYPHS - STANDARD_GLYPHS).to_i64() ||
+       (tags.to_u64() + STANDARD_GLYPHS) * height.to_u64() > MAX_FONT_ROWS {
+        fail FigError { kind: .Limit, line: 1 }
+    }
+    // The reference FIGlet reader uses the low five rule bits when a
+    // legacy font omits Full_Layout. Old_Layout 32 means universal smushing.
+    let full = if fields.len() >= 8 { layout.to_u64() }
+        else if old < 0 { 0u64 } else if old == 0 { 64u64 } else { 128 | (old.to_u64() & 31) }
+    let font = FigFont {
+        format, hardblank: line[5..5 + marker.len].clone(),
+        height: height.to_u64(), baseline: base.to_u64(), max_length: length.to_u64(),
+        old_layout: old.to_i32(), full_layout: full, right_to_left: direction == 1,
+        declared_tagged_count: if fields.len() == 9 { .Some(tags.to_u64()) } else { .None }
+    }
+    (move font, comments.to_u64())
+}
+
+// FIGfont tags are signed 32-bit integers, including legacy negative codes.
+// A leading zero selects octal, 0x selects hexadecimal. Only -1 is reserved.
+priv fn fig_tag(token: str, line: u64) -> i32 fails { FigError } {
+    let invalid = FigError { kind: .Tag, line }
+    let neg = token.starts_with("-")
+    let at = if neg || token.starts_with("+") { 1u64 } else { 0u64 }
+    let rest: view str = token[at..]
+    let radix: u8 = if rest.starts_with("0x") || rest.starts_with("0X") {
+        at += 2
+        16
+    } else if rest.starts_with("0") { 8 } else { 10 }
+    if at == token.len() || token.byte(at) == '+' { fail invalid }
+    let parsed: Option<u64> = try std.num.parse_u64_radix(token[at..], radix)
+    let .Some(n) = parsed else { fail invalid }
+    if n > 2147483648 || (!neg && n > 2147483647) || (neg && n == 1) { fail invalid }
+    if neg { (-n.to_i64()).to_i32() } else { n.to_i32() }
+}
+
+// Endmarks vary across glyphs and can be non-ASCII. Remove one or two
+// matching scalars without trimming the spaces that belong to the artwork.
+priv fn fig_row(raw: str, line: u64, del: bool) -> str fails { FigError } {
+    let invalid = FigError { kind: .Glyph, line }
+    if raw.is_empty() { fail invalid }
+    let end = raw.floor_char_boundary(raw.len() - 1)
+    let marker = std.text.decode_char(raw, end).c
+    if std.text.is_whitespace(marker) || std.text.char_width(marker) == 0 { fail invalid }
+    let suffix: view str = raw[end..]
+    if raw[..end].ends_with(suffix) {
+        end -= suffix.len()
+        if raw[..end].ends_with(suffix) { fail invalid }
+    }
+    let row = raw[..end].clone()
+    if del {
+        if row.contains("␡") { fail invalid }
+        if row.contains("\x7f") { return row.replace("\x7f", "␡") }
+    }
+    row
+}
+
+priv fn read_fig_glyph(src: str, mut pos: FigCursor, font: FigFont, del: bool)
+    -> FigGlyph fails { FigError } {
+    let glyph = FigGlyph { width: 0, rows: Vec.with_capacity<str>(font.height) }
+    for i in 0..font.height {
+        let raw = fig_line(src, mut pos, false, del)?
+        // A space after the endmark is padding. Spaces before it are ink
+        // or layout columns and must not be removed.
+        let end = raw.len()
+        while end > 0 && raw.byte(end - 1) == ' ' { end -= 1 }
+        let row = fig_row(raw[..end], pos.line, del)?
+        let width = std.text.str_width(row)
+        if width > MAX_WIDTH { fail FigError { kind: .Limit, line: pos.line } }
+        // Isolated marks could attach to the previous glyph's final cell.
+        if (!row.is_empty() && std.text.char_width(std.text.decode_char(row, 0).c) == 0) ||
+           width > font.max_length || (i > 0 && glyph.width != width) {
+            fail FigError { kind: .Glyph, line: pos.line }
+        }
+        glyph.width = width
+        glyph.rows.push(move row)
+    }
+    glyph
+}
+
+/// Parse UTF-8 FIGlet or TOIlet text without filesystem access. A declared DEL
+/// hardblank becomes U+2421 (␡) in both the header and rows for terminal safety.
+pub fn parse_figfont(src: str) -> FigFont fails { FigError } {
+    if src.len() > MAX_INPUT { fail FigError { kind: .Limit, line: 1 } }
+    let pos = FigCursor {}
+    let header = fig_line(src, mut pos, true, true)?
+    let (font, comments) = fig_header(header)?
+    let del = font.hardblank == "\x7f"
+    if del { font.hardblank = "␡" }
+    for _ in 0..comments {
+        let line = fig_line(src, mut pos, true, false)?
+        font.comments.push(line.to_owned().replace("\t", " "))
+    }
+    let german = [196i32, 214, 220, 228, 246, 252, 223]
+    for i in 0..STANDARD_GLYPHS {
+        // Legacy ASCII-only fonts may omit the entire German block.
+        if i == 95 && pos.at == src.len() && (font.declared_tagged_count ?? 0) == 0 {
+            return font
+        }
+        let code = if i < 95 { i.to_i32() + 32 } else { german[i - 95] }
+        let glyph = read_fig_glyph(src, mut pos, font, del)?
+        font.glyphs.insert(code, move glyph)
+    }
+    while pos.at < src.len() {
+        let line = fig_line(src, mut pos, true, false)?
+        let (start, end) = std.text.next_word(line, 0)
+        if start == end { continue }
+        let count = STANDARD_GLYPHS + font.tagged_count + 1
+        if count > MAX_FONT_GLYPHS || count * font.height > MAX_FONT_ROWS {
+            fail FigError { kind: .Limit, line: pos.line }
+        }
+        let code = fig_tag(line[start..end], pos.line)?
+        let glyph = read_fig_glyph(src, mut pos, font, del)?
+        // Later tags override earlier definitions, including the German set.
+        font.glyphs.insert(code, move glyph)
+        font.tagged_count += 1
+    }
+    // Some widely distributed fonts understate this advisory count.
+    if (font.declared_tagged_count ?? 0) > font.tagged_count {
+        fail FigError { kind: .Truncated, line: pos.line + 1 }
+    }
+    font
+}

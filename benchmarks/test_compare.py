@@ -1,10 +1,33 @@
 import sys
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from compare import linux_rss, regressions, summarize
+from compare import benchmark, comparable_builds, linux_rss, regressions, summarize
 
 
 class PerformanceTests(unittest.TestCase):
+    def test_keycaps_compares_only_identical_fonts_with_each_builds_own_expected_art(self):
+        with tempfile.TemporaryDirectory() as folder:
+            paths = {}
+            for name in ("base", "candidate"):
+                root = Path(folder) / name
+                (root / "benchmarks").mkdir(parents=True)
+                (root / "benchmarks/keycaps.txt").write_text(name)
+                (root / "sample.tlf").write_text("same input")
+                paths[name] = root / "glyphbolt"
+                paths[name].touch()
+            builds = comparable_builds(paths, "keycaps.txt", "sample.tlf")
+            self.assertEqual(builds, paths)
+            with patch("compare.measure", return_value=(1, 1024)) as measure:
+                benchmark(builds, "keycaps-v1", "keycaps.txt")
+                self.assertEqual({call.args[0]: call.args[1] for call in measure.call_args_list},
+                                 {path: name.encode() for name, path in paths.items()})
+            (paths["candidate"].parent / "sample.tlf").write_text("changed input")
+            self.assertEqual(comparable_builds(paths, "keycaps.txt", "sample.tlf"),
+                             {"candidate": paths["candidate"]})
+
     def test_summary(self):
         result = summarize([(n, 100) for n in range(1, 21)], 2048)
         self.assertEqual(result, dict(median_ms=10.5, p95_ms=19, rss_kib=100, binary_kib=2))

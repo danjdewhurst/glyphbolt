@@ -1,0 +1,121 @@
+namespace glyphbolt
+
+pub const MAX_FONT_ZIP_BYTES: u64 = 16_777_216
+priv const MAX_ZIP_ENTRIES: u64 = 512
+
+@derive(Eq)
+pub enum FontZipError {
+    Invalid, UnsafePath, Duplicate, Limit, NoFonts, MissingEntry
+    InvalidName { position: u64 }
+    DuplicateName { position: u64 }
+    InvalidUtf8 { name: str }
+}
+
+/// A portable basename, including its extension, and the original UTF-8 file.
+/// The caller must parse the source as a font before using or installing it.
+pub struct ArchivedFont {
+    pub name: str
+    pub source: str
+}
+
+priv fn font_suffix(name: str) -> bool {
+    let n = name.len()
+    n >= 4 && (std.bytes.eq_ignore_ascii_case(name, n - 4, n, ".flf") ||
+               std.bytes.eq_ignore_ascii_case(name, n - 4, n, ".tlf"))
+}
+
+/// A portable ASCII basename with a nonempty stem and a .flf or .tlf extension.
+pub fn is_font_name(name: str) -> bool {
+    if name.len() < 5 || name.len() > 255 || !font_suffix(name) { return false }
+    if name.starts_with(".") || name.starts_with(" ") || name.starts_with("-") { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !std.text.is_ascii_alnum(b) && !(b is ' ' | '.' | '-' | '_' | '+' | '(' | ')') {
+            return false
+        }
+    }
+    // Windows also treats device names followed by extensions as devices.
+    let dot = name.find(".") ?? name.len()
+    let stem = std.text.ascii_lower_str(name[..dot].trim_end())
+    if stem is "con" | "nul" | "aux" | "prn" { return false }
+    !(stem.len() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) &&
+        std.text.is_ascii_digit(stem.byte(3)))
+}
+
+priv fn zip_error(error: zip.Error) -> FontZipError {
+    match error {
+        .InvalidName { .. } | .Unsupported(.Symlink) => .UnsafePath,
+        .DuplicateEntry => .Duplicate,
+        .TooManyEntries { .. } | .ArchiveTooLarge { .. } | .EntryTooLarge { .. } |
+        .AggregateTooLarge { .. } | .InflatedTooLarge { .. } => .Limit,
+        _ => .Invalid,
+    }
+}
+
+/// Read a single font or pack in archive order, discarding directory names.
+/// Check every entry (even non-font metadata) before returning any files.
+/// An exact selection only needs to decode the requested font as UTF-8.
+pub fn read_font_zip(data: [u8], select: str = "") -> Vec<ArchivedFont> fails { FontZipError } {
+    scan_font_zip(data, select, false)?
+}
+
+/// List portable font basenames without decoding font text. The same ZIP
+/// path, entry type, checksum and decompression limits apply to every file.
+pub fn list_font_zip(data: [u8]) -> Vec<str> fails { FontZipError } {
+    let names: Vec<str> = []
+    let files = scan_font_zip(data, "", true)?
+    for file in move files { names.push(move file.name) }
+    names
+}
+
+priv fn scan_font_zip(data: [u8], select: str, listing: bool) -> Vec<ArchivedFont> fails { FontZipError } {
+    let limits = zip.Options {
+        max_entries: MAX_ZIP_ENTRIES,
+        max_archive_bytes: MAX_FONT_ZIP_BYTES,
+        max_entry_bytes: MAX_INPUT,
+        max_inflated_bytes: MAX_FONT_ZIP_BYTES,
+        max_inflate_bytes: MAX_INPUT,
+        validate_paths: true,
+    }
+    let archive = zip.Archive.from_bytes_with(data, limits) catch { e => fail zip_error(e) }
+    let fonts: Vec<ArchivedFont> = []
+    let names = Set.new<str>()
+    let entries = archive.entries()
+    for i in 0..entries.len() {
+        let entry: view zip.Entry = entries[i]
+        let directory = entry.path.ends_with("/")
+        // The ZIP external attributes can describe Unix special files or a DOS directory.
+        let kind = entry.external_attrs >> 28u32
+        if (kind != 0 && kind != (if directory { 4u32 } else { 8u32 })) ||
+           (!directory && entry.external_attrs & 0x10 != 0) {
+            fail .UnsafePath
+        }
+        let bytes = archive.bytes_at(i, limits) catch { e => fail zip_error(e) }
+        if directory {
+            if !bytes.is_empty() { fail .Invalid }
+            continue
+        }
+        let name = std.path.file_name_in(.Posix, entry.path) catch { std.NotFound => fail .UnsafePath }
+        if !font_suffix(name) { continue }
+        // Finder stores resource forks in AppleDouble files alongside its
+        // actual fonts. Ignore their contents after checking type and CRC.
+        if entry.path.starts_with("__MACOSX/") && name.starts_with("._") { continue }
+        if !names.insert(std.text.ascii_lower_str(name)) { fail .DuplicateName(i + 1) }
+        if !select.is_empty() && name != select { continue }
+        if !is_font_name(name) {
+            if listing { continue }
+            fail .InvalidName(i + 1)
+        }
+        if listing {
+            fonts.push(ArchivedFont { name, source: "" })
+            continue
+        }
+        let source = bytes.into_str() catch { std.Malformed { .. } => fail .InvalidUtf8(name) }
+        fonts.push(ArchivedFont { name, source })
+    }
+    if fonts.is_empty() {
+        if !select.is_empty() { fail .MissingEntry }
+        fail .NoFonts
+    }
+    fonts
+}

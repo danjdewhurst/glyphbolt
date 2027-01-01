@@ -1,0 +1,86 @@
+namespace glyphbolt
+
+test "font ZIP preserves UTF-8 and archive order, flattening only font files" {
+    let archive = zip.Archive.new()
+    archive.put("fonts/", "", .Stored)?
+    archive.put("fonts/title + 2.FLF", "flf2a!\r\n", .Stored)?
+    archive.put("LICENSE", "licence", .Stored)?
+    archive.put("note.tlf", "tlf2a!\n☃\n", .Deflated)?
+    let fonts = read_font_zip(archive.to_bytes())?
+    assert fonts.len() == 2
+    assert fonts[0].name == "title + 2.FLF" && fonts[0].source == "flf2a!\r\n"
+    assert fonts[1].name == "note.tlf" && fonts[1].source == "tlf2a!\n☃\n"
+}
+
+test "font ZIP rejects unsafe paths anywhere and duplicate installation names" {
+    for path in ["../a.txt", "/a.flf", "C:/a.flf", "a\\b.flf", "a:stream.flf", "bad\n.tlf",
+                 "nul.flf", "cOn .test.tlf", "COM3.flf", "lpt8.flf", ".flf", ".hidden.FLF"] {
+        let archive = zip.Archive.new()
+        archive.put("good.flf", "ok", .Stored)?
+        archive.put(path, "", .Stored)?
+        assert (try read_font_zip(archive.to_bytes())) is .Err(.UnsafePath) | .Err(.InvalidName(2))
+    }
+    let archive = zip.Archive.new()
+    archive.put("x/Demo.flf", "one", .Stored)?
+    archive.put("y/demo.FLF", "two", .Deflated)?
+    assert (try read_font_zip(archive.to_bytes())) is .Err(.DuplicateName(2))
+}
+
+test "font ZIP refuses symlinks, devices and mismatched directory metadata" {
+    for attr in [0xa1ff0000u32, 0x20000000, 0x40000000, 0x10] {
+        let archive = zip.Archive.new()
+        archive.put_entry(zip.Entry {
+            path: "alias.flf", method: .Stored, uncompressed_size: 0, raw_compressed: [],
+            crc32: 0, version_made_by: 0x0314, external_attrs: attr,
+        })?
+        assert (try read_font_zip(archive.to_bytes())) is .Err(.UnsafePath)
+    }
+}
+
+test "font ZIP checks payload integrity even for ignored files" {
+    let archive = zip.Archive.new()
+    archive.put("notes.txt", "plain", .Stored)?
+    assert (try read_font_zip(archive.to_bytes())) is .Err(.NoFonts)
+    archive.put("bad.flf", [255u8], .Deflated)?
+    assert (try read_font_zip(archive.to_bytes())) is .Err(.InvalidUtf8("bad.flf"))
+    archive.put("bad.flf", "valid", .Stored)?
+    archive.put_entry(zip.Entry {
+        path: "notes.txt", method: .Stored, uncompressed_size: 1, raw_compressed: [1], crc32: 0,
+    })?
+    assert (try read_font_zip(archive.to_bytes())) is .Err(.Invalid)
+    assert (try read_font_zip(archive.to_bytes(), "bad.flf")) is .Err(.Invalid)
+    assert (try list_font_zip(archive.to_bytes())) is .Err(.Invalid)
+    assert (try read_font_zip("PK")) is .Err(.Invalid)
+}
+
+test "font ZIP bounds declarations before inflation and enforces actual size" {
+    // Deliberately invalid DEFLATE data must hit the directory limits first.
+    for size in [MAX_INPUT, MAX_INPUT + 1] {
+        let archive = zip.Archive.new()
+        let count = if size > MAX_INPUT { 1u64 } else { MAX_FONT_ZIP_BYTES / size + 1 }
+        for i in 0..count {
+            archive.put_entry(zip.Entry {
+                path: "entry-${i}.flf", method: .Deflated, uncompressed_size: size,
+                raw_compressed: Vec.filled<u8>(2048, 0), crc32: 0,
+            })?
+        }
+        assert (try read_font_zip(archive.to_bytes())) is .Err(.Limit)
+    }
+    let archive = zip.Archive.new()
+    archive.put_entry(zip.Entry {
+        path: "long.flf", method: .Deflated, uncompressed_size: 1,
+        raw_compressed: std.compress.deflate.deflate("more than one byte"), crc32: 0,
+    })?
+    assert (try read_font_zip(archive.to_bytes())) is .Err(.Limit)
+}
+
+test "font ZIP counts all entries before extracting fonts" {
+    let archive = zip.Archive.new()
+    archive.put("demo.flf", "demo", .Stored)?
+    for i in 1..MAX_ZIP_ENTRIES {
+        archive.put("note-$i", "", .Stored)?
+    }
+    assert read_font_zip(archive.to_bytes())?.len() == 1
+    archive.put("extra", "", .Stored)?
+    assert (try read_font_zip(archive.to_bytes())) is .Err(.Limit)
+}

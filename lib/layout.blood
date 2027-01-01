@@ -160,6 +160,11 @@ pub fn layout(input: str, opts: Options) -> Grid fails { RenderError } {
         }
         add_row(mut grid, line.letters, opts)?
     }
+    position_grid(move grid, opts)?
+}
+
+priv fn position_grid(move grid: Grid, opts: Options) -> Grid fails { RenderError } {
+    if opts.height > 0 && grid.rows.len() > opts.height { fail .TooTall }
     grid.lines = if opts.height > 0 { opts.height } else { grid.rows.len() }
     grid.top = vertical(opts.text_anchor, grid.lines - grid.rows.len())
     let w = std.num.max(opts.viewport_width, grid.columns)

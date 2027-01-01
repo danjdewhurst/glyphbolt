@@ -223,6 +223,10 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions banner --fg) == *" red "* ]] || exit 4
             [[ $(suggestions text --width) != *"--"* ]] || exit 5
             [[ $(suggestions completions bash) != *"--"* ]] || exit 6
+            [[ $(suggestions fonts) == *" install "* ]] || exit 8
+            [[ $(suggestions banner --direction) == *" rtl "* ]] || exit 9
+            [[ $(suggestions text) != *" --font "* ]] || exit 10
+            [[ $(suggestions fonts preview demo.tlf) == *" --sample "* ]] || exit 11
         '''
         for path in {shutil.which("bash"), "/bin/bash"}:
             if path and Path(path).is_file():
@@ -239,5 +243,9 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions banner --bg) == *" blue "* ]] || exit 3
                 [[ $(suggestions text --width) != *"--"* ]] || exit 4
                 [[ $(suggestions completions zsh) != *"--"* ]] || exit 5
+                [[ $(suggestions fonts) == *" install "* ]] || exit 6
+                [[ $(suggestions banner --horizontal) == *" smush "* ]] || exit 7
+                [[ $(suggestions text) != *" --font "* ]] || exit 8
+                [[ $(suggestions fonts install demo.tlf) == *" --to "* ]] || exit 9
             '''
             subprocess.run(["zsh", "-f", "-c", zsh], check=True, timeout=5)

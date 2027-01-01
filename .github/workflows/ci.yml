@@ -35,7 +35,9 @@ jobs:
       - name: Check, lint and test the workspace
         run: |
           blood --version
-          blood check
+          blood pkg fetch
+          git diff --exit-code -- package.lock
+          blood check --frozen --offline
           blood lint
           blood test
 

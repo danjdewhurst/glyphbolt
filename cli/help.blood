@@ -1,6 +1,33 @@
 namespace cli
 
 priv fn help_text(command: Command) -> str {
+    if command is .Fonts {
+        return "Usage: glyphbolt fonts ACTION [FILE|DIR] [OPTIONS]
+
+  list      Print one font name per line.
+  inspect   Show format, dimensions, layout, glyph count and comments.
+  preview   Render each font. --sample TEXT (Glyphbolt, 256 bytes maximum)
+            and --width N (1..4096, stdout columns or 80) are optional.
+  validate  Require FILE or DIR. Report the first error or list valid fonts.
+  install   Require FILE --to DIR. Validate all names and fonts first.
+            Create DIR if needed. Never replace a file. Print installed names.
+
+Omit the path to list, inspect or preview the built-in font. Supply a UTF-8
+FIGlet or TOIlet file, a stored or deflated ZIP, or a directory of unpacked
+.flf and .tlf files. Directories are read in name order without recursion.
+ZIP entries use archive order. Only the final filename is installed.
+Use portable names (ASCII letters, digits, space, + - _ . and parentheses).
+Limits: 512 entries, 1 MiB each, 16 MiB total before and after decompression.
+
+--json-errors writes code and message on stderr. -h, --help shows help.
+Exit: 0 success or closed pipe, 1 I/O error, 2 usage, font or layout error.
+
+Examples:
+  glyphbolt fonts preview examples/keycaps.tlf --sample Bolt
+  gbolt fonts install examples/keycaps.tlf --to ./fonts
+  gbolt banner --font ./fonts/keycaps.tlf Hello
+"
+    }
     if command is .Completions {
         return "Usage: glyphbolt completions bash|zsh
 Write completions for glyphbolt and gbolt to stdout. Load after compinit in zsh.
@@ -9,13 +36,25 @@ Example: eval \"$$(gbolt completions bash)\"
     }
     if command is .Text | .Banner {
         let name = if command is .Text { "text" } else { "banner" }
+        let font_help = if command is .Banner {
+            "Banners default to five-row ASCII lettering. Missing characters use ?.
+
+  --font FILE        Use a UTF-8 FIGlet, TOIlet or ZIP font. See fonts --help.
+  --font-entry NAME  Select an exact filename in a multi-font ZIP.
+  --direction MODE   font (default), ltr or rtl.
+  --horizontal FIT   font (default), full, fit, smush or a mask from 0..63.
+  --vertical FIT     As above, using bits 256, 512, 1024, 2048 and 4096.
+  --show-hardblank   Print hardblank markers instead of spaces.
+The last five options require --font. Use decimal masks. Zero permits any
+collision. The smush mode uses the font's own rules.
+"
+        } else { "" }
         return "Usage: glyphbolt $name [OPTIONS] [--] [TEXT]
        gbolt $name [OPTIONS] [--] [TEXT]
 
 Supply one quoted argument, a UTF-8 file or a pipe (up to 1 MiB).
 Use -- before a literal starting with -. No prompts. Output ends in LF.
-Banners use five-row ASCII lettering. Unsupported characters become ?.
-
+$font_help
   --input FILE       Read a regular file instead of stdin.
   --output FILE      Save instead of writing to stdout. Default: create only.
   --overwrite        Allow replacement of a different regular file.
@@ -49,7 +88,8 @@ Examples:
     "Usage: glyphbolt [--json-errors] COMMAND [OPTIONS]
        gbolt     [--json-errors] COMMAND [OPTIONS]
 
-  banner [TEXT]        Render a five-row ASCII banner.
+  banner [TEXT]        Render a built-in or external font.
+  fonts ACTION         List, inspect, preview, validate or install fonts.
   text [TEXT]          Wrap and position Unicode or ASCII text.
   completions SHELL    Generate bash or zsh completions for both names.
 
@@ -69,7 +109,9 @@ Exit codes: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout erro
 
 priv fn completions(shell: str) -> str fails { Usage } {
     let flags = "--input --output --overwrite --width --height --wrap --tab-width --text-anchor --canvas-anchor --viewport --ignore-terminal --ascii --colour --no-colour --preserve-colour --fg --bg --json-errors --help"
-    let commands = "text banner completions --help --version --json-errors"
+    let banner = "$flags --font --font-entry --direction --horizontal --vertical --show-hardblank"
+    let actions = "list inspect preview validate install"
+    let commands = "text banner fonts completions --help --version --json-errors"
     let positions = "nw n ne w c e sw s se"
     let colours = "default black red green yellow blue magenta cyan white bright-black bright-red bright-green bright-yellow bright-blue bright-magenta bright-cyan bright-white"
     if shell == "bash" {
@@ -78,16 +120,23 @@ priv fn completions(shell: str) -> str fails { Usage } {
     COMPREPLY=()
     for ((i=1; i<COMP_CWORD; i++)); do
         case \"$${COMP_WORDS[i]}\" in
-            text|banner) words='$flags'; break ;;
+            text) words='$flags'; break ;;
+            banner) words='$banner'; break ;;
+            fonts) words='$actions' ;;
+            preview) words='--width --sample --help --json-errors'; break ;;
+            install) words='--to --help --json-errors'; break ;;
+            list|inspect|validate) words='--help --json-errors'; break ;;
             completions) words='bash zsh'; break ;;
             --help|-h|--version|--) return ;;
         esac
     done
     case \"$${COMP_WORDS[COMP_CWORD-1]}\" in
-        --input|--output)
+        --input|--output|--font|--to|install|list|inspect|validate|preview)
             while IFS= read -r file; do COMPREPLY+=(\"$$file\"); done < <(compgen -f -- \"$$cur\")
             return ;;
-        --width|--height|--tab-width|--viewport|--|bash|zsh) return ;;
+        --width|--height|--tab-width|--viewport|--font-entry|--sample|--|bash|zsh) return ;;
+        --direction) words='font ltr rtl' ;;
+        --horizontal|--vertical) words='font full fit smush' ;;
         --wrap) words='word char none' ;;
         --colour) words='auto none 256 rgb' ;;
         --fg|--bg) words='$colours' ;;
@@ -106,14 +155,21 @@ _glyphbolt() {
     choices=($commands)
     for ((i=2; i<CURRENT; i++)); do
         case $$words[i] in
-            text|banner) choices=($flags); break ;;
+            text) choices=($flags); break ;;
+            banner) choices=($banner); break ;;
+            fonts) choices=($actions) ;;
+            preview) choices=(--width --sample --help --json-errors); break ;;
+            install) choices=(--to --help --json-errors); break ;;
+            list|inspect|validate) choices=(--help --json-errors); break ;;
             completions) choices=(bash zsh); break ;;
             --help|-h|--version|--) return ;;
         esac
     done
     case $$words[CURRENT-1] in
-        --input|--output) _files; return ;;
-        --width|--height|--tab-width|--viewport|--|bash|zsh) return ;;
+        --input|--output|--font|--to|install|list|inspect|validate|preview) _files; return ;;
+        --width|--height|--tab-width|--viewport|--font-entry|--sample|--|bash|zsh) return ;;
+        --direction) choices=(font ltr rtl) ;;
+        --horizontal|--vertical) choices=(font full fit smush) ;;
         --wrap) choices=(word char none) ;;
         --colour) choices=(auto none 256 rgb) ;;
         --fg|--bg) choices=($colours) ;;

@@ -1,0 +1,86 @@
+namespace glyphbolt
+
+// A one-column identity font lets word, tab and colour behaviour be checked
+// directly against the normal text renderer without a reference executable.
+priv fn identity_font() -> FigFont fails { FigError } {
+    let source = "flf2a\x7f 1 1 4 -1 0\n"
+    for c in 32u32..127 {
+        if c == 32 { source.push("\x7f") }
+        else { std.text.push_char(mut source, std.text.Char(c)) }
+        source.push(if c == 64 { "##\n" } else { "@@\n" })
+    }
+    parse_figfont(source)?
+}
+
+test "FIGlet and text wrapping agree at narrow, boundary and wide widths" {
+    let font = identity_font()?
+    for width in [1u64, 2, 3, 4, 5, 6, 9, 40, 80, 160] {
+        for sample in ["A", "AB", " A B", "ABC DEF GHI", "  A    B    CD ", "A\tBC DE", "A\n\nB\n",
+                       "A BCD EFGHIJKL", "hi\tword\tend.", "@#\n"] {
+            let opts = Options { width }
+            assert render_figfont(sample, font, opts)? == render(sample, opts)?
+        }
+    }
+}
+
+test "FIGlet word replay retains style changes and absolute input tab stops" {
+    let opts = Options { width: 6, preserve_colour: true, colour: .Indexed }
+    let text = "XY \x1b[31mABCD\x1b[32m\tEF \x1b[0mGH"
+    assert render_figfont(text, identity_font()?, opts)? == render(text, opts)?
+    let chars = Options { width: 2, wrap: .Char, tab_width: 5 }
+    assert render_figfont("A\tBC", identity_font()?, chars)? == render("A\tBC", chars)?
+}
+
+test "FIGlet anchors use the actual fitted width and reverse only the glyph order" {
+    let opts = Options { width: 6, height: 3, text_anchor: .Centre, viewport_width: 8, canvas_anchor: .E }
+    let grid = layout_figfont("AB", identity_font()?, opts, rtl: .Some(true))?
+    assert grid.width() == 6 && grid.height() == 3
+    assert grid.to_text(.Plain) == "\n    BA\n\n"
+    let .Some(b) = grid.cell(2, 1) else { assert false; return }
+    assert b.text == "B" && b.width == 1
+}
+
+test "FIGlet tagged and missing glyphs use one fallback per grapheme" {
+    let data = fig_fixture("flf2a$$ 1 1 4 -1 0\n")
+    data.push("0x754c\n界@@\n0\n!@@\n")
+    let font = parse_figfont(data)?
+    let opts = Options { width: 4 }
+    assert render_figfont("界💡é", font, opts)? == "界!!\n"
+    assert render_figfont("界", font, Options { ascii: true })? == "??\n"
+    assert render_figfont("界💡é", identity_font()?, opts)? == "???\n"
+    let .Some(wide) = layout_figfont("界", font, opts)?.cell(1, 0) else { assert false; return }
+    assert wide.width == 2 && wide.text == "界"
+}
+
+test "FIGlet height, glyph widths, work and dimensions stay bounded" {
+    let font = identity_font()?
+    assert (try render_figfont("A B", font, Options { width: 2, wrap: .None })) is .Err(.TooWide)
+    assert (try render_figfont("AB", font, Options { width: 1, height: 1 })) is .Err(.TooTall)
+    assert (try render_figfont("A", font, Options { width: 0 })) is .Err(.InvalidSize)
+    assert (try render_figfont("A", font, Options { width: MAX_WIDTH, height: MAX_HEIGHT })) is .Err(.Limit)
+    let large = parse_figfont(fig_fixture("flf2a$$ 1 1 4 -1 0\n"))?
+    assert (try render_figfont("A", large, Options { width: 1 })) is .Err(.TooWide)
+    assert (try render_figfont("AA", large, Options { width: 3, wrap: .None })) is .Err(.TooWide)
+    assert render_figfont("AA", large, Options { width: 2 })? == "A\nA\n"
+    assert render_figfont("A A", large, Options { width: 2 })? == "A\nA\n"
+}
+
+test "word replay preserves smushed pairs in both directions and vertical fitting closes blank lines" {
+    let source = fig_fixture("flf2a$$ 1 1 4 1 0 0 129\n")
+    source.push("65\nAA@@\n66\nBB@@\n")
+    let font = parse_figfont(source)?
+    let opts = Options { width: 9 }
+    assert render_figfont("AAB BBA", font, opts)? == "AAABB\nBBBAA\n"
+    assert render_figfont("AAB BBA", font, opts, rtl: .Some(true))? == "BBAAA\nAABBB\n"
+    assert render_figfont("A\n\nB", font, opts, vertical: .Fit)? == "AA\nBB\n"
+    assert render_figfont("A\n\nB", font, opts, vertical: .Full)? == "AA\n\nBB\n"
+}
+
+test "a shared FIGlet budget includes work in earlier renders" {
+    let font = identity_font()?
+    let work = 10u64
+    let grid = layout_figfont_bounded("AB", font, .{}, .{}, mut work)?
+    assert grid.to_text(.Plain) == "AB\n"
+    assert work == 3
+    assert (try layout_figfont_bounded("AB", font, .{}, .{}, mut work)) is .Err(.Limit)
+}

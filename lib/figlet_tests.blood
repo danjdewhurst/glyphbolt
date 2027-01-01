@@ -1,0 +1,152 @@
+namespace glyphbolt
+
+// Original one-row fixture, in FIGfont order. Extra slots are intentionally
+// empty, as permitted by the format. Each test can supply its own code tags.
+priv fn fig_fixture(header: str) -> str {
+    let data = header.clone()
+    for i in 0u64..102 {
+        if i == 0 { data.push("$$") }
+        if i == 33 { data.push("A ") }
+        if i >= 95 { std.text.push_u64(mut data, i - 95) }
+        data.push("@@\n")
+    }
+    data
+}
+
+test "FIGlet metadata, legacy German sequence, hardblanks and tagged glyphs" {
+    let data = fig_fixture("flf2a$$ 1 1 8 15 2 1 143 3\nOne\nTwo\n")
+    data.push("0x2603 SNOWMAN\n*!!\n\n0101 override A\na@@\n-3\nx@@")
+    let font = parse_figfont(data.replace("\n", "\r\n"))?
+    assert font.format is .Figlet
+    assert font.height == 1 && font.baseline == 1 && font.max_length == 8
+    assert font.old_layout == 15 && font.full_layout == 143 && font.right_to_left
+    assert font.comments == ["One", "Two"]
+    assert font.declared_tagged_count == .Some(3) && font.tagged_count == 3
+    assert font.glyph_count() == 104
+    assert font.hardblank == "$$"
+    let .Some(space) = font.glyph(32) else { assert false; return }
+    assert space.rows[0] == "$$"
+    let .Some(upper) = font.glyph(65) else { assert false; return }
+    assert upper.rows[0] == "a"
+    let .Some(first) = font.glyph(196) else { assert false; return }
+    assert first.rows[0] == "0"
+    let .Some(last) = font.glyph(223) else { assert false; return }
+    assert last.rows[0] == "6"
+    let .Some(negative) = font.glyph(-3) else { assert false; return }
+    assert negative.rows[0] == "x"
+    let .Some(snow) = font.glyph(0x2603) else { assert false; return }
+    assert snow.rows[0] == "*"
+    assert font.glyph(0x2602).is_none()
+}
+
+test "TOIlet rows use display widths and a printable substitute for a DEL hardblank" {
+    let src = "tlf2a\x7f 2 1 4 -1 1 0 0 0\ncredit\tline\n"
+    for _ in 0..102 { src.push("\x7f\x7f@\n界@@\n") }
+    src.push("0X1F310 example\né ◇\n #◇◇\n")
+    let font = parse_figfont(src)?
+    assert font.format is .Toilet
+    assert font.comments[0] == "credit line"
+    assert font.tagged_count == 1
+    assert font.hardblank == "␡"
+    let .Some(space) = font.glyph(32) else { assert false; return }
+    assert space.width == 2 && space.rows[0] == "␡␡" && space.rows[1] == "界"
+    let .Some(globe) = font.glyph(0x1f310) else { assert false; return }
+    assert globe.width == 2 && globe.rows[0] == "é " && globe.rows[1] == " #"
+}
+
+test "older headers derive horizontal layout and retain empty rows" {
+    for (old, expected) in [(-1i32, 0u64), (0, 64), (1, 129), (32, 128), (63, 159)] {
+        let font = parse_figfont(fig_fixture("flf2a$$ 1 1 4 $old 0\n"))?
+        assert !font.right_to_left && font.declared_tagged_count.is_none()
+        assert font.full_layout == expected
+        let .Some(empty) = font.glyph(33) else { assert false; return }
+        assert empty.width == 0 && empty.rows[0].is_empty()
+        let .Some(a) = font.glyph(65) else { assert false; return }
+        assert a.width == 2 && a.rows[0] == "A "
+    }
+}
+
+test "ASCII-only fonts may omit the complete German block" {
+    let src = "flf2a$$ 1 1 3 -1 0 0 0 0\n"
+    for _ in 0..95 { src.push("X@@\n") }
+    assert parse_figfont(src)?.glyph_count() == 95
+    let incomplete = try parse_figfont("${src}X@@\n")
+    assert incomplete is .Err(FigError { kind: .Truncated, line: 98 })
+    let missing = try parse_figfont(src.replace("0 0 0 0", "0 0 0 1"))
+    assert missing is .Err(FigError { kind: .Truncated, line: 97 })
+}
+
+test "invalid signatures, dimensions, layouts and counts fail at the header" {
+    for header in [
+        "abc2a$$ 1 1 3 -1 0", "flf2a 1 1 3 -1 0", "flf2axx 1 1 3 -1 0",
+        "flf2a$$ 1 1 3 -1", "flf2a$$ 0 0 3 -1 0", "flf2a$$ 1 2 3 -1 0",
+        "flf2a$$ 1 1 0 -1 0", "flf2a$$ 1 1 2 64 0", "flf2a$$ 1 1 2 -2 0",
+        "flf2a$$ 1 1 2 0 -1", "flf2a$$ 1 1 2 0 0 2", "flf2a$$ 1 1 2 0 0 1 32768",
+        "flf2a$$ 1 1 2 0 0 1 0 -1", "flf2a$$ 1 1 2 0 0 1 0 0 extra",
+        "flf2a$$ 18446744073709551616 1 2 -1 0"
+    ] {
+        let parsed = try parse_figfont(header)
+        assert parsed is .Err(FigError { kind: .Header, line: 1 })
+    }
+}
+
+test "font limits apply before allocation and to repeated tag definitions" {
+    for header in [
+        "flf2a$$ 129 1 2 -1 0", "flf2a$$ 1 1 4099 -1 0",
+        "flf2a$$ 1 1 2 -1 4097", "flf2a$$ 1 1 2 -1 0 0 0 16384",
+        "flf2a$$ 128 1 2 -1 0 0 0 923", "flf2a$$ 1 1 2 -1 0 0 0 9223372036854775807"
+    ] {
+        let parsed = try parse_figfont(header)
+        assert parsed is .Err(FigError { kind: .Limit, line: 1 })
+    }
+    let data = fig_fixture("flf2a$$ 1 1 4 -1 0\n")
+    for _ in 0..MAX_FONT_GLYPHS { data.push("65\na@@\n") }
+    let repeated = try parse_figfont(data)
+    assert repeated is .Err(FigError { kind: .Limit, .. })
+    std.text.push_pad_start(mut data, "", MAX_INPUT, std.text.Char(32))
+    let big = try parse_figfont(data)
+    assert big is .Err(FigError { kind: .Limit, line: 1 })
+}
+
+test "font controls cannot reach glyphs, header, comments or code tags" {
+    for control in ["\x00", "\x1b[31m", "\x1b]0;title\x07", "\x7f", "\u{9b}", "\u{202e}"] {
+        let header = "flf2a$$ 1 1 80 -1 0\n"
+        let glyph = try parse_figfont("${header}${control}X@@\n")
+        let comment = try parse_figfont("flf2a$$ 1 1 80 -1 1\n${control}\n")
+        let tag = try parse_figfont("${fig_fixture(header)}78 ${control}\nX@@\n")
+        assert glyph is .Err(FigError { kind: .UnsafeControl, line: 2 })
+        assert comment is .Err(FigError { kind: .UnsafeControl, line: 2 })
+        assert tag is .Err(FigError { kind: .UnsafeControl, line: 104 })
+    }
+    let header = try parse_figfont("flf2a\x1b 1 1 3 -1 0")
+    assert header is .Err(FigError { kind: .UnsafeControl, line: 1 })
+    let collision = try parse_figfont("tlf2a\x7f 1 1 3 -1 0\n␡@@\n")
+    assert collision is .Err(FigError { kind: .Glyph, line: 2 })
+}
+
+test "bad glyph rows and partial files report the first affected line" {
+    assert fig_row("X @@", 1, false)? == "X "
+    let padded = fig_fixture("flf2a$$ 1 1 4 -1 0\n").replace("@@\n", "@@   \n")
+    assert parse_figfont(padded)?.glyph_count() == 102
+    for row in ["", "   ", "X@@@", "xxxxx@@", "\u{301}x@@", "\u{200d}@@"] {
+        let bad = try parse_figfont("flf2a$$ 1 1 4 -1 0\n$row\n")
+        assert bad is .Err(FigError { kind: .Glyph, line: 2 })
+    }
+    let uneven = try parse_figfont("flf2a$$ 2 1 4 -1 0\nA@\n界@@\n")
+    assert uneven is .Err(FigError { kind: .Glyph, line: 3 })
+    let missing = try parse_figfont("flf2a$$ 2 1 4 -1 0\nA@\n")
+    assert missing is .Err(FigError { kind: .Truncated, line: 3 })
+    let expected = try parse_figfont(fig_fixture("flf2a$$ 1 1 4 -1 0 0 0 1\n"))
+    assert expected is .Err(FigError { kind: .Truncated, line: 104 })
+}
+
+test "tag parsing rejects malformed codes and protects the signed range" {
+    for tag in ["-1", "08", "0x", "+", "-0x+12", "123junk", "2147483648",
+                "-2147483649", "0x10000000000000000"] {
+        let invalid = try fig_tag(tag, 33)
+        assert invalid is .Err(FigError { kind: .Tag, line: 33 })
+    }
+    assert fig_tag("-0x80000000", 1)? == std.i32.MIN
+    assert fig_tag("+0X7fffffff", 1)? == std.i32.MAX
+    assert fig_tag("0", 1)? == 0
+}

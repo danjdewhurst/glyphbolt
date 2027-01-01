@@ -105,6 +105,17 @@ def print_summary(title, result):
         print(f"| {key} | {before} | {value:.3f} | {delta} |")
 
 
+def comparable_builds(paths, fixture, source=None):
+    builds = {k: path for k, path in paths.items()
+              if (path.parent / "benchmarks" / fixture).exists()}
+    if source and "base" in builds and "candidate" in builds:
+        before = builds["base"].parent / source
+        after = builds["candidate"].parent / source
+        if not before.is_file() or before.read_bytes() != after.read_bytes():
+            del builds["base"]
+    return builds
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("candidate", type=Path)
@@ -115,19 +126,21 @@ def main():
     result = benchmark(paths)
     result.update(revision=os.getenv("GITHUB_SHA"), base=os.getenv("BASE_SHA"),
                   compiler=os.getenv("BLOOD_VERSION"))
-    # A new workload has no comparable base until the fixture lands.
-    banner_paths = {name: path for name, path in paths.items()
-                    if (path.parent / "benchmarks/banner.txt").exists()}
-    if "candidate" in banner_paths:
-        result["banner"] = benchmark(
-            banner_paths, "banner-v1", "banner.txt",
-            ("banner", "--width", "80", "--no-colour", "Glyphbolt"),
-        )
+    # Compare the same input, with each revision's own expected output.
+    titles = {"banner": "ASCII banner", "keycaps": "TOIlet file and banner"}
+    for name, source in (("banner", None), ("keycaps", "examples/keycaps.tlf")):
+        fixture = f"{name}.txt"
+        builds = comparable_builds(paths, fixture, source)
+        if "candidate" in builds:
+            flags = ("--font", str(builds["candidate"].parent / source)) if source else ()
+            result[name] = benchmark(builds, f"{name}-v1", fixture,
+                                     ("banner", "--width", "80", "--no-colour", *flags, "Glyphbolt"))
     Path("performance.json").write_text(json.dumps(result, indent=2) + "\n")
     print_summary("CLI startup", result)
-    if "banner" in result:
-        print()
-        print_summary("ASCII banner (80 columns)", result["banner"])
+    for name, title in titles.items():
+        if name in result:
+            print()
+            print_summary(f"{title} (80 columns)", result[name])
     if result["regressions"]:
         print("\nRegression in " + ", ".join(result["regressions"]))
         return 1
