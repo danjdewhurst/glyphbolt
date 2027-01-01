@@ -3,6 +3,9 @@ namespace cli
 // Put a ceiling on finite runs before the first write. Snapshots cost
 // one frame, regardless of the length of the animation they sample.
 priv const MAX_PLAYBACK_WORK: u64 = 128 * glyphbolt.MAX_CELLS
+// One deadline covers the entire frame, including partial writes. The
+// runtime still checks for signals while a terminal is flow-controlled.
+priv const FRAME_WRITE_MS: u64 = 60_000
 
 priv fn playback_terminal(play: Playback) -> bool needs { std.sys.Stdio, std.sys.Env } fails { Usage } {
     if play.snapshot.is_some() { return false }
@@ -103,7 +106,13 @@ priv fn display_frames(mut movie: glyphbolt.Animation, mode: glyphbolt.ColourMod
                 // Stop before a smaller terminal can wrap a line and make
                 // relative cursor movement overwrite unrelated rows.
                 if !fits_terminal(cols, rows) { return .TooSmall }
-                if std.os.term_exit_write_bounded(1, bytes, 1000) != 0 { return .WriteFailed }
+                if std.os.term_exit_write_bounded(1, bytes, FRAME_WRITE_MS) != 0 { return .WriteFailed }
+                // Keep absolute deadlines for small timing errors. If we
+                // missed a whole frame, resume at the requested cadence.
+                if clock.elapsed_ns() / 1000 >= due_us - epoch_us + frame.duration_us {
+                    clock = std.time.Timer.start()
+                    epoch_us = start_us
+                }
                 if hold_us > 0 && frame.index + 1 == movie.frame_count() {
                     due_us = std.num.max(due_us, epoch_us + clock.elapsed_ns() / 1000) + hold_us
                     hold_us = 0
@@ -139,6 +148,11 @@ priv fn play_terminal(mut movie: glyphbolt.Animation, mode: glyphbolt.ColourMode
         result = if std.os.ExitCleanup.step(on, off) == 0 {
             display_frames(mut movie, mode, play)
         } else { .WriteFailed }
+        // A pause during the final hold can outlast finish's one-second
+        // write budget. Wait for space while inverse bytes are still armed.
+        if !(result is .WriteFailed) {
+            let _ = std.os.term_poll(1, std.os.POLLOUT, FRAME_WRITE_MS.to_i32())
+        }
         if std.os.ExitCleanup.finish() != 0 { result = .WriteFailed }
     }
     match result {

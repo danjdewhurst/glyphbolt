@@ -269,7 +269,7 @@ class TerminalAnimationTests(unittest.TestCase):
         self.original = termios.tcgetattr(self.slave)
         self.flags = fcntl.fcntl(self.slave, fcntl.F_GETFL)
 
-    def terminal(self, name, *args, data=None, term="xterm-256color", action=None, after=1):
+    def terminal(self, name, *args, data=None, term="xterm-256color", action=None, after=1, stall=0):
         env = dict(os.environ, TERM=term, NO_COLOR="", COLORTERM="truecolor")
         output = bytearray()
         started = time.monotonic()
@@ -285,6 +285,19 @@ class TerminalAnimationTests(unittest.TestCase):
                 while time.monotonic() - started < 5:
                     if select.select([self.master], [], [], 0.01)[0]:
                         output.extend(os.read(self.master, 65536))
+                        if stall and output.count(CLEAR) >= after:
+                            # Pause transmission like Ctrl+S, including on
+                            # systems with a large pseudo-terminal buffer.
+                            termios.tcflow(self.slave, termios.TCOOFF)
+                            try:
+                                time.sleep(stall)
+                                if action:
+                                    proc.send_signal(action)
+                                    action = None
+                            finally:
+                                termios.tcflow(self.slave, termios.TCOON)
+                            self.unblocked = time.monotonic()
+                            stall = 0
                         if action and output.count(CLEAR) >= after:
                             if action == "shrink":
                                 resize(self.slave, 1, 2)
@@ -346,6 +359,28 @@ class TerminalAnimationTests(unittest.TestCase):
         self.assertEqual(out.count(CLEAR), 3)
         self.assertIn(b"\x1b[38;2;0;153;255mBolt\x1b[0m", out)
         self.assertTrue(out.endswith(RESTORE + LEAVE))
+
+    def test_stalled_writer_resumes_without_skipping_or_rushing_frames(self):
+        status, out, err = self.terminal("./gbolt", "Bolt", "--frames", "6", "--fps", "10",
+                                         "--alternate-screen", stall=2.2)
+        self.assertEqual((status, err), (0, b""))
+        self.assertEqual(out.count(CLEAR), 6)
+        self.assertTrue(out.endswith(b"Bolt" + RESTORE + LEAVE))
+        self.assertGreaterEqual(time.monotonic() - self.unblocked, 0.4)
+
+    def test_stall_during_last_frame_still_restores_cursor(self):
+        status, out, err = self.terminal("./gbolt", "Bolt", "--frames", "1", "--fps", "5",
+                                         stall=1.5)
+        self.assertEqual((status, err), (0, b""))
+        self.assertTrue(out.endswith(b"Bolt" + RESTORE + b"\r\n"))
+
+    def test_signal_while_unblocking_writer(self):
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            status, out, err = self.terminal("./glyphbolt", "Bolt", "--continuous", "--fps", "30",
+                                             "--alternate-screen", action=sig, stall=0.15)
+            self.assertIn(status, (-sig, 128 + sig))
+            self.assertEqual(err, b"")
+            self.assertTrue(out.endswith(RESTORE + LEAVE))
 
     def test_loop_boundaries_and_interrupt_restore(self):
         for name, sig, flags, ending in (

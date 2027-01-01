@@ -29,7 +29,9 @@ Redirected output and `TERM=dumb` get all requested frames without pacing or cur
 
 On an ANSI terminal, frames replace each other inline. Use `--alternate-screen` to return to the previous screen on exit. Use `--hold-ms 500` to keep the final frame for an extra half second. The maximum hold is 60,000 ms. Use `--continuous` to loop the same 30 frames until interrupted. Omit `--frames` and `--hold-ms` when looping. These playback controls require a terminal on stdout and cannot be combined with a snapshot.
 
-The player uses a monotonic clock and never reads keys or changes input mode. Ctrl+C interrupts playback. Glyphbolt shows the cursor and resets any colours it used on exit. In a shell with job control, Ctrl+Z pauses playback. Use `fg` to resume below the shell prompt.
+The player uses a monotonic clock and never reads keys or changes input mode. Ctrl+C interrupts playback. In a shell with job control, Ctrl+Z pauses playback. Use `fg` to resume below the shell prompt.
+
+The player allows up to 60 seconds to write each frame. After a long stall it resumes at the selected rate. If you paused output with Ctrl+S, press Ctrl+Q before interrupting. Glyphbolt restores the cursor, colours and screen on exit while the terminal accepts output. A disconnected terminal or an interruption while output is blocked can prevent restoration.
 
 The layout stays fixed. If the canvas no longer fits after a resize, playback stops with a layout error. `--ignore-terminal` changes layout sizing. The player still checks that each frame fits.
 
