@@ -225,6 +225,16 @@ class ImageBatchCLI(ImageCommands, unittest.TestCase):
         self.assertEqual(error["code"], "image_layout")
         self.assertNotIn("image", error)
 
+    def test_tiny_svgs_charge_expanded_elements_and_bytes(self):
+        for tags, copies in [(b"<rect/>" * 3900, 7), (b"<rect data-note='" + b"x" * 15000 + b"'/>", 250)]:
+            svg = (b"<svg width='1' height='1'><g id='r'>" + tags + b"</g>" +
+                   b"<use href='#r'/>" * copies + b"</svg>")
+            path = self.make("tiny.svg", svg)
+            result = run("./glyphbolt", "image", "--width", "1", "--json-errors", *([path] * 5))
+            self.assertEqual((result.returncode, result.stdout), (2, b""))
+            error = json.loads(result.stderr)
+            self.assertEqual((error["code"], error["image"]), ("image_limit", 5))
+
     def test_terminal_sizing_and_closed_streams(self):
         args = ("--grid", "2", "--labels", "--frame", "--centre-x", "--centre-y", "--margin", "1",
                 "--files-from", "-", "--ascii", "--no-colour")

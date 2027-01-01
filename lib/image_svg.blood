@@ -1,5 +1,8 @@
 namespace glyphbolt
 
+priv const SVG_EXPANDED_ELEMENTS: u64 = 32_768
+priv const SVG_EXPANDED_BYTES: u64 = 4_194_304
+
 // A use may repeat any one subtree, including a forward reference. Keep
 // the cost of each ID so a small symbol costs only its own shapes.
 @derive(Copy)
@@ -163,7 +166,7 @@ priv fn svg_document(data: [u8]) -> SvgCost fails { ImageError } {
         svg_add(mut total, part)
         total.peak = std.num.max(total.peak, peak + part.peak)
     }
-    if total.elements > 32768 || total.bytes > 4_194_304 || total.peak > 16 { fail .Limit }
+    if total.elements > SVG_EXPANDED_ELEMENTS || total.bytes > SVG_EXPANDED_BYTES || total.peak > 16 { fail .Limit }
     total
 }
 
@@ -175,20 +178,30 @@ priv const SVG_PATH_WORK: u64 = 268_435_456
 // single-image budgets. Charge reused subtrees at the actual render scale.
 @derive(Copy)
 priv struct SvgBudget {
+    elements: u64
+    bytes: u64
     layers: u64
     shapes: u64
     paths: u64
 }
 
 priv fn svg_budget() -> SvgBudget {
-    SvgBudget { layers: 4 * SVG_LAYER_PIXELS, shapes: 4 * SVG_SHAPE_PIXELS, paths: 4 * SVG_PATH_WORK }
+    SvgBudget {
+        elements: 4 * SVG_EXPANDED_ELEMENTS, bytes: 4 * SVG_EXPANDED_BYTES,
+        layers: 4 * SVG_LAYER_PIXELS, shapes: 4 * SVG_SHAPE_PIXELS, paths: 4 * SVG_PATH_WORK,
+    }
 }
 
 priv fn charge_svg(mut budget: SvgBudget, cost: SvgCost, w: u64, h: u64) fails { ImageError } {
+    // Expanding a reference and preparing gradients still cost work on a
+    // one-pixel icon. Debit all budgets together, after every check.
+    if cost.elements > budget.elements || cost.bytes > budget.bytes { fail .Limit }
     let layers = cost.layers * w * h
     let shapes = cost.shapes * w * h
     let paths = cost.paths * (w + h + 256)
     if layers > budget.layers || shapes > budget.shapes || paths > budget.paths { fail .Limit }
+    budget.elements -= cost.elements
+    budget.bytes -= cost.bytes
     budget.layers -= layers
     budget.shapes -= shapes
     budget.paths -= paths

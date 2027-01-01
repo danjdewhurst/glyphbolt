@@ -31,11 +31,13 @@ test "decoding a sheet caps SVG work and pixels before allocation" {
 }
 
 test "a failed SVG budget check never debits other limits" {
-    let budget = SvgBudget { layers: 8, paths: 260, shapes: 4 }
-    for cost in [SvgCost { layers: 3 }, SvgCost { shapes: 2 }, SvgCost { paths: 2 }] {
+    let budget = SvgBudget { elements: 1, bytes: 7, layers: 8, paths: 260, shapes: 4 }
+    for cost in [SvgCost { elements: 2, bytes: 1 }, SvgCost { elements: 1, bytes: 8 },
+                 SvgCost { elements: 1, bytes: 7, layers: 3 }, SvgCost { shapes: 2 }, SvgCost { paths: 2 }] {
         assert (try charge_svg(mut budget, cost, 2, 2)) is .Err(.Limit)
     }
-    charge_svg(mut budget, SvgCost { layers: 2, shapes: 1, paths: 1 }, 2, 2)?
+    charge_svg(mut budget, SvgCost { elements: 1, bytes: 7, layers: 2, shapes: 1, paths: 1 }, 2, 2)?
+    assert budget.elements == 0 && budget.bytes == 0
     assert budget.layers == 0 && budget.paths == 0 && budget.shapes == 0
 }
 
