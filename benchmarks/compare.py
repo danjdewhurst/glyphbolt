@@ -115,19 +115,22 @@ def main():
     result = benchmark(paths)
     result.update(revision=os.getenv("GITHUB_SHA"), base=os.getenv("BASE_SHA"),
                   compiler=os.getenv("BLOOD_VERSION"))
-    # A new workload has no comparable base until the fixture lands.
-    banner_paths = {name: path for name, path in paths.items()
-                    if (path.parent / "benchmarks/banner.txt").exists()}
-    if "candidate" in banner_paths:
-        result["banner"] = benchmark(
-            banner_paths, "banner-v1", "banner.txt",
-            ("banner", "--width", "80", "--no-colour", "Glyphbolt"),
-        )
+    # Both builds read the same input. A workload is comparable once both
+    # revisions include its expected output.
+    titles = {"banner": "ASCII banner", "keycaps": "TOIlet file and banner"}
+    for name, flags in (("banner", ()), ("keycaps", ("--font", "examples/keycaps.tlf"))):
+        fixture = f"{name}.txt"
+        builds = {k: path for k, path in paths.items()
+                  if (path.parent / "benchmarks" / fixture).exists()}
+        if "candidate" in builds:
+            result[name] = benchmark(builds, f"{name}-v1", fixture,
+                                     ("banner", "--width", "80", "--no-colour", *flags, "Glyphbolt"))
     Path("performance.json").write_text(json.dumps(result, indent=2) + "\n")
     print_summary("CLI startup", result)
-    if "banner" in result:
-        print()
-        print_summary("ASCII banner (80 columns)", result["banner"])
+    for name, title in titles.items():
+        if name in result:
+            print()
+            print_summary(f"{title} (80 columns)", result[name])
     if result["regressions"]:
         print("\nRegression in " + ", ".join(result["regressions"]))
         return 1

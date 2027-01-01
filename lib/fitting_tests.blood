@@ -1,0 +1,220 @@
+namespace glyphbolt
+
+priv fn fit_font(height: u64, layout: u64) -> FigFont {
+    FigFont { format: .Figlet, hardblank: "$$", height, baseline: height,
+              max_length: 16, old_layout: -1, full_layout: layout, right_to_left: false }
+}
+
+priv fn fit_glyph(move rows: Vec<str>) -> FigGlyph {
+    let width = std.text.str_width(rows[0])
+    FigGlyph { width, rows: move rows }
+}
+
+priv fn fit_text(move banner: FigBanner, output: FigOutput) -> str {
+    let height = banner.height()
+    Grid { columns: 80, lines: height, rows: banner.into_rows(output) }.to_text(.Plain)
+}
+
+priv fn fit_pair(a: str, b: str, mode: FigFit, rtl: bool, layout: u64) -> str fails { RenderError } {
+    let font = fit_font(1, layout)
+    let line = FigLine.new(font, mode, rtl)?
+    if !line.add(fit_glyph([a.clone()]), .{}, 80)? { fail .TooWide }
+    if !line.add(fit_glyph([b.clone()]), .{}, 80)? { fail .TooWide }
+    let banner = FigBanner.new(font, .Full)?
+    banner.stack(move line, 0)?
+    fit_text(move banner, show_hardblank: true)
+}
+
+priv fn fit_bands(move a: Vec<str>, move b: Vec<str>, mode: FigFit, left: u64, layout: u64)
+    -> str fails { RenderError } {
+    let font = fit_font(a.len(), layout)
+    let banner = FigBanner.new(font, mode)?
+    let bands: Vec<Vec<str>> = [move a, move b]
+    for rows in move bands {
+        let line = FigLine.new(font, .Full, false)?
+        if !line.add(fit_glyph(move rows), .{}, 80)? { fail .TooWide }
+        let x = if banner.height() == 0 { 0u64 } else { left }
+        banner.stack(move line, x)?
+    }
+    fit_text(move banner, .{})
+}
+
+test "horizontal mode overrides and FIGfont layout flags" {
+    assert fit_pair("A ", " B", .Font, false, 0)? == "A  B\n"
+    assert fit_pair("A ", " B", .Font, false, 64)? == "AB\n"
+    assert fit_pair("A ", " B", .Full, false, 128)? == "A  B\n"
+    assert fit_pair("AX", "YB", .Fit, false, 128)? == "AXYB\n"
+    assert fit_pair("AX", "YB", .Font, false, 192)? == "AYB\n"
+    assert fit_pair("AX", "YB", .Smush, false, 1)? == "AXYB\n"
+    assert fit_pair("AX", "YB", .Rules(0), false, 129)? == "AYB\n"
+    assert fit_pair("A", "AB", .Rules(1), false, 0)? == "AAB\n"
+    assert fit_pair("AB", "C", .Rules(0), false, 0)? == "ABC\n"
+}
+
+test "six horizontal rules and hardblank precedence" {
+    assert fit_pair("Ax", "xB", .Rules(1), false, 0)? == "AxB\n"
+    assert fit_pair("A_", "/B", .Rules(2), false, 0)? == "A/B\n"
+    assert fit_pair("A}", "_B", .Rules(2), false, 0)? == "A}B\n"
+    for (a, b) in [("|", "/"), ("\\", "]"), ("[", "{"), ("}", "("), (")", ">")] {
+        assert fit_pair("A$a", "$b B", .Rules(4), false, 0)? == "A$b B\n"
+        assert fit_pair("A$b", "$a B", .Rules(4), false, 0)? == "A$b B\n"
+    }
+    for (a, b) in [("[", "]"), ("}", "{"), ("(", ")")] {
+        assert fit_pair("A$a", "$b B", .Rules(8), false, 0)? == "A| B\n"
+        assert fit_pair("A$b", "$a B", .Rules(8), false, 0)? == "A| B\n"
+    }
+    assert fit_pair("A/", "\\B", .Rules(16), false, 0)? == "A|B\n"
+    assert fit_pair("A\\", "/B", .Rules(16), false, 0)? == "AYB\n"
+    assert fit_pair("A>", "<B", .Rules(16), false, 0)? == "AXB\n"
+    assert fit_pair("A<", ">B", .Rules(16), false, 0)? == "A<>B\n"
+    assert fit_pair("A$$", "$$B", .Rules(1), false, 0)? == "A$$$$B\n"
+    assert fit_pair("A$$", "$$B", .Rules(32), false, 0)? == "A$$B\n"
+    assert fit_pair("A$$", " B", .Fit, false, 0)? == "A$$B\n"
+    assert fit_pair("A$$", "XB", .Rules(0), false, 0)? == "AXB\n"
+    assert fit_pair("AX", "$$B", .Rules(0), false, 0)? == "AXB\n"
+}
+
+test "right-to-left uses physical join order and preserves glyph interiors" {
+    assert fit_pair("ab", "cd", .Full, true, 0)? == "cdab\n"
+    assert fit_pair("ab", "cd", .Rules(0), true, 0)? == "cdb\n"
+    assert fit_pair("\\B", "A/", .Rules(16), true, 0)? == "A|B\n"
+    assert fit_pair("/B", "A\\", .Rules(16), true, 0)? == "AYB\n"
+    assert fit_pair("<B", "A>", .Rules(16), true, 0)? == "AXB\n"
+    assert fit_pair("界v", "éβ", .Full, true, 0)? == "éβ界v\n"
+}
+
+test "vertical fitting respects position, treats hardblanks as blanks and uses separate flags" {
+    assert fit_bands(["A", "$$"], [" ", "B"], .Font, 0, 8192)? == "A\nB\n"
+    assert fit_bands(["A", "$$"], [" ", "B"], .Full, 0, 8192)? == "A\n\n\nB\n"
+    assert fit_bands(["A"], ["B"], .Fit, 1, 0)? == "AB\n"
+    assert fit_bands(["A"], ["B"], .Fit, 0, 0)? == "A\nB\n"
+    assert fit_bands(["A"], ["B"], .Font, 0, 16384)? == "B\n"
+    assert fit_bands(["A"], ["B"], .Font, 0, 16640)? == "A\nB\n"
+}
+
+test "five vertical rules and repeated bars stop at other marks" {
+    assert fit_bands(["x"], ["x"], .Rules(256), 0, 0)? == "x\n"
+    assert fit_bands(["_"], ["|"], .Rules(512), 0, 0)? == "|\n"
+    assert fit_bands(["}"], ["["], .Rules(1024), 0, 0)? == "}\n"
+    assert fit_bands(["-_"], ["_-"], .Rules(2048), 0, 0)? == "==\n"
+    assert fit_bands(["A", "|", "|"], ["|", "|", "B"], .Rules(4096), 0, 0)? == "A\n|\n|\nB\n"
+    assert fit_bands(["A", "|", "|"], ["|", "|", "B"], .Rules(256), 0, 0)? == "A\n|\n|\n|\nB\n"
+    assert fit_bands(["x|", "a|"], ["b|", "y|"], .Rules(4096), 0, 0)? == "x|\na|\nb|\ny|\n"
+}
+
+test "wide cells and combined graphemes stay whole at horizontal and vertical boundaries" {
+    assert fit_pair("A界", "界B", .Rules(1), false, 0)? == "A界界B\n"
+    assert fit_pair("Aé", "éB", .Rules(1), false, 0)? == "AéB\n"
+    assert fit_pair("界  ", "  B", .Fit, false, 0)? == "界 B\n"
+    assert fit_bands(["界"], ["界"], .Rules(256), 0, 0)? == "界\n"
+    assert fit_bands(["界"], ["界"], .Rules(0), 1, 0)? == "界\n 界\n"
+    assert fit_bands(["界"], [" x"], .Rules(0), 0, 0)? == "界\n x\n"
+    assert fit_bands([" x"], ["界"], .Rules(0), 0, 0)? == " x\n界\n"
+}
+
+test "the tightest row controls the whole glyph and a failed wrap preserves prior ink" {
+    let font = fit_font(2, 129)
+    let line = FigLine.new(font, .Font, false)?
+    assert line.add(fit_glyph(["xA", "y "]), .{}, 4)?
+    assert !line.add(fit_glyph(["Bz", " b"]), .{}, 3)?
+    assert line.width() == 2
+    assert line.add(fit_glyph(["Az", " b"]), .{}, 3)?
+    assert line.width() == 3
+    let banner = FigBanner.new(font, .Full)?
+    banner.stack(move line, 1)?
+    assert fit_text(move banner, .{}) == " xAz\n y b\n"
+}
+
+test "ASCII substitution preserves columns and optional hardblanks" {
+    let font = fit_font(1, 0)
+    let line = FigLine.new(font, .Full, false)?
+    assert line.add(fit_glyph(["界é$$x$$"]), .{}, 6)?
+    let banner = FigBanner.new(font, .Full)?
+    banner.stack(move line, 0)?
+    assert fit_text(banner.clone(), ascii: true) == "??? x\n"
+    assert fit_text(banner.clone(), show_hardblank: true, ascii: true) == "???$$x$$\n"
+    assert fit_text(move banner, .{}) == "界é x\n"
+}
+
+test "the winning cell carries its style into the merged row" {
+    let font = fit_font(1, 0)
+    let red = Style { fg: .Indexed(1) }
+    let blue = Style { fg: .Indexed(4) }
+    let line = FigLine.new(font, .Rules(2), false)?
+    assert line.add(fit_glyph(["x|"]), red, 3)?
+    assert line.add(fit_glyph(["_z"]), blue, 3)?
+    let banner = FigBanner.new(font, .Full)?
+    banner.stack(move line, 0)?
+    let rows = banner.into_rows(show_hardblank: false, ascii: false)
+    assert rows[0].runs.len() == 2
+    assert rows[0].runs[0].text == "x|" && rows[0].runs[0].style == red
+    assert rows[0].runs[1].text == "z" && rows[0].runs[1].style == blue
+}
+
+test "invalid axis masks, glyph heights and dimensions are rejected" {
+    let font = fit_font(1, 0)
+    assert (try FigLine.new(font, .Rules(64), false)) is .Err(.InvalidSize)
+    assert (try FigBanner.new(font, .Rules(1))) is .Err(.InvalidSize)
+    assert (try FigBanner.new(font, .Rules(8192))) is .Err(.InvalidSize)
+    let line = FigLine.new(font, .Fit, false)?
+    assert (try line.add(fit_glyph(["x", "x"]), .{}, 80)) is .Err(.InvalidSize)
+    assert (try line.add(fit_glyph(["x"]), .{}, 0)) is .Err(.InvalidSize)
+    assert line.add(fit_glyph(["x"]), .{}, 80)?
+    let banner = FigBanner.new(font, .Fit)?
+    assert (try banner.stack(move line, std.u64.MAX)) is .Err(.InvalidSize)
+}
+
+test "empty glyphs do not grow the line and all work contributes to the limit" {
+    let font = fit_font(1, 128)
+    let line = FigLine.new(font, .Font, false)?
+    for _ in 0..10 { assert line.add(fit_glyph([""]), .{}, 1)? }
+    assert line.width() == 0
+    assert line.add(fit_glyph(["A"]), .{}, 1)?
+    let banner = FigBanner.new(font, .Full)?
+    banner.work = MAX_FIG_WORK - 12
+    assert (try banner.stack(move line, 0)) is .Err(.Limit)
+    let other = FigLine.new(font, .Font, false)?
+    other.work = MAX_FIG_WORK - 3
+    assert (try other.add(fit_glyph(["é"]), .{}, 1)) is .Err(.Limit)
+}
+
+test "LTR fitting discards only the common left margin before checking width" {
+    let font = fit_font(2, 64)
+    let glyph = fit_glyph(["  A", " B "])
+    let line = FigLine.new(font, .Font, false)?
+    assert !line.add(glyph, .{}, 1)?
+    assert line.width() == 0
+    assert line.add(glyph, .{}, 2)?
+    assert line.width() == 2
+    let banner = FigBanner.new(font, .Full)?
+    banner.stack(move line, 0)?
+    assert fit_text(move banner, .{}) == " A\nB\n"
+    let rtl = FigLine.new(font, .Fit, true)?
+    assert !rtl.add(glyph, .{}, 2)?
+    assert rtl.add(glyph, .{}, 3)?
+    let full = FigLine.new(font, .Full, false)?
+    assert !full.add(glyph, .{}, 2)?
+    assert full.add(glyph, .{}, 3)?
+}
+
+test "fitting can consume blank columns but never clips hardblanks or wide ink" {
+    let font = fit_font(1, 128)
+    let line = FigLine.new(font, .Font, false)?
+    assert line.add(fit_glyph(["   "]), .{}, 1)?
+    assert line.width() == 0
+    assert line.add(fit_glyph([""]), .{}, 1)?
+    assert !line.add(fit_glyph([" $$界"]), .{}, 2)?
+    assert !line.add(fit_glyph([" 界"]), .{}, 1)?
+    assert line.add(fit_glyph([" 界"]), .{}, 2)?
+    let banner = FigBanner.new(font, .Full)?
+    banner.stack(move line, 0)?
+    assert fit_text(move banner, .{}) == "界\n"
+    assert fit_pair("A", "   B", .Fit, false, 0)? == "AB\n"
+}
+
+test "vertical bars can terminate in one legal join but cannot pass through it" {
+    assert fit_bands(["_", "|"], ["|", " "], .Rules(4608), 0, 0)? == "|\n|\n"
+    assert fit_bands(["/", "|"], ["|", "|"], .Rules(5120), 0, 0)? == "/\n|\n"
+    assert fit_bands(["A", "_", "|"], ["|", "|", "|"], .Rules(4608), 0, 0)? == "A\n|\n|\n|\n"
+    assert fit_bands(["A", "|"], ["|", "_"], .Rules(4608), 0, 0)? == "A\n|\n_\n"
+}

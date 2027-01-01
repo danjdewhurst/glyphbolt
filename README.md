@@ -1,6 +1,6 @@
 # Glyphbolt
 
-Glyphbolt renders UTF-8 text and ASCII banners in the terminal. It is written in [Blood](https://github.com/anomalyco/blood). Use `glyphbolt` or its shorthand `gbolt`. Both commands work without a terminal.
+Glyphbolt renders UTF-8 text and banners with a built-in ASCII font, FIGlet fonts or TOIlet fonts. It is written in [Blood](https://github.com/anomalyco/blood). Use `glyphbolt` or its shorthand `gbolt`. Both commands work without a terminal.
 
 ```sh
 printf 'Glyphbolt\n' | gbolt banner --width 80 --no-colour
@@ -36,6 +36,7 @@ Install [Blood](https://github.com/anomalyco/blood) and a compatible Clang compi
 
 ```sh
 blood toolchain install 0.0.30
+blood pkg fetch
 blood check
 blood lint
 blood test
@@ -59,7 +60,7 @@ Run either name with no arguments or `--version` to print the build description.
 
 - **Layout.** Width follows the output terminal or defaults to 80 columns. Set `--width` explicitly or use `--ignore-terminal` for stable dimensions. Height grows to fit unless you set `--height`. Tabs use input display columns before wrapping. The default `--wrap word` splits long words between graphemes. Use `char` to wrap at each character or `none` to reject overflow. Output omits trailing spaces.
 - **Position.** `--text-anchor` places lines inside the canvas. `--canvas-anchor` positions the canvas inside the output terminal or an explicit `--viewport 80x24`. Both accept `nw`, `n`, `ne`, `w`, `c`, `e`, `sw`, `s` and `se`. The default is top left (`nw`). The viewport adds leading space without clipping or filling the rest of the terminal.
-- **Limits.** Use UTF-8 input up to 1 MiB. Use 1–4096 columns, 1–16384 rows, up to 1,048,576 cells and tab stops every 1–32 columns (default 4). The original [MIT](LICENSE) [banner font](lib/font.blood) covers printable ASCII. Banners and `text --ascii` replace other visible graphemes with `?`.
+- **Limits.** Use UTF-8 input up to 1 MiB. Use 1–4096 columns, 1–16384 rows, up to 1,048,576 cells and tab stops every 1–32 columns (default 4). The original [MIT](LICENSE) [banner font](lib/font.blood) covers printable ASCII. The built-in banner and `text --ascii` replace other visible graphemes with `?`.
 - **Colour.** Redirected and saved output defaults to plain text. `--no-colour` forces plain output. `--colour 256` and `--colour rgb` force indexed and truecolour ANSI output. Automatic colour respects `NO_COLOR` and `TERM=dumb`. Set `--fg` or `--bg` to a named ANSI colour or a quoted `#RRGGBB` value. Input controls are removed. `--preserve-colour` reads the foreground and background from ANSI SGR sequences. An SGR reset restores the terminal default, including when the initial foreground or background was set with an option. Raw escapes never pass through.
 - **Files.** `--output FILE` saves instead of writing to stdout. A new file requires a filesystem with hard links for atomic creation. `--overwrite` can replace a regular file and preserves its POSIX permission bits. New files use mode 0666 subject to umask. Input aliases and symbolic destinations are protected.
 - **Completions.** Use `eval "$(gbolt completions bash)"` in Bash or `source <(gbolt completions zsh)` in Zsh after `compinit`. Each script registers both names.
@@ -69,8 +70,38 @@ Errors go to stderr. Add `--json-errors` for one object with a stable `code` and
 | Exit | Meaning | JSON codes |
 | ---: | --- | --- |
 | 0 | Success or a closed output pipe | None |
-| 1 | Cannot read input or save or write output | `input_error`, `output_exists`, `output_error` |
-| 2 | Bad arguments, invalid input or text that cannot fit | `invalid_arguments`, `invalid_input`, `layout_error` |
+| 1 | Cannot read input or fonts, install, save or write output | `input_error`, `font_error`, `output_exists`, `output_error` |
+| 2 | Bad arguments, invalid input, unsupported fonts or text that cannot fit | `invalid_arguments`, `invalid_input`, `invalid_font`, `invalid_archive`, `font_selection`, `layout_error` |
+
+### External fonts
+
+Try the original [Keycaps](examples/keycaps.tlf) sample under the repository's [MIT licence](LICENSE). These commands install a copy in a temporary directory and render from that copy.
+
+```sh
+set -eu
+tmp=$(mktemp -d)
+./gbolt fonts validate examples/keycaps.tlf
+./gbolt fonts inspect examples/keycaps.tlf
+./gbolt fonts install examples/keycaps.tlf --to "$tmp"
+./gbolt fonts list "$tmp"
+./gbolt fonts preview "$tmp" --sample Bolt --width 40
+./gbolt banner --font "$tmp/keycaps.tlf" Bolt --width 20
+```
+
+```text
+╭───╮╭───╮╭───╮╭───╮
+│ B ││ o ││ l ││ t │
+╰───╯╰───╯╰───╯╰───╯
+```
+
+Use `fonts list`, `inspect` or `preview` without a path for the built-in font. With a path, each command reads a file, ZIP pack or one directory of unpacked fonts. Directory scans skip links, subdirectories and names outside the installation rules. A preview defaults to `Glyphbolt` and accepts up to 256 bytes of sample text. Validation stops at the first error. A structural error includes the affected line number.
+
+Pass the path directly to `banner --font`. Glyphbolt detects ZIP data even in files named `.flf` or `.tlf`. For a pack, use `fonts list pack.zip`, then select an exact name with `banner --font pack.zip --font-entry NAME`. The CLI never searches system directories or installs fonts implicitly.
+
+- **Format.** Use UTF-8 FIGlet or TOIlet data. Each glyph needs rectangular rows in display columns. Fonts can have up to 128 rows per glyph, 16,384 glyph records and 131,072 glyph rows. Files with inconsistent widths, unsafe controls or invalid tags fail validation. Each grapheme maps to one character code. Missing or multi-code-point graphemes use the font's glyph zero or `?`. `--ascii` converts non-ASCII output to one `?` per column.
+- **Spacing.** `--direction font|ltr|rtl`, `--horizontal` and `--vertical` default to the font's settings. Both axes accept `full` (no overlap), `fit` (remove empty space), `smush` (use the font's collision rules) or a decimal mask. Sum horizontal rule bits 1, 2, 4, 8, 16 and 32 or vertical bits 256, 512, 1024, 2048 and 4096 as defined by the [FIGfont specification](https://github.com/cmatsuoka/figlet/blob/202a0a8110650a943f1125f536b3bb455cf72ee1/figfont.txt). Zero selects universal smushing. Use `--show-hardblank` to show reserved spaces. DEL hardblanks become the printable `␡`. Layout limits also apply to work on overlapping letters.
+- **Packs.** Use stored or deflated ZIP entries. Limits are 512 entries, 1 MiB each and 16 MiB total before and after decompression. These limits include non-font entries. Glyphbolt checks paths and checksums, rejects links and unsafe names, and flattens font paths. Case-insensitive duplicate font names fail. Only `.flf` and `.tlf` files are installed. Keep the original pack and check its licence before redistribution.
+- **Installation.** Specify `fonts install FILE --to DIR`. Use portable names of at most 255 bytes with ASCII letters, digits, spaces, parentheses, `+`, `-`, `_` and `.`. Names cannot start with a space, dot or hyphen, or use a reserved device name. All fonts and destinations are checked before writing. The directory can be new or existing. Each file is published separately and existing files are protected. An interruption or write failure can leave earlier files installed.
 
 ### Blood library
 
@@ -82,6 +113,8 @@ let grid = glyphbolt.layout("界", width: 2)?
 assert grid.width() == 2
 assert grid.cell(2, 0).is_none()
 ```
+
+Use `glyphbolt.parse_figfont(source)?` for an in-memory font. Pass the result to `glyphbolt.render_figfont(text, font, options)?` or `glyphbolt.layout_figfont(text, font, options)?`. An optional `FigOptions` argument controls spacing, direction and hardblanks. `glyphbolt.read_font_zip(bytes)?` checks and expands a pack into names and UTF-8 source strings. Parse each source before use.
 
 ## Feature comparison
 
@@ -124,20 +157,20 @@ AIC = ascii-image-converter. TTE = TerminalTextEffects. Mermaid = mermaid-ascii.
 | Feature | Glyphbolt | FIGlet.js | pyfiglet | FIGlet | TOIlet | Charcoal |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
 | Render arbitrary text as large banners | ◐ | ✓ | ✓ | ✓ | ✓ | ✗ |
-| Load external FIGlet (.flf) fonts | ✗ | ✓ | ✓ | ✓ | ✓ | ✗ |
-| Load TOIlet (.tlf) fonts | ✗ | ◐ | ✓ | ✓ | ✓ | ✗ |
-| Read ZIP-compressed font files directly | ✗ | ✗ | ✓ | ✓ | ✓ | ✗ |
-| List available fonts | ✗ | ✓ | ✓ | ✓ | ✗ | ✗ |
-| Inspect font metadata or comments | ✗ | ✓ | ✓ | ✗ | ✗ | ✗ |
-| Preview a sample in every font | ✗ | ✗ | ◐ | ✓ | ✗ | ✗ |
-| Check font files for structural errors with a dedicated utility | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
-| Install individual fonts or font packs from the CLI | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Parse a font from an in-memory string | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Load external FIGlet (.flf) fonts | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| Load TOIlet (.tlf) fonts | ✓ | ◐ | ✓ | ✓ | ✓ | ✗ |
+| Read ZIP-compressed font files directly | ✓ | ✗ | ✓ | ✓ | ✓ | ✗ |
+| List available fonts | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
+| Inspect font metadata or comments | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Preview a sample in every font | ✓ | ✗ | ◐ | ✓ | ✗ | ✗ |
+| Check font files for structural errors with a dedicated utility | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| Install individual fonts or font packs from the CLI | ✓ | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Parse a font from an in-memory string | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Preload fonts and clear the font cache | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Load fonts in a browser | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Render banners synchronously or asynchronously | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 
-Glyphbolt uses its own five-row ASCII font. Other visible graphemes use the question mark glyph.
+Glyphbolt's five-row built-in font covers printable ASCII. External fonts support [additional character codes](#external-fonts), including Unicode tags. Multi-code-point graphemes and missing characters use a fallback.
 
 FIGlet enables TLF by default. FIGlet.js parses uncompressed TLF data, but its loader looks for `.flf` files. TOIlet uses libcaca for spacing and needs zlib support in libcaca for ZIP fonts. The pyfiglet preview script ships in the source tree only.
 
@@ -145,12 +178,12 @@ FIGlet enables TLF by default. FIGlet.js parses uncompressed TLF data, but its l
 
 | Feature | Glyphbolt | FIGlet.js | pyfiglet | FIGlet | TOIlet | Charcoal |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Use font-defined horizontal kerning and smushing | ✗ | ✓ | ✓ | ✓ | ✓ | ✗ |
-| Override horizontal spacing and overlap modes | ✗ | ✓ | ✗ | ✓ | ✓ | ✗ |
-| Choose individual smushing rules by bitmask | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
-| Adjust vertical fitting and smushing between lines | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Show hardblank markers in rendered output | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Override left-to-right or right-to-left banner direction | ✗ | ✓ | ✓ | ✓ | ✗ | ✗ |
+| Use font-defined horizontal kerning and smushing | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| Override horizontal spacing and overlap modes | ✓ | ✓ | ✗ | ✓ | ✓ | ✗ |
+| Choose individual smushing rules by bitmask | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| Adjust vertical fitting and smushing between lines | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Show hardblank markers in rendered output | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Override left-to-right or right-to-left banner direction | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
 | Align banners left, centre or right | ✓ | ✗ | ✓ | ✓ | ✗ | ✗ |
 | Wrap banners to a specified column count | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Switch between word and character wrapping | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |

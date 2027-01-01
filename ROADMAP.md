@@ -27,9 +27,12 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 
 **First release candidate.** The [README example](README.md#designed-for-ai-agents) and [release CLI tests](tests/test_render.py) exercise this workflow. Pipe text into both commands without a terminal. Verify that each saved banner matches stdout, fits within 80 columns and contains no escape codes. Check that a second run protects the original file. The remaining font work can ship later.
 
-- [ ] Parse external FIGlet and TOIlet fonts, including ZIP files. List, inspect, preview, validate and install fonts and packs. Bound decompression and reject unsafe paths. [2–9]
-- [ ] Support in-memory fonts, cache preload and eviction, and synchronous and asynchronous rendering. [10–11, 13]
-- [ ] Implement horizontal and vertical fitting, kerning, smushing rules and bitmasks, hardblanks, direction and alignment. Handle paragraph joining, control files, legacy encodings, blank lines and named or RGB colours. [14–20, 23–28]
+- [x] Parse external FIGlet and TOIlet fonts, including ZIP files. List, inspect, preview, validate and install fonts and packs. Bound decompression and reject unsafe paths. [2–9]
+- [x] Parse in-memory fonts. [10]
+- [ ] Support cache preload and eviction, and synchronous and asynchronous rendering. [11, 13]
+- [x] Implement horizontal and vertical fitting, kerning, smushing rules and bitmasks, hardblanks, direction and alignment. [14–20]
+- [ ] Handle paragraph joining, control files, legacy encodings and blank lines. [23–26]
+- [x] Set named or RGB colours. [27–28]
 
 **Exit check.** Compare fixed-font output with reference banners at narrow, exact-fit and wide widths. Cover right-to-left text, malformed fonts, pack installation, cache resets, control files and legacy encodings. Generate the README banner unattended. Record startup time and peak memory for the release build.
 

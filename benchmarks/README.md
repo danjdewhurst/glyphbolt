@@ -37,3 +37,11 @@ output and sampling protocol as startup. Check each render against
 first result is a standalone baseline. These timings include process startup
 and file output. They are informational and do not change the startup gate.
 Use `blood bench` to measure the library alone.
+
+## Keycaps v1
+
+Run `glyphbolt banner --width 80 --no-colour --font examples/keycaps.tlf Glyphbolt`
+with the same protocol. Both builds read the [same font](../examples/keycaps.tlf)
+from the candidate checkout. Compare each output with [keycaps.txt](keycaps.txt).
+This workload includes file access, TOIlet parsing, layout and UTF-8 output.
+Like Banner v1, this is informational.

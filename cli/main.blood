@@ -75,6 +75,43 @@ priv fn run(args: Vec<str>, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Env
     if req.command is .Completions {
         return stdout(completions(req.operand ?? "")?, json)
     }
+    try {
+        render_request(req, json)?
+    } catch {
+        FontFailure { code, message, status } => {
+            report(json, code, message)
+            status
+        },
+        std.sys.IoError { kind: .Invalid, .. } => {
+            report(json, "invalid_font", "Use a regular font file up to 1 MiB or ZIP up to 16 MiB.")
+            2
+        },
+        std.sys.IoError { .. } => {
+            report(json, "font_error", "Cannot read font. Check the path and permissions.")
+            1
+        },
+        glyphbolt.RenderError.TooWide => {
+            report(json, "layout_error", "Text does not fit. Increase --width or enable wrapping.")
+            2
+        },
+        glyphbolt.RenderError.TooTall => {
+            report(json, "layout_error", "Text does not fit. Increase or omit --height.")
+            2
+        },
+        glyphbolt.RenderError.Limit | glyphbolt.RenderError.InvalidSize => {
+            report(json, "layout_error", "Reduce input or dimensions. See glyphbolt banner --help.")
+            2
+        },
+        _ => ?
+    }
+}
+
+priv fn render_request(req: Request, json: bool) -> u8
+    needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.os.Libc }
+    fails { Usage, FontFailure, std.sys.IoError, glyphbolt.RenderError } {
+    let opts = resolve_options(req)
+    if req.command is .Fonts { return stdout(font_command(req, opts)?, json) }
+    let font: Option<glyphbolt.FigFont> = if req.font.is_empty() { .None } else { .Some(load_font(req.font, req.entry)?) }
     let input = try { read_input(req)? } catch {
         std.sys.IoError { kind: .Invalid, .. } => {
             report(json, "invalid_input", "Use a regular file or piped text up to 1 MiB.")
@@ -90,22 +127,14 @@ priv fn run(args: Vec<str>, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Env
         },
         _ => ?
     }
-    let output = try { glyphbolt.render(input, resolve_options(req))? } catch {
-        glyphbolt.RenderError.TooWide => {
-            report(json, "layout_error", "Text does not fit. Increase --width or enable wrapping.")
-            return 2
-        },
-        glyphbolt.RenderError.TooTall => {
-            report(json, "layout_error", "Text does not fit. Increase or omit --height.")
-            return 2
-        },
-        glyphbolt.RenderError.Limit | glyphbolt.RenderError.InvalidSize => {
-            report(json, "layout_error", "Reduce input or dimensions. See glyphbolt banner --help.")
-            return 2
-        },
+    let output = if font is .Some(selected) {
+        glyphbolt.render_figfont(input, selected, opts, req.fig)?
+    } else {
+        glyphbolt.render(input, opts)?
     }
     if req.output.is_empty() { return stdout(output, json) }
     try {
+        if req.overwrite && !req.font.is_empty() { let _ = can_replace(req.output, req.font)? }
         save_file(req.output, output, req.overwrite, req.input)?
     } catch {
         std.sys.IoError { kind: .Exists, .. } => {

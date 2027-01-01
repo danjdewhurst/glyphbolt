@@ -1,0 +1,145 @@
+namespace glyphbolt
+
+@derive(Copy)
+pub struct FigOptions {
+    pub horizontal: FigFit = .Font
+    pub vertical: FigFit = .Font
+    pub rtl: Option<bool> = .None
+    pub show_hardblank: bool = false
+}
+
+// A position in the cleaned input. A soft wrap can land inside a tab, or
+// before a style change. Keep both when resuming on the next display line.
+@derive(Copy)
+priv struct Pen {
+    at: u64 = 0
+    column: u64 = 0
+    spaces: u64 = 0
+    change: u64 = 0
+    style: Style
+}
+
+priv fn Pen.next(mut pen: Pen, text: str, end: u64, changes: [StyleChange], tab: u64) -> Option<i32> {
+    if pen.spaces > 0 {
+        pen.spaces -= 1
+        return .Some(32)
+    }
+    while pen.at < end {
+        while pen.change < changes.len() && changes[pen.change].at <= pen.at {
+            pen.style = changes[pen.change].style
+            pen.change += 1
+        }
+        let start = pen.at
+        if text.byte(start) == '\t' {
+            let count = tab - pen.column % tab
+            pen.column += count
+            pen.spaces = count - 1
+            pen.at += 1
+            return .Some(32)
+        }
+        pen.at = std.text.next_grapheme(text, start)
+        let width = std.text.grapheme_width(text[start..pen.at])
+        if width == 0 { continue }
+        pen.column += width
+        let scalar = std.text.decode_char(text, start)
+        // FIGfonts are indexed by individual codes. Do not split a cluster
+        // across multiple large letters if it has no single scalar value.
+        if start + scalar.len != pen.at { return .Some(0) }
+        return .Some(scalar.c.to_i32())
+    }
+    .None
+}
+
+priv fn add_code(mut line: FigLine, font: FigFont, code: i32, style: Style, width: u64)
+    -> bool fails { RenderError } {
+    if font.glyph(code) is .Some(exact) { return line.add(exact, style, width)? }
+    if font.glyph(0) is .Some(missing) { return line.add(missing, style, width)? }
+    let .Some(fallback) = font.glyph(63) else { fail .InvalidSize }
+    line.add(fallback, style, width)?
+}
+
+// Remember the most recent run of whitespace. If the following word crosses
+// the margin, replay the fitting prefix once. Copying a full line after each
+// space would cost quadratic work and could split a smushed letter.
+priv fn fig_wrap(mut pen: Pen, text: str, end: u64, changes: [StyleChange],
+                 font: FigFont, opts: Options, fig: FigOptions) -> FigLine fails { RenderError } {
+    let rtl = fig.rtl ?? font.right_to_left
+    let line = FigLine.new(font, fig.horizontal, rtl)?
+    let start = pen
+    let split = start
+    let resume = start
+    let previous_space = false
+    loop {
+        let before = pen
+        let .Some(code) = pen.next(text, end, changes, opts.tab_width) else { return line }
+        let space = code == 32
+        if space {
+            if !previous_space { split = before }
+            resume = pen
+        }
+        previous_space = space
+        if add_code(mut line, font, code, pen.style, opts.width)? { continue }
+        if opts.wrap is .None { fail .TooWide }
+        if opts.wrap is .Word && resume.at > start.at {
+            pen = resume
+            if space {
+                pen.spaces = 0
+                while pen.at < end && (text.byte(pen.at) == ' ' || text.byte(pen.at) == '\t') {
+                    if text.byte(pen.at) == '\t' { pen.column += opts.tab_width - pen.column % opts.tab_width }
+                    else { pen.column += 1 }
+                    pen.at += 1
+                }
+            }
+            let prior_work = line.work
+            line = FigLine.new(font, fig.horizontal, rtl)?
+            line.work = prior_work
+            if start.at == split.at {
+                start = pen
+                resume = start
+                previous_space = false
+                continue
+            }
+            while start.next(text, split.at, changes, opts.tab_width) is .Some(c) {
+                if !add_code(mut line, font, c, start.style, opts.width)? { fail .TooWide }
+            }
+            return line
+        }
+        if line.width() == 0 { fail .TooWide }
+        pen = before
+        return line
+    }
+}
+
+/// Lay out using an already parsed FIGlet or TOIlet font. Style, dimensions,
+/// wrapping, tab stops, ASCII fallback and anchors come from opts. The given
+/// font replaces opts.font. Both axes honour font metadata by default.
+pub fn layout_figfont(input: str, font: FigFont, opts: Options, fig: FigOptions = FigOptions {})
+    -> Grid fails { RenderError } {
+    validate(input, opts)?
+    let banner = FigBanner.new(font, fig.vertical)?
+    let changes: Vec<StyleChange> = []
+    let text = clean_text(input, opts.preserve_colour, opts.style, mut changes)
+    let pen = Pen { style: opts.style }
+    let next = 0u64
+    while next < text.len() {
+        pen.at = next
+        pen.column = 0
+        let end = std.bytes.next_line(text, mut next)
+        while end > pen.at && (text.byte(end - 1) == ' ' || text.byte(end - 1) == '\t') { end -= 1 }
+        loop {
+            let line = fig_wrap(mut pen, text, end, changes, font, opts, fig)?
+            let left = horizontal(opts.text_anchor, opts.width - line.width())
+            banner.stack(move line, left)?
+            if opts.height > 0 && banner.height() > opts.height { fail .TooTall }
+            if banner.height() * opts.width > MAX_CELLS { fail .Limit }
+            if pen.at == end && pen.spaces == 0 { break }
+        }
+    }
+    let rows = banner.into_rows(show_hardblank: fig.show_hardblank, ascii: opts.ascii)
+    position_grid(Grid { rows, columns: opts.width }, opts)?
+}
+
+pub fn render_figfont(input: str, font: FigFont, opts: Options, fig: FigOptions = FigOptions {})
+    -> str fails { RenderError } {
+    layout_figfont(input, font, opts, fig)?.to_text(opts.colour)
+}
