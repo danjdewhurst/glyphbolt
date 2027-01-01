@@ -44,7 +44,6 @@ priv struct FlowItem {
     label: FlowText
     shape: FlowShape = .Box
     direction: Option<FlowDirection> = .None
-    explicit: bool = false
     class_name: str = ""
     class_line: u64 = 0
     colour: Colour = .Default

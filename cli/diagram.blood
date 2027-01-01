@@ -68,7 +68,8 @@ priv fn diagram_error(json: bool, error: glyphbolt.DiagramError) needs { std.sys
     let kind = match error.kind {
         .Header => "header", .Frontmatter => "frontmatter", .Unsupported => "unsupported",
         .Control => "control", .Direction => "direction", .Node => "node", .Edge => "edge",
-        .Label => "label", .Class => "class", .Subgraph => "subgraph", .Empty => "empty",
+        .Label => "label", .Class => "class", .Subgraph => "subgraph", .FrameNode => "frame_node",
+        .Empty => "empty",
         .Options => "options", .Route => "route", .Limit => "limit",
     }
     if json {

@@ -17,7 +17,7 @@ pub struct DiagramOutput {
 @derive(Copy, Eq)
 pub enum DiagramProblem {
     Header, Frontmatter, Unsupported, Control, Direction, Node, Edge, Label,
-    Class, Subgraph, Empty, Options, Route, Limit,
+    Class, Subgraph, FrameNode, Empty, Options, Route, Limit,
 }
 
 /// Physical source line, starting at one. Diagnostics never echo input.
@@ -35,6 +35,7 @@ pub fn DiagramError.message(error: DiagramError) -> str {
         .Edge => "Check the edge operator, label and endpoints.",
         .Label => "Check the label, its quotes and its closing delimiter.",
         .Class => "Use a defined class name and a valid label colour.",
+        .FrameNode => "Use distinct node and subgraph IDs. Connect nodes inside each frame.",
         .Subgraph => "Give each subgraph a title and close it with end.",
         .Empty => "Add at least one node to the flowchart.",
         .Options => "Use width 1-4096, spacing 1-64 and padding 0-16.",

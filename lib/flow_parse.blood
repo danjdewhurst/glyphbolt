@@ -4,6 +4,7 @@ priv struct FlowParser {
     chart: Flowchart
     ids: std.BTreeMap<str, u64> = std.BTreeMap.new()
     classes: std.BTreeMap<str, Colour> = std.BTreeMap.new()
+    groups: Vec<str> = []
     group: u64 = 0
     depth: u64 = 0
     terms: u64 = 0
@@ -129,15 +130,16 @@ priv fn flow_node(mut parser: FlowParser, src: str, mut at: u64, line: u64)
         else if tail.starts_with("(") { (1, ")", .Round) }
         else if tail.starts_with("{") { (1, "}", .Decision) }
         else { (0, "", .Box) }
-    if parser.group != 0 && parser.chart.items[id].parent == 0 &&
-       (open > 0 || !parser.chart.items[id].explicit) {
-        parser.chart.items[id].parent = parser.group
-    }
+    // A more specific frame can claim an earlier mention in its ancestor.
+    // Links between siblings leave the first frame in charge of the node.
+    let parent = parser.chart.items[id].parent
+    let group = parser.group
+    while group != 0 && group != parent { group = parser.chart.items[group].parent }
+    if group == parent { parser.chart.items[id].parent = parser.group }
     if open > 0 {
         at += open
         parser.chart.items[id].label = flow_delimited(src, mut at, close, line, true)?
         parser.chart.items[id].shape = shape
-        parser.chart.items[id].explicit = true
     }
     if src[at..].starts_with(":::") {
         at += 3
@@ -281,6 +283,9 @@ priv fn flow_group(mut parser: FlowParser, src: str, line: u64) fails { DiagramE
         if at != src.len() { fail diagram_error(line, .Subgraph) }
         move text
     }
+    let id = if open == src.len() { label.lines[0].clone() } else { src[..open].trim() }
+    if id.is_empty() { fail diagram_error(line, .Subgraph) }
+    parser.groups.push(move id)
     parser.chart.items.push(FlowItem { shape: .Group, parent: parser.group, line, label: move label })
     parser.chart.group_count += 1
     parser.depth += 1
@@ -358,6 +363,12 @@ pub fn parse_flowchart(src: str) -> Flowchart fails { DiagramError } {
     }
     if parser.group != 0 { fail diagram_error(parser.chart.items[parser.group].line, .Subgraph) }
     if parser.ids.is_empty() { fail diagram_error(header.line, .Empty) }
+    // A frame may be declared after a link. Never turn its ID into a node.
+    for name in parser.groups {
+        if parser.ids.get_cloned(name) is .Some(id) {
+            fail diagram_error(parser.chart.items[id].line, .FrameNode)
+        }
+    }
     for item in mut parser.chart.items {
         if item.shape is .Group { continue }
         if item.class_name.is_empty() {

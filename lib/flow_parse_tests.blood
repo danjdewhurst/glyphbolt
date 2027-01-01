@@ -53,6 +53,14 @@ test "nested subgraphs preserve isolated members, later labels and class assignm
     assert g.items[3].colour == (Colour.Rgb { r: 17, g: 136, b: 255 })
 }
 
+test "a frame can claim a named child from the root or an ancestor but not a sibling" {
+    let first = parse_flowchart("graph TD; A[Start] --> B[Stop]; subgraph Work; A; B; end")?
+    assert first.items[1].parent == 3 && first.items[2].parent == 3
+    assert first.items[1].label.lines[0] == "Start" && first.items[2].label.lines[0] == "Stop"
+    let nested = parse_flowchart("graph; subgraph O; A-->B; subgraph I; B; end; subgraph J; B-->C; end; end")?
+    assert nested.items[2].parent == 1 && nested.items[3].parent == 4 && nested.items[6].parent == 5
+}
+
 test "flowchart diagnostics use source lines even after frontmatter and inline statements" {
     let cases: Vec<(str, u64, DiagramProblem)> = [
         ("", 1, .Header), ("%% title\n---\ntitle: no end\n", 2, .Frontmatter),

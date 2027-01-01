@@ -79,11 +79,23 @@ test "flowchart classes style labels only, preserving a plain encoding" {
 
 test "flowchart grouped links share one trunk and retain an arrow per destination" {
     let plain = flow_example("graph TD; A & B & C --> D & E & F")?
-    assert plain.contains("└┬┘    └┬┘    └┬┘\n ├──────┼──────┤\n ▼      ▼      ▼\n")
+    assert plain.contains("└┬┘    └┬┘    └┬┘\n ├──────╋──────┤\n ▼      ▼      ▼\n")
     let labelled = flow_example("graph TD; A & B -->|ok| C & D")?
     assert labelled.contains(" ├───────┤\nok      ok\n ▼       ▼\n")
     let branch = flow_example("graph LR; A-->|yes|B; A-->|no|C; B-->D; C-->D")?
     assert branch.contains("─yes─▶│B") && branch.contains("─no─▶│C") && branch.contains("▶│D")
+}
+
+test "flowchart isolated routes stay separate from adjacent forks in a narrow gap" {
+    let source = "graph LR; A-->X & Z; B-->Y; C-->X & Z"
+    let text = render_flowchart(source, .{ padding: 0, spacing_x: 1, spacing_y: 1 })?.grid.to_text(.Plain)
+    // B must turn below Z and reach Y. The two forks reach Z from opposite sides.
+    assert text.contains("│B│└▶│Z│◀┤\n└┬┘  └─┘ │\n └─┐     │\n┌─┐│ ┌─┐ │\n│C│└▶│Y│ │")
+    let crossing = parse_flowchart("graph TD; C-->Z; A-->Z; C-->Y; A-->Y")?
+    let opts = FlowOptions { padding: 0, spacing_x: 3, spacing_y: 4 }
+    assert crossing.render(opts)?.grid.to_text(.Plain).contains("├─────┼──┐")
+    opts.ascii = true
+    assert crossing.render(opts)?.grid.to_text(.Plain).contains("+-----#--+")
 }
 
 test "flowchart frames enclose edge-less nodes and protect titles from incoming paths" {
@@ -156,7 +168,7 @@ test "flowchart routing refuses blocked ports and enforces a per-layout work bud
     let plan = flow_plan(graph, opts)?
     let board = flow_board(graph, mut plan)
     board.work = MAX_FLOW_WORK
-    let result = try flow_route(mut board, graph, plan, 0, false, false)
+    let result = try flow_route(mut board, graph, plan, 0)
     assert result is .Err(e) && e.kind == .Limit && e.line == 2
 }
 

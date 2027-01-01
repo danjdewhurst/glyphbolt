@@ -146,6 +146,8 @@ priv fn flow_ink(p: FlowPixel, ascii: bool) -> str {
     if p.wall is .FrameH | .FrameV {
         return if ascii { "+" } else if p.wall == .FrameH { "╪" } else { "╫" }
     }
+    if p.crossing { return if ascii { "#" } else { "┼" } }
+    if p.arms == 15 { return if ascii { "+" } else { "╋" } }
     let mask = p.arms | match p.wall { .NodeH => 10u8, .NodeV => 5u8, _ => 0u8 }
     let thick = p.stroke == .Thick && p.wall == .Free
     let dotted = p.stroke == .Dotted && p.wall == .Free

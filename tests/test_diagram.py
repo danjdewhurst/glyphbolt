@@ -106,6 +106,8 @@ class DiagramCLI(unittest.TestCase):
             ("---\ntitle: Build\n---\nflowchart TD\nA --> B\nB -->", 6, "edge"),
             ("%% comment\ngraph LR; A[missing", 2, "label"),
             ("graph LR\nsubgraph Tasks\nA", 2, "subgraph"),
+            ("graph TD\nsubgraph one [Inputs]; A; end\none --> B", 3, "frame_node"),
+            ("graph TD\nA --> Jobs\nsubgraph Jobs; B; end", 2, "frame_node"),
             ("graph LR\nA:::missing", 2, "class"),
             ('---\ntitle: "\\u001b[2J"\n---\ngraph; A', 2, "control"),
             ("graph LR\nA\n%% \x1b]52;c;secret\x07", 3, "control"),
