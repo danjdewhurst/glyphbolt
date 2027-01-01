@@ -21,7 +21,7 @@ The sunset above fits in 80 columns and 20 rows. Glyphbolt uses the foreground a
 - **Banners.** Turn a line of text into a heading with the built-in ASCII font or load a FIGlet or TOIlet font.
 - **Still images.** Pick ASCII for a plain text file, Braille for fine detail or colour blocks for a landscape.
 - **Scripted drawings.** Draw shapes, fill regions and place text on a grid. Try commands interactively or read them from a script.
-- **Mermaid diagrams.** Render flowcharts and sequence diagrams from a file, a pipe or a short snippet.
+- **Mermaid diagrams.** Render flowcharts, sequences and entity relationships from a file, a pipe or a short snippet.
 - **Predictable output.** Pipe text in and get clean artwork on stdout. Set the width and colour mode to reproduce a render without a terminal.
 - **Tools for agents.** Get structured errors on stderr and save files without an overwrite prompt. Existing files are protected by default.
 - **A Blood library.** Use the same renderer in your own program without launching a subprocess.
@@ -105,6 +105,14 @@ The [Build report](examples/build.mmd) uses actors, a labelled group, numbered m
 
 ```sh
 ./gbolt diagram --input examples/build.mmd --width 80
+```
+
+### Read a database schema
+
+The [Library catalogue](examples/catalogue.mmd) shows authors, books and copies. Follow the [relationship markers](docs/diagrams.md#entity-relationship-diagrams) beside each table.
+
+```sh
+./gbolt diagram --input examples/catalogue.mmd --width 80 --ascii
 ```
 
 ## Why Glyphbolt?

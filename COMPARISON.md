@@ -422,12 +422,14 @@ Nested activations use the same heavy lifeline at every depth. Stacked bars are 
 
 | Feature | Glyphbolt | Mermaid |
 | --- | :---: | :---: |
-| Render Mermaid entity relationship diagrams | ✗ | ✓ |
-| Parse crow’s-foot, numeric and word cardinalities | ✗ | ✓ |
-| Distinguish identifying and non-identifying relationships | ✗ | ✓ |
-| Separate relationship labels into routing lanes | ✗ | ✓ |
-| Draw attribute tables with types, key markers and comments | ✗ | ✓ |
-| Render entity aliases and self-relationships | ✗ | ✓ |
+| Render Mermaid entity relationship diagrams | ✓ | ✓ |
+| Parse crow’s-foot, numeric and word cardinalities | ✓ | ✓ |
+| Distinguish identifying and non-identifying relationships | ✓ | ✓ |
+| Separate relationship labels into routing lanes | ✓ | ✓ |
+| Draw attribute tables with types, key markers and comments | ✓ | ✓ |
+| Render entity aliases and self-relationships | ✓ | ✓ |
+
+Glyphbolt draws [local entity tables](docs/diagrams.md#entity-relationship-diagrams) in first-use order. It keeps attribute values and relationship labels on one line. Style and direction directives do not control the layout. The renderer can stack tables and reuse lanes for disjoint links.
 
 ## Sources
 

@@ -1,0 +1,33 @@
+namespace glyphbolt
+
+priv const ENTITY_CATALOGUE: str = "---
+title: Library catalogue
+---
+erDiagram
+    AUTHOR[\"Author\"] {
+        int id PK
+        string name
+    }
+    BOOK[\"Book\"] {
+        int id PK
+        int author_id FK \"lead author\"
+        string title
+    }
+    COPY[\"Copy\"] {
+        int book_id PK, FK
+        int number PK
+    }
+    AUTHOR ||--o{ BOOK : writes
+    BOOK ||--|{ COPY : has
+    BOOK |o..o{ BOOK : follows
+"
+
+/// Include parsing, attribute columns, routing, drawing and plain encoding.
+pub fn bench_entity(mut b: std.perf.Bencher) -> u64 {
+    let total = 0u64
+    while b.step() {
+        let output = render_entity_diagram(ENTITY_CATALOGUE, .{}) ?? return 0
+        total += output.grid.to_text(.Plain).len().black_box()
+    }
+    total
+}

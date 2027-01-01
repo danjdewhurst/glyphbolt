@@ -140,6 +140,8 @@ def main():
                       ("diagram", "--input", "examples/publish.mmd", "--width", "80", "--ascii", "--no-colour")),
         "sequence": ("Mermaid sequence diagram (80 columns)", ("examples/build.mmd",),
                      ("diagram", "--input", "examples/build.mmd", "--width", "80", "--ascii", "--no-colour")),
+        "entity": ("Mermaid entity relationships (80 columns)", ("examples/catalogue.mmd",),
+                   ("diagram", "--input", "examples/catalogue.mmd", "--width", "80", "--ascii", "--no-colour")),
         "image": ("PNG to ASCII (80 × 20)", ("examples/ridge.png",),
                   ("image", "examples/ridge.png", "--width", "80", "--ascii", "--no-colour")),
         "diffusion": ("PNG with automatic contrast and diffusion (80 × 20)", ("examples/ridge.png",),

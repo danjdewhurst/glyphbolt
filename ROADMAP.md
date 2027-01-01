@@ -115,7 +115,7 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 - [x] Support layout direction, spacing, padding, width warnings, coordinates, routed labels, edge styles, grouped endpoints, class colours and subgraphs. [238–247]
 - [ ] Extend the [local sequence diagram subset](docs/diagrams.md#sequence-diagrams) to cover more Mermaid syntax. [248]
 - [x] Add actors, aliases, boxes, creation and destruction, nested activation highlighting, message variants, numbering, notes and nested control fragments. [249–259]
-- [ ] Add entity relationships with all cardinality forms, relationship types, routed labels, attributes, keys, comments, aliases and self-links. [260–265]
+- [x] Add [entity relationships](docs/diagrams.md#entity-relationship-diagrams) with all cardinality forms, relationship types, routed labels, attributes, keys, comments, aliases and self-links. [260–265]
 
 **Exit check.** Render one small and one crowded example per diagram family in ASCII and Unicode. Check label collisions, edge endpoints, lifeline state and width warnings. Return useful locations for syntax errors.
 

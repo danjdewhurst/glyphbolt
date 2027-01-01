@@ -20,7 +20,7 @@ Run `glyphbolt` or `gbolt` with no arguments or `--version` to print the build d
 - **Files.** `--output FILE` saves instead of writing to stdout. A new file requires a filesystem with hard links for atomic creation. `--overwrite` can replace a regular file and preserves its POSIX permission bits. New files use mode 0666 subject to umask. Input, font and control file aliases and symbolic destinations are protected.
 - **Completions.** Use `eval "$(gbolt completions bash)"` in Bash or `source <(gbolt completions zsh)` in Zsh after `compinit`. Each script registers both names.
 
-Use [diagram](diagrams.md) to render local Mermaid source. It reports source lines on syntax errors. A width warning is a successful render. With `--json-errors` the warning includes `code` (`diagram_width`), `actual`, `target` and `message`.
+Use [diagram](diagrams.md) to render local Mermaid flowcharts, sequences and entity relationships. It reports source lines on syntax errors. A width warning is a successful render. With `--json-errors` the warning includes `code` (`diagram_width`), `actual`, `target` and `message`.
 
 Errors go to stderr. Add `--json-errors` for one object with a stable `code` and a human-readable `message`. For example, `./gbolt --json-errors --unknown` leaves stdout empty and exits with 2.
 

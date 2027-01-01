@@ -1,0 +1,286 @@
+namespace glyphbolt
+
+priv struct EntityParser {
+    chart: EntityDiagram
+    ids: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    block: Option<u64> = .None
+    description: bool = false
+    start: u64 = 0
+}
+
+// Consume one identifier, alias, name or comment. Only a quoted value can
+// contain spaces. Check its display width before layout allocates a canvas.
+priv fn er_quoted(src: str, mut at: u64, line: u64) -> str fails { DiagramError } {
+    let first = at
+    let quote = src.byte(at)
+    at += 1
+    while at < src.len() {
+        let c = src.byte(at)
+        at += 1
+        if c == quote {
+            if at == first + 2 { return "" }
+            if quote == '"' {
+                let text = diagram_text(src[first..at], line, false)?
+                return text.lines[0].clone()
+            }
+            return src[first + 1..at - 1].clone().replace("\t", " ")
+        }
+        if c == '\\' && at < src.len() && (src.byte(at) is '"' | '\\') { at += 1 }
+    }
+    fail diagram_error(line, .Label)
+}
+
+priv fn er_take(src: str, mut at: u64, word: str) -> bool {
+    if at + word.len() > src.len() || !std.bytes.eq_ignore_ascii_case(src, at, at + word.len(), word) {
+        return false
+    }
+    at += word.len()
+    diagram_gap(src, mut at)
+    true
+}
+
+// The two endpoint spellings mirror the crow's foot. The internal values
+// have no direction, so reversing a route also reverses the marker.
+priv fn er_count(src: str, mut at: u64, line: u64) -> Cardinality fails { DiagramError } {
+    for word in ["||", "only one", "exactly one"] {
+        if er_take(src, mut at, word) { return .One }
+    }
+    for word in ["|o", "o|", "zero or one", "one or zero", "0..1"] {
+        if er_take(src, mut at, word) { return .ZeroOrOne }
+    }
+    for word in ["}|", "|{", "one or many", "one or more", "many(1)", "1+", "1..*"] {
+        if er_take(src, mut at, word) { return .OneOrMore }
+    }
+    for word in ["}o", "o{", "zero or many", "zero or more", "many(0)", "many", "0+", "0..*", "*"] {
+        if er_take(src, mut at, word) { return .ZeroOrMore }
+    }
+    if er_take(src, mut at, "1") || er_take(src, mut at, "one") { return .One }
+    fail diagram_error(line, .Relationship)
+}
+
+priv fn er_id(mut parser: EntityParser, src: str, mut at: u64, line: u64) -> u64 fails { DiagramError } {
+    let invalid = diagram_error(line, .Entity)
+    diagram_gap(src, mut at)
+    if at == src.len() { fail invalid }
+    let key = ""
+    if src.byte(at) == '"' { key = er_quoted(src, mut at, line)? }
+    else {
+        let start = at
+        while at < src.len() {
+            let c = src.byte(at)
+            if c < 128 && !std.text.is_ascii_alnum(c) && !(c is '-' | '_' | '.') { break }
+            at += 1
+        }
+        key = src[start..at].clone()
+    }
+    if key.is_empty() || diagram_columns(key, line)? == 0 { fail invalid }
+    if key.len() > 128 { fail diagram_error(line, .Limit) }
+    let i = parser.ids.get_cloned(key) ?? parser.chart.tables.len()
+    if i == parser.chart.tables.len() {
+        if i == MAX_ENTITIES { fail diagram_error(line, .Limit) }
+        parser.chart.tables.push(EntityTable { name: key.clone() })
+        parser.ids.insert(move key, i)
+    }
+    diagram_gap(src, mut at)
+    if at < src.len() && src.byte(at) == '[' {
+        at += 1
+        diagram_gap(src, mut at)
+        let name = ""
+        if at < src.len() && src.byte(at) == '"' {
+            name = er_quoted(src, mut at, line)?
+            diagram_gap(src, mut at)
+        } else {
+            let start = at
+            while at < src.len() && src.byte(at) != ']' { at += 1 }
+            name = src[start..at].trim()
+        }
+        if at == src.len() || src.byte(at) != ']' || name.is_empty() { fail invalid }
+        if name.len() > MAX_DIAGRAM_LABEL { fail diagram_error(line, .Limit) }
+        if diagram_columns(name, line)? == 0 { fail invalid }
+        parser.chart.tables[i].name = name.replace("\t", " ")
+        at += 1
+    }
+    if src[at..].starts_with(":::") {
+        at += 3
+        let _ = script_word(src, mut at)
+    }
+    diagram_gap(src, mut at)
+    i
+}
+
+priv fn er_field_word(src: str, mut at: u64, line: u64) -> str fails { DiagramError } {
+    let start = at
+    if at < src.len() && src.byte(at) == 96 { return er_quoted(src, mut at, line)? }
+    while at < src.len() && !(src.byte(at) is ' ' | '\t' | '{' | '}' | '"') { at += 1 }
+    if at == start { fail diagram_error(line, .Attribute) }
+    src[start..at].clone()
+}
+
+priv fn er_fields(mut parser: EntityParser, id: u64, src: str, mut at: u64, line: u64) fails { DiagramError } {
+    let invalid = diagram_error(line, .Attribute)
+    diagram_gap(src, mut at)
+    while at < src.len() {
+        if src.byte(at) == '}' {
+            at += 1
+            diagram_gap(src, mut at)
+            if at != src.len() { fail invalid }
+            parser.block = .None
+            return
+        }
+        if parser.chart.fields == MAX_ENTITY_FIELDS { fail diagram_error(line, .Limit) }
+        let kind = er_field_word(src, mut at, line)?
+        diagram_gap(src, mut at)
+        let name = er_field_word(src, mut at, line)?
+        diagram_gap(src, mut at)
+        let keys = ""
+        let required = false
+        while at < src.len() {
+            let start = at
+            while at < src.len() && std.text.is_ascii_alpha(src.byte(at)) { at += 1 }
+            let key = std.text.ascii_upper_str(src[start..at].clone())
+            if !(key is "PK" | "FK" | "UK") {
+                at = start
+                break
+            }
+            if keys.contains(key) { fail invalid }
+            if !keys.is_empty() { keys.push(", ") }
+            keys.push(key)
+            diagram_gap(src, mut at)
+            required = at < src.len() && src.byte(at) == ','
+            if !required { break }
+            at += 1
+            diagram_gap(src, mut at)
+        }
+        if required { fail invalid }
+        let comment = if at < src.len() && src.byte(at) == '"' {
+            er_quoted(src, mut at, line)?
+        } else { "" }
+        let cells: [str; 4] = [move kind, move name, move keys, move comment]
+        for j in 0..4 {
+            if cells[j].len() > MAX_DIAGRAM_LABEL { fail diagram_error(line, .Limit) }
+            let width = diagram_columns(cells[j], line)?
+            if width == 0 && (j < 2 || !cells[j].is_empty()) { fail invalid }
+            let old = parser.chart.tables[id].columns[j]
+            parser.chart.tables[id].columns[j] = std.num.max(old, width)
+        }
+        parser.chart.tables[id].fields.push(EntityField { cells: move cells })
+        parser.chart.fields += 1
+        diagram_gap(src, mut at)
+    }
+}
+
+priv fn er_link(mut parser: EntityParser, from: u64, src: str, mut at: u64, line: u64) fails { DiagramError } {
+    if parser.chart.links.len() >= MAX_RELATIONSHIPS { fail diagram_error(line, .Limit) }
+    let left = er_count(src, mut at, line)?
+    let solid = er_take(src, mut at, "--") || er_take(src, mut at, "to")
+    if !solid && !er_take(src, mut at, "..") && !er_take(src, mut at, "-.") &&
+       !er_take(src, mut at, ".-") && !er_take(src, mut at, "optionally to") {
+        fail diagram_error(line, .Relationship)
+    }
+    let right = er_count(src, mut at, line)?
+    let to = er_id(mut parser, src, mut at, line)?
+    if at == src.len() || src.byte(at) != ':' { fail diagram_error(line, .Relationship) }
+    let raw = std.text.trim_view(src[at + 1..])
+    let label = ""
+    if raw != "\"\"" {
+        let text = diagram_text(raw, line, false)?
+        label = text.lines[0].clone()
+    }
+    parser.chart.links.push(EntityLink { from, to, left, right, identifying: solid, label: move label })
+}
+
+priv fn er_statement(mut parser: EntityParser, src: str, line: u64) fails { DiagramError } {
+    if src.is_empty() { return }
+    let at = 0u64
+    if parser.description {
+        if src.ends_with("}") { parser.description = false }
+        return
+    }
+    if parser.block is .Some(id) {
+        er_fields(mut parser, id, src, mut at, line)?
+        return
+    }
+    if src.starts_with("accTitle:") || src.starts_with("accDescr:") { return }
+    let word = script_word(src, mut at)
+    if word == "accDescr" && src[at..].starts_with("{") {
+        parser.description = !src.ends_with("}")
+        parser.start = line
+        return
+    }
+    if word is "class" | "classDef" | "style" { return }
+    if word == "direction" {
+        if FlowDirection.parse(src[at..]).is_none() { fail diagram_error(line, .Direction) }
+        return
+    }
+    at = 0
+    let from = er_id(mut parser, src, mut at, line)?
+    if at == src.len() { return }
+    if src.byte(at) == '{' {
+        parser.block = .Some(from)
+        parser.start = line
+        at += 1
+        er_fields(mut parser, from, src, mut at, line)?
+    } else { er_link(mut parser, from, src, mut at, line)? }
+}
+
+priv fn er_statements(mut parser: EntityParser, raw: str, line: u64) fails { DiagramError } {
+    diagram_check(raw, line)?
+    let at = 0u64
+    let start = 0u64
+    let quote = 0u8
+    let label = raw.len()
+    let alias = false
+    while at < raw.len() {
+        let b = raw.byte(at)
+        if quote != 0 {
+            if b == '\\' && at + 1 < raw.len() { at += 1 }
+            else if b == quote { quote = 0 }
+        } else if !alias && ((at <= label && b == '"') || (at < label && b == 96)) {
+            quote = b
+        } else if at < label && b == '[' {
+            let value = at + 1
+            diagram_gap(raw, mut value)
+            alias = value < raw.len() && raw.byte(value) != '"'
+        } else if b == ']' { alias = false }
+        else if at < label && b == ':' && !alias && parser.block.is_none() {
+            // A quote inside a free-text relationship label is literal.
+            // An alias can also be followed by a Mermaid class suffix.
+            if raw[at..].starts_with(":::") { at += 2 }
+            else {
+                label = at + 1
+                diagram_gap(raw, mut label)
+            }
+        } else if b == '%' && at + 1 < raw.len() && raw.byte(at + 1) == '%' { break }
+        else if b == ';' {
+            er_statement(mut parser, std.text.trim_view(raw[start..at]), line)?
+            start = at + 1
+            label = raw.len()
+            alias = false
+        }
+        at += 1
+    }
+    er_statement(mut parser, std.text.trim_view(raw[start..at]), line)?
+}
+
+/// Parse a local Mermaid entity relationship diagram without terminal access.
+pub fn parse_entity_diagram(src: str) -> EntityDiagram fails { DiagramError } {
+    let header = diagram_header(src)?
+    if header.kind != .EntityRelationship { fail diagram_error(header.line, .Entity) }
+    er_body(src, header)?
+}
+
+priv fn er_body(src: str, header: DiagramHeader) -> EntityDiagram fails { DiagramError } {
+    if !header.declaration.is_empty() { fail diagram_error(header.line, .Entity) }
+    let parser = EntityParser { chart: EntityDiagram { line: header.line, caption: header.title.clone() } }
+    let at = header.body
+    let line = header.first_line
+    while at < src.len() {
+        let start = at
+        let end = std.bytes.next_line(src, mut at)
+        er_statements(mut parser, src[start..end], line)?
+        line += 1
+    }
+    if parser.block.is_some() || parser.description { fail diagram_error(parser.start, .Attribute) }
+    if parser.chart.tables.is_empty() { fail diagram_error(header.line, .Entity) }
+    move parser.chart
+}

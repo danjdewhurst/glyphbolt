@@ -6,15 +6,15 @@ priv fn diagram_help() -> str {
 
 Render Mermaid locally. Pass one UTF-8 argument, pipe the source or use
 --input FILE. Use -- before a source starting with -. Start with graph or
-flowchart and an optional direction (default TD), or with sequenceDiagram.
+flowchart and an optional direction (default TD), sequenceDiagram or erDiagram.
 Separate statements with newlines or semicolons. Use %% for a comment.
 An optional --- frontmatter block can set a single-line title.
 Use classDef for node label colours or box and rect for sequence frames.
 
   --direction DIR    Flowcharts only. Override with LR, RL, TD, TB or BT.
   --spacing-x N      Horizontal gap, 1..64 cells (default 4).
-  --spacing-y N      Vertical gap, 1..64 (flowchart 2, sequence 1).
-  --padding N        Inside nodes, participants and notes, 0..16 (default 1).
+  --spacing-y N      Vertical gap, 1..64 (default 2, sequence 1).
+  --padding N        Inside nodes, tables, names and notes, 0..16 (default 1).
   --coordinates      Add zero-based column and row rulers.
   --width N          Target 1..4096 columns (stdout terminal width or 80).
   --ignore-terminal  Ignore terminal dimensions. The fallback width is 80.
@@ -33,6 +33,7 @@ Reduce spacing and wrap sequence text if needed. Warn on stderr if still
 wider than the target. The complete diagram goes to stdout or --output FILE.
 Limits: 1 MiB of input, 1,048,576 cells. Flowcharts allow 128 nodes, 256 links
 and 32 subgraphs. Sequences allow 64 participants, 2048 events and depth 16.
+An erDiagram allows 64 entities, 256 relationships and 1024 attributes.
 Exit: 0 success, width warning or closed pipe, 1 I/O error, 2 usage or diagram error.
 
 Examples:
@@ -40,6 +41,7 @@ Examples:
   glyphbolt diagram --input examples/publish.mmd --width 80 --ascii
   gbolt diagram 'sequenceDiagram; A->>+B: Request; B-->>-A: Reply'
   glyphbolt diagram --input examples/build.mmd --width 80 --colour rgb
+  gbolt diagram 'erDiagram; AUTHOR ||--o{ BOOK : writes'
 "
 }
 
@@ -88,6 +90,7 @@ priv fn diagram_error(json: bool, error: glyphbolt.DiagramError) needs { std.sys
         .Options => "options", .Route => "route", .Limit => "limit",
         .Sequence => "sequence", .Participant => "participant", .ParticipantBox => "participant_box",
         .Lifetime => "lifetime", .Activation => "activation", .Message => "message",
+        .Entity => "entity", .Attribute => "attribute", .Relationship => "relationship",
         .Numbering => "numbering", .Note => "note", .Fragment => "fragment",
     }
     if json {
@@ -100,19 +103,26 @@ priv fn diagram_error(json: bool, error: glyphbolt.DiagramError) needs { std.sys
 priv fn diagram_command(req: Request, input: str, opts: glyphbolt.Options, json: bool)
     -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Usage, glyphbolt.DiagramError } {
     let args = req.diagram
-    let art = match glyphbolt.parse_diagram(input)? {
+    let diagram = glyphbolt.parse_diagram(input)?
+    if args.direction.is_some() && !(diagram is .Flowchart(_)) {
+        fail Usage { message: "Use --direction only with graph or flowchart. See glyphbolt diagram --help." }
+    }
+    let art = match diagram {
         .Flowchart(chart) => chart.render(.{
             width: opts.width, ascii: opts.ascii, coordinates: args.coordinates,
             spacing_x: args.spacing_x, spacing_y: args.spacing_y ?? 2,
             padding: args.padding, direction: args.direction
         })?,
         .Sequence(chart) => {
-            if args.direction.is_some() {
-                fail Usage { message: "Use --direction only with graph or flowchart. See glyphbolt diagram --help." }
-            }
             chart.render(.{
                 width: opts.width, ascii: opts.ascii, coordinates: args.coordinates,
                 spacing_x: args.spacing_x, spacing_y: args.spacing_y ?? 1, padding: args.padding
+            })?
+        },
+        .EntityRelationship(chart) => {
+            chart.render(.{
+                width: opts.width, ascii: opts.ascii, coordinates: args.coordinates,
+                spacing_x: args.spacing_x, spacing_y: args.spacing_y ?? 2, padding: args.padding
             })?
         },
     }

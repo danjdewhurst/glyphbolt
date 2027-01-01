@@ -165,3 +165,12 @@ own [sequence.txt](sequence.txt). This informational workload includes
 file I/O, message numbering, activation tracking, nested branches and a note.
 Run `blood bench -k bench_sequence --samples 31` for the Unicode library
 render and plain encoding without startup or file access.
+
+## Entity relationships v1
+
+Run `glyphbolt diagram --input examples/catalogue.mmd --width 80 --ascii --no-colour`.
+Compare builds with the same [catalogue](../examples/catalogue.mmd). Check each
+build against its own [entity.txt](entity.txt). This workload includes file I/O,
+attribute layout, composite keys, a self-link and two crossing relationships.
+Use `blood bench -k bench_entity --samples 31` to time the Unicode library
+render and plain encoding without file access or process startup.
