@@ -93,6 +93,18 @@ test "sequence keywords ignore case without folding names or label text" {
     assert chart.events[1].text.lines[0] == "1. Hi" && chart.events[2].text.lines[0] == "OK"
 }
 
+test "sequence punctuation preserves replies, comments and quoted words" {
+    let source = "sequenceDiagram; A->>B: 5\" screen; B-->>A: \"Yes\" she said\n"
+    let chart = parse_sequence("$source A->>B: 5\" screen %% internal note\nNote over A: \"a\" or \"b\"")?
+    assert chart.message_count() == 3 && chart.events.len() == 4
+    assert chart.events[0].text.lines[0] == "5\" screen"
+    assert chart.events[1].text.lines[0] == "\"Yes\" she said"
+    assert chart.events[2].text.lines[0] == "5\" screen"
+    assert chart.events[3].text.lines[0] == "\"a\" or \"b\""
+    let quoted = parse_sequence("sequenceDiagram; \"a;b\"->>\"c;d\": \"ok; %% yes\"; \"c;d\"->>\"a;b\": ok")?
+    assert quoted.message_count() == 2 && quoted.events[0].text.lines[0] == "ok; %% yes"
+}
+
 test "quoted sequence IDs protect operators and note delimiters" {
     let src = "sequenceDiagram; participant \"Stage as X\" as Prep; \"Input->Output\" ->> \"Stage as X\": Ready"
     let chart = parse_sequence("$src; \"Stage as X\" ->> \"D, E: F\": Go; Note over \"Input->Output\",\"D, E: F\": Shared")?

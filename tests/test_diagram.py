@@ -213,6 +213,13 @@ class DiagramCLI(unittest.TestCase):
             self.assertIn(prefix, coloured)
             self.assertEqual(re.sub(rb"\x1b\[[0-9;]*m", b"", coloured), unicode_art)
 
+    def test_sequence_literal_quote_does_not_hide_a_reply_or_comment(self):
+        art = self.render('sequenceDiagram; A->>B: 5" screen; B-->>A: "Yes" she said %% private')
+        self.assertIn(b'5" screen', art)
+        self.assertIn(b'"Yes" she said', art)
+        self.assertIn("◀".encode(), art)
+        self.assertNotIn(b"private", art)
+
     def test_sequence_quoted_participants(self):
         src = 'sequenceDiagram; "Input->Output" ->> "Build: CI": Start; Note over "Build: CI": Ready'
         art = self.render(src, "--width", "72")

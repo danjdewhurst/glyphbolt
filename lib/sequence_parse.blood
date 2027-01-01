@@ -24,8 +24,12 @@ priv fn seq_keyword(src: str, mut at: u64) -> str {
 }
 
 priv fn seq_text(raw: view str, line: u64) -> DiagramText fails { DiagramError } {
-    if std.text.trim_view(raw).is_empty() { return DiagramText {} }
-    diagram_text(raw, line, true)?
+    let text = std.text.trim_view(raw)
+    if text.is_empty() { return DiagramText {} }
+    // A quoted phrase inside a sentence keeps its punctuation. Strip
+    // delimiters only when they surround the entire label.
+    let literal = text.byte(0) == '"' && seq_quote_end(text, 0, line)? < text.len()
+    diagram_text(text, line, true, literal)?
 }
 
 // Quoted participant IDs can contain arrow operators, "as", commas
@@ -387,18 +391,30 @@ priv fn seq_statements(mut parser: SeqParser, raw: str, line: u64) fails { Diagr
     diagram_check(raw, line)?
     let at = 0u64
     let start = 0u64
-    let quote = false
+    let label = raw.len()
     while at < raw.len() {
         let b = raw.byte(at)
         if b == '\\' && at + 1 < raw.len() && raw.byte(at + 1) is '\\' | '"' {
             at += 2
             continue
         }
-        if b == '"' { quote = !quote }
-        if !quote && b == '%' && at + 1 < raw.len() && raw.byte(at + 1) == '%' { break }
-        if !quote && b == ';' {
+        // A quote in free text, such as 5" screen, must not hide a
+        // later message or the comment delimiter. IDs may be quoted
+        // on either side of the arrow, before the first unquoted colon.
+        if b == ':' && label == raw.len() {
+            label = at + 1
+            diagram_gap(raw, mut label)
+        }
+        if b == '"' && (at == label || (at < label &&
+            (at == start || raw.byte(at - 1) is ' ' | '\t' | ',' | '>' | ')' | 'x' | '+' | '-'))) {
+            at = seq_quote_end(raw, at, line)?
+            continue
+        }
+        if b == '%' && at + 1 < raw.len() && raw.byte(at + 1) == '%' { break }
+        if b == ';' {
             seq_statement(mut parser, std.text.trim_view(raw[start..at]), line)?
             start = at + 1
+            label = raw.len()
         }
         at += 1
     }

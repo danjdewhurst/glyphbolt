@@ -54,6 +54,8 @@ Start with `sequenceDiagram`. Keywords ignore case. Names are case-sensitive. De
 | `Note left of A: First`, `Note right of B: Last` | A note beside one lifeline |
 | `Note over A: Check`, `Note over A,B: Shared` | A note across one or more lifelines |
 
+Enclose the entire message in double quotes to keep a semicolon or a `%%` in its text. A quote inside a word or after a number stays visible. Use `<br/>` or `\n` for a line break and `\\` for a literal backslash. Enter Unicode characters directly. Mermaid entity codes such as `#9829;` are not decoded.
+
 Quote an ID that contains an operator, a comma or a colon, as in `"Input->Output" ->> "Build: CI": Start`. An ID can contain `-x`, as in `client-x->>worker-x: Run`. Put spaces around a cross arrow (`client-x -x worker-x: Stop`) to disambiguate names. The parser also uses known participant names to distinguish possible splits. An unresolved tie reports a message error.
 
 - Start numbering with `autonumber` or `autonumber 5 2` for a start of 5 and step of 2. Both default to 1. The start can be 0–999999 and the step 1–999999. Use `autonumber off` to stop.

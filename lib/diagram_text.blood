@@ -9,9 +9,10 @@ priv fn diagram_gap(src: str, mut at: u64) {
     while at < src.len() && (src.byte(at) is ' ' | '\t') { at += 1 }
 }
 
-priv fn diagram_text(raw: view str, line: u64, multiline: bool) -> DiagramText fails { DiagramError } {
+priv fn diagram_text(raw: view str, line: u64, multiline: bool, literal_quotes: bool = false)
+    -> DiagramText fails { DiagramError } {
     let s = std.text.trim_view(raw)
-    let quoted = s.starts_with("\"")
+    let quoted = !literal_quotes && s.starts_with("\"")
     if quoted && (s.len() < 2 || !s.ends_with("\"")) { fail diagram_error(line, .Label) }
     if s.len() > MAX_DIAGRAM_LABEL { fail diagram_error(line, .Limit) }
     let start = if quoted { 1u64 } else { 0u64 }
