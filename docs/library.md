@@ -49,7 +49,7 @@ Prepare [shapes](../lib/image_shapes.blood) once for repeated conversions. For a
 
 ## Mermaid diagrams
 
-Call [`detect_diagram(source)?`](../lib/diagram.blood) to identify a graph or flowchart, sequence diagram or entity relationship header. Detection stops at the header. Use `glyphbolt.parse_diagram(source)?` to validate the body and get `.Flowchart(chart)` or `.Sequence(chart)`. An entity relationship header gives `.Unsupported` at this stage. For a known family, parse once to reuse the [flowchart or sequence](diagrams.md), or call `glyphbolt.render_flowchart(source, options)?` or `glyphbolt.render_sequence(source, options)?` directly.
+Call [`detect_diagram(source)?`](../lib/diagram.blood) to identify a graph or flowchart, sequence diagram or entity relationship header. Detection stops at the header. Use `glyphbolt.parse_diagram(source)?` to validate the body and get `.Flowchart(chart)`, `.Sequence(chart)` or `.EntityRelationship(chart)`. For a known family, parse once to reuse the [diagram](diagrams.md). For a single render use `glyphbolt.render_flowchart(source, options)?`, `glyphbolt.render_sequence(source, options)?` or `glyphbolt.render_entity_diagram(source, options)?`.
 
 ```blood
 let source = "graph LR; A-->B"
@@ -64,9 +64,15 @@ let timeline = glyphbolt.parse_sequence("sequenceDiagram; A->>B: hi")?
 assert timeline.participant_count() == 2 && timeline.message_count() == 1
 let output = timeline.render(.{ width: 40, ascii: true })?
 assert output.warnings.is_empty()
+
+let schema = glyphbolt.parse_entity_diagram("erDiagram; A ||--o{ B : has")?
+assert schema.entity_count() == 2 && schema.relationship_count() == 1
+assert schema.attribute_count() == 0
+let pair = schema.render(.{ width: 19, padding: 0 })?
+assert pair.grid.width() == 19 && pair.warnings.is_empty()
 ```
 
-[`FlowOptions`](../lib/flowchart.blood) and [`SequenceOptions`](../lib/sequence.blood) use display cells. Read `DiagramOutput.grid` and check `warnings` for `.Width { actual, target }` if the result must fit. Catch `DiagramError` for a one-based source `line`, a typed `kind` and a safe `message()`. The library never writes diagnostics.
+[`FlowOptions`](../lib/flowchart.blood), [`SequenceOptions`](../lib/sequence.blood) and [`EntityOptions`](../lib/entity.blood) use display cells. Read `DiagramOutput.grid` and check `warnings` for `.Width { actual, target }` if the result must fit. Catch `DiagramError` for a one-based source `line`, a typed `kind` and a safe `message()`. The library never writes diagnostics.
 
 ## Reusing fonts and rendering asynchronously
 

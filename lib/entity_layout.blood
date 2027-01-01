@@ -1,0 +1,153 @@
+namespace glyphbolt
+
+@derive(Copy)
+priv struct EntityRoute {
+    start: u64
+    end: u64
+    lane: u64 = 0
+}
+
+priv struct EntityLayout {
+    tables: Vec<DiagramBox> = []
+    routes: Vec<EntityRoute> = []
+    pair: bool = false
+    compacted: bool = false
+    width: u64 = 0
+    height: u64 = 0
+}
+
+priv fn er_width(table: EntityTable, padding: u64) -> u64 {
+    let fields = 1u64
+    for width in table.columns {
+        if width > 0 { fields += 1 + width + 2 * padding }
+    }
+    std.num.max(fields, 2 + 2 * padding + std.text.str_width(table.name))
+}
+
+// Each endpoint owns a distinct scanline. Skip the rule below the header
+// when either of the two tables on the same row has attributes.
+priv fn er_port(mut used: u64, divider: bool) -> u64 {
+    let row = used + (if used != 0 && divider { 2u64 } else { 1u64 })
+    used += 1
+    row
+}
+
+priv fn er_tables(chart: EntityDiagram, opts: EntityOptions, pair: bool) -> EntityLayout {
+    let layout = EntityLayout { pair }
+    let ports = Vec.filled<u64>(chart.tables.len(), 0)
+    for table in chart.tables {
+        let fields = table.fields.len()
+        let height = if fields == 0 { 3u64 } else { fields + 4 }
+        let width = er_width(table, opts.padding)
+        layout.tables.push(DiagramBox { width, height })
+        layout.width = std.num.max(layout.width, width)
+    }
+    let divider = pair && chart.fields != 0
+    for link in chart.links {
+        let start = er_port(mut ports[link.from], divider || !chart.tables[link.from].fields.is_empty())
+        let end = er_port(mut ports[link.to], divider || !chart.tables[link.to].fields.is_empty())
+        layout.tables[link.from].height = std.num.max(layout.tables[link.from].height, start + 2)
+        layout.tables[link.to].height = std.num.max(layout.tables[link.to].height, end + 2)
+        layout.routes.push(EntityRoute { start, end })
+    }
+    move layout
+}
+
+priv fn er_flow(mut layout: EntityLayout, opts: EntityOptions, gutter: u64) {
+    layout.width = 0
+    layout.height = 0
+    let row = 0u64
+    let col = 0u64
+    for box in mut layout.tables {
+        if col > 0 && col + box.width + gutter > opts.width {
+            row = layout.height + opts.spacing_y
+            col = 0
+        }
+        box.x = col
+        box.y = row
+        layout.height = std.num.max(layout.height, row + box.height)
+        layout.width = std.num.max(layout.width, col + box.width)
+        col += box.width + opts.spacing_x
+    }
+}
+
+// Greedy interval colouring. Disjoint links can reuse a lane. Every label
+// lies between its source and the first lane, clear of all vertical lines.
+priv fn er_stack(chart: EntityDiagram, mut layout: EntityLayout, label: u64, opts: EntityOptions) {
+    let row = 0u64
+    for box in mut layout.tables {
+        box.y = row
+        row += box.height + opts.spacing_y
+    }
+    layout.height = row - opts.spacing_y
+    let spans: Vec<(u64, u64, u64)> = []
+    for i in 0..chart.links.len() {
+        let link = chart.links[i]
+        let start = layout.tables[link.from].y + layout.routes[i].start
+        let end = layout.tables[link.to].y + layout.routes[i].end
+        layout.routes[i].start = start
+        layout.routes[i].end = end
+        spans.push((std.num.min(start, end), std.num.max(start, end), i))
+    }
+    spans.sort()
+    let until: Vec<u64> = []
+    for (start, end, i) in spans {
+        let j = 0u64
+        while j < until.len() && until[j] >= start { j += 1 }
+        if j == until.len() { until.push(end) } else { until[j] = end }
+        layout.routes[i].lane = j * 2
+    }
+    let channels = 2 * until.len() - 1
+    let first = layout.width + 2 + label + opts.spacing_x
+    let width = first + channels + diagram_gutter(layout.height, opts.coordinates)
+    if width > opts.width && opts.spacing_x > 1 {
+        first -= std.num.min(width - opts.width, opts.spacing_x - 1)
+        layout.compacted = true
+    }
+    for route in mut layout.routes { route.lane += first }
+    layout.width = first + channels
+}
+
+priv fn er_layout(chart: EntityDiagram, opts: EntityOptions) -> EntityLayout {
+    let pair = chart.tables.len() == 2 && !chart.links.is_empty()
+    let label = 0u64
+    for link in chart.links {
+        if link.from == link.to { pair = false }
+        label = std.num.max(label, std.text.str_width(link.label))
+    }
+    let layout = er_tables(chart, opts, pair)
+    if chart.links.is_empty() {
+        // Wrapping adds rows, which can add another digit to the ruler.
+        let gutter = 0u64
+        while true {
+            er_flow(mut layout, opts, gutter)
+            let next = diagram_gutter(layout.height, opts.coordinates)
+            if next <= gutter || layout.width + next <= opts.width { break }
+            gutter = next
+        }
+        return move layout
+    }
+    // Allow a space on either side of the label and at least one dash.
+    if label > 0 { label += 2 }
+    if pair {
+        let left = layout.tables[0]
+        let right = layout.tables[1]
+        let width = left.width + right.width + 4 + label + opts.spacing_x
+        let height = std.num.max(left.height, right.height)
+        let gutter = diagram_gutter(height, opts.coordinates)
+        if width + gutter > opts.width && opts.spacing_x > 1 {
+            width -= std.num.min(width + gutter - opts.width, opts.spacing_x - 1)
+            layout.compacted = true
+        }
+        if width + gutter <= opts.width {
+            layout.tables[1].x = width - right.width
+            layout.width = width
+            layout.height = height
+            return move layout
+        }
+        layout = er_tables(chart, opts, false)
+        layout.compacted = true
+    }
+    er_stack(chart, mut layout, label, opts)
+    move layout
+}

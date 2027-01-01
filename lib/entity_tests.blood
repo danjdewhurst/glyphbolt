@@ -1,0 +1,146 @@
+namespace glyphbolt
+
+test "ER aliases, keys, comments and quoted attributes keep their columns" {
+    let source = "---\r\ntitle: Reading list\r\n---\r\nerDiagram\r\ndirection LR\r\n"
+    let src = "B[\"Book; %%\"]:::set { int id PK, FK \"a; %%\"; string name UK; string[] tags }; B ||--o{ \"Book Copy\" : owns"
+    let chart = parse_entity_diagram("$source$src %% ignored")?
+    assert chart.title() == "Reading list" && chart.entity_count() == 2
+    assert chart.attribute_count() == 3 && chart.relationship_count() == 1
+    let table = chart.tables[0]
+    assert table.name == "Book; %%" && table.fields[0].cells[2] == "PK, FK"
+    assert table.fields[0].cells[3] == "a; %%" && table.fields[1].cells[2] == "UK"
+    assert table.fields[2].cells[0] == "string[]" && chart.tables[1].name == "Book Copy"
+    let quoted = parse_entity_diagram("erDiagram\nA {\n  `long type` `long name` fk\n}")?
+    assert quoted.tables[0].fields[0].cells[1] == "long name"
+    assert quoted.tables[0].fields[0].cells[2] == "FK"
+}
+
+test "ER cardinalities normalise on both sides of an identifying or optional relationship" {
+    let counts: Vec<(str, str, Cardinality)> = [
+        ("||", "||", .One), ("|o", "o|", .ZeroOrOne), ("}o", "o{", .ZeroOrMore), ("}|", "|{", .OneOrMore),
+        ("one", "only one", .One), ("1", "exactly one", .One),
+        ("0..1", "one or zero", .ZeroOrOne), ("zero or one", "o|", .ZeroOrOne),
+        ("many", "0+", .ZeroOrMore), ("0..*", "many(0)", .ZeroOrMore),
+        ("zero or many", "zero or more", .ZeroOrMore), ("1+", "many(1)", .OneOrMore),
+        ("one or more", "one or many", .OneOrMore), ("1..*", "|{", .OneOrMore),
+    ]
+    for (left, right, expected) in counts {
+        for kind in ["--", "..", "to", "optionally to"] {
+            let chart = parse_entity_diagram("erDiagram; A $left $kind $right B: link")?
+            let link = chart.links[0]
+            assert link.left == expected && link.right == expected
+            assert link.identifying == (kind is "--" | "to")
+        }
+    }
+}
+
+test "ER labels keep internal punctuation and do not absorb later statements" {
+    let src = "erDiagram; A ||--o{ B: 5\" screen; B ||--|| C: \"ok; %%\"; C ||..|| A: \"\""
+    let chart = parse_entity_diagram(src)?
+    assert chart.relationship_count() == 3 && chart.links[0].label == "5\" screen"
+    assert chart.links[1].label == "ok; %%" && chart.links[2].label.is_empty()
+    let literal = parse_entity_diagram("erDiagram; A ||--|| B: `tag; C ||--|| D: next")?
+    assert literal.relationship_count() == 2 && literal.links[0].label == "`tag"
+    let inline = parse_entity_diagram("erDiagram; A[Max\" size]; A ||--|| B : 5\" panel %% hidden")?
+    assert inline.tables[0].name == "Max\" size" && inline.links[0].label == "5\" panel"
+}
+
+test "ER metadata cannot declare entities or split a description into statements" {
+    for metadata in ["accTitle : Orders; customers", "accDescr: a; b", "AccDescr{ Shows books }",
+                     "accDescr{\nfree; %% text\n} %% end", "accDescr { A; B }"] {
+        let chart = parse_entity_diagram("erDiagram; $metadata\nBOOK")?
+        assert chart.entity_count() == 1 && chart.tables[0].name == "BOOK"
+        assert chart.attribute_count() == 0 && chart.relationship_count() == 0
+    }
+    let src = "erDiagram; accDescr{ a; b }; A; accDescr {\n ignored\n}; B; \"accTitle\""
+    assert parse_entity_diagram(src)?.entity_count() == 3
+    assert parse_entity_diagram("erDiagram; accDescr:::group; accTitle[Book]")?.entity_count() == 2
+    assert (try parse_entity_diagram("erDiagram\nA\naccDescr{\nxyz")) is .Err(e) && e.line == 3
+    assert (try parse_entity_diagram("erDiagram\naccTitle: \x1b[0m\nA")) is .Err(e) && e.kind == .Control
+}
+
+test "ER diagnostic type and physical line distinguish declarations, attributes and links" {
+    let cases: Vec<(str, u64, DiagramProblem)> = [
+        ("erDiagram", 1, .Entity), ("sequenceDiagram; A->>B: hi", 1, .Entity),
+        ("erDiagram;\nA[]", 2, .Entity), ("erDiagram\nA { string }", 2, .Attribute),
+        ("erDiagram;\nA {\n string n PK,PK\n}", 3, .Attribute),
+        ("erDiagram\nA { int id PK, }", 2, .Attribute),
+        ("erDiagram\n%% note\nA {\nint id\n", 3, .Attribute),
+        ("erDiagram\nA ||-- B : lives", 2, .Relationship),
+        ("erDiagram\nA ||--|| B", 2, .Relationship),
+        ("erDiagram\nA ||--|| B : \"lost", 2, .Label),
+        ("erDiagram\nA ||--|| B : go<br/>now", 2, .Label),
+        ("erDiagram\nA [\"Bad\x1b[0m\"]", 2, .Control), ("erDiagram\ndirection unknown", 2, .Direction),
+    ]
+    for (src, line, problem) in cases {
+        assert (try parse_entity_diagram(src)) is .Err(e) && e.line == line && e.kind == problem
+    }
+}
+
+test "ER horizontal routing keeps markers on the declared entities when reversed" {
+    let src = "erDiagram; A; B; B }|..o{ A : asks; A |o--|| B : has"
+    let chart = parse_entity_diagram(src)?
+    let first = chart.render(.{ padding: 0 })?
+    let text = first.grid.to_text(.Plain)
+    assert text.contains("│A├}o┈┈ asks ┈┈|{┤B│") && text.contains("├|o── has ───||┤")
+    let ascii = chart.render(.{ ascii: true, padding: 0 })?.grid.to_text(.Plain)
+    assert ascii.contains("|A+}o.. asks ..|{+B|") && ascii.contains("+|o-- has ---||+")
+    assert chart.render(.{ padding: 0 })?.grid.to_text(.Plain) == text
+}
+
+test "ER exact fit, reduced spacing, stacking and an unsatisfied width" {
+    let chart = parse_entity_diagram("erDiagram; A ||--o{ B : has")?
+    let exact = chart.render(.{ width: 19, padding: 0 })?
+    assert !exact.compacted && exact.grid.width() == 19 && exact.warnings.is_empty()
+    let tight = chart.render(.{ width: 16, padding: 0 })?
+    assert tight.compacted && tight.grid.width() == 16 && tight.grid.height() == 3
+    let stack = chart.render(.{ width: 15, padding: 0 })?
+    assert stack.compacted && stack.grid.height() == 8 && stack.warnings.is_empty()
+    assert stack.grid.to_text(.Plain).contains("│B├}o─────────┘")
+    let small = chart.render(.{ width: 10, padding: 0 })?
+    assert small.warnings[0] == .Width { actual: 12, target: 10 }
+}
+
+test "ER non-overlapping spans reuse a lane and self links take distinct rows" {
+    let src = "erDiagram; A ||--o{ B : first; C |o..|{ C: loop; D ||--o{ E : last"
+    let chart = parse_entity_diagram(src)?
+    let layout = er_layout(chart, .{})
+    assert layout.routes[0].lane == layout.routes[1].lane && layout.routes[1].lane == layout.routes[2].lane
+    let text = chart.render(.{ padding: 0 })?.grid.to_text(.Plain)
+    assert text.contains("│C├|o") && text.contains("│ ├}|") && text.contains(" loop ")
+    let crossing = render_entity_diagram("erDiagram; A; B; C; D; A ||--|| C: x; B ||..|| D: y", .{})?
+    assert crossing.grid.to_text(.Plain).contains("┼")
+}
+
+test "ER tables wrap with the row ruler and preserve wide attribute names" {
+    let art = render_entity_diagram("erDiagram; A; B; C", .{ width: 17, padding: 0, coordinates: true })?
+    assert art.grid.width() == 12 && art.grid.height() == 9 && art.warnings.is_empty()
+    let src = "erDiagram; 作者 { int 番号 PK \"é\"; string 題 }; 作者 ||--o{ 本 : 出版"
+    let chart = parse_entity_diagram(src)?
+    let wide = chart.render(.{ padding: 0 })?
+    let text = wide.grid.to_text(.Plain)
+    assert text.contains("作者") && text.contains("番号") && text.contains("出版")
+    for line in text.split("\n") { assert std.text.str_width(line) <= wide.grid.width() }
+    let ascii = chart.render(.{ padding: 0, ascii: true })?
+    assert ascii.grid.width() == wide.grid.width()
+    assert ascii.grid.to_text(.Plain).contains("????")
+    assert wide.grid.to_text(.Indexed).contains("\x1b[")
+}
+
+test "ER counts and option limits are checked before canvas allocation" {
+    let source = "erDiagram\n"
+    for i in 0..MAX_ENTITIES { source.push("T$i\n") }
+    let chart = parse_entity_diagram(source)?
+    assert chart.entity_count() == MAX_ENTITIES
+    assert (try parse_entity_diagram("$source More")) is .Err(e) && e.kind == .Limit
+    let links = std.text.repeat("A ||--|| B : link\n", MAX_RELATIONSHIPS)
+    assert parse_entity_diagram("erDiagram\n$links")?.relationship_count() == MAX_RELATIONSHIPS
+    assert (try parse_entity_diagram("erDiagram\n$links A ||--|| B : fail")) is .Err(e) && e.kind == .Limit
+    let fields = std.text.repeat("int id\n", MAX_ENTITY_FIELDS)
+    assert parse_entity_diagram("erDiagram\nA {\n$fields}")?.attribute_count() == MAX_ENTITY_FIELDS
+    assert (try parse_entity_diagram("erDiagram\nA {\n$fields int id\n}")) is .Err(e) && e.kind == .Limit
+    let id = std.text.repeat("a", 129)
+    assert (try parse_entity_diagram("erDiagram; $id")) is .Err(e) && e.kind == .Limit
+    let invalid: Vec<EntityOptions> = [.{ width: 0 }, .{ padding: 17 }, .{ spacing_y: 0 }, .{ spacing_x: 65 }]
+    for opts in invalid { assert (try chart.render(opts)) is .Err(e) && e.kind == .Options }
+}

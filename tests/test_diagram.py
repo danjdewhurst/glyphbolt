@@ -41,7 +41,9 @@ class DiagramCLI(unittest.TestCase):
         help_text = self.render("--help")
         self.assertIn(b"diagram", run("./gbolt", "--help").stdout)
         self.assertIn(b"flowchart", help_text)
-        flags = set(re.findall(rb"--[a-z][a-z-]*", help_text))
+        self.assertIn(b"erDiagram", help_text)
+        # A crow's-foot operator like ||--o{ contains two hyphens.
+        flags = set(re.findall(rb"(?<!\S)--[a-z][a-z-]*", help_text))
         for shell in ("bash", "zsh"):
             script = run("./gbolt", "completions", shell).stdout
             self.assertIn(b"diagram", script)
@@ -102,7 +104,7 @@ class DiagramCLI(unittest.TestCase):
 
     def test_line_numbers_and_input_controls(self):
         for src, line, kind in (
-            ("pie\nA", 1, "header"), ("erDiagram", 1, "unsupported"),
+            ("pie\nA", 1, "header"), ("erDiagram", 1, "entity"),
             ("---\ntitle: Build\n---\nflowchart TD\nA --> B\nB -->", 6, "edge"),
             ("%% comment\ngraph LR; A[missing", 2, "label"),
             ("graph LR\nsubgraph Tasks\nA", 2, "subgraph"),
@@ -309,3 +311,69 @@ client-x->>box-x: after
             self.error("invalid_diagram", data=("sequenceDiagram\n" + body).encode(),
                        line=line, kind=kind)
         self.error("invalid_arguments", "--direction", "LR", "sequenceDiagram; participant A")
+
+    def test_entity_benchmark_and_cli_sources(self):
+        source = Path("examples/catalogue.mmd")
+        art = self.render("--input", source, "--ascii", "--width", "80", "--no-colour")
+        self.assertEqual(art, Path("benchmarks/entity.txt").read_bytes())
+        self.assertEqual(art, self.render("--ascii", data=source.read_bytes()))
+        self.assertEqual(art, self.render("--ascii", "--", source.read_text()))
+        self.assertNotRegex(art, rb"[^\x20-\x7e\n]")
+        self.assertNotIn(b" \n", art)
+        plain = self.render(data=source.read_bytes())
+        for label in (b"Library catalogue", b"Author", b"Book", b"Copy", b"PK, FK",
+                      b"lead author", b"writes", b"has", b"follows"):
+            self.assertIn(label, art)
+            self.assertIn(label, plain)
+        for mode in ("16", "256", "rgb"):
+            coloured = self.render("--input", source, "--colour", mode)
+            self.assertIn(b"\x1b[", coloured)
+            self.assertEqual(re.sub(rb"\x1b\[[0-9;]*m", b"", coloured), plain)
+
+    def test_entity_paired_stacked_and_warned(self):
+        src = "erDiagram; A ||--o{ B : has"
+        opts = ("--padding", "0", "--ascii")
+        natural = self.render(src, *opts, "--width", "19")
+        self.assertIn(b"|A+||-- has --o{+B|", natural)
+        self.assertEqual(len(natural.splitlines()), 3)
+        self.assertIn(b"|A+|| has -o{+B|", self.render(src, *opts, "--width", "16"))
+        compact = self.render(src, *opts, "--width", "12")
+        self.assertIn(b"|B+}o", compact)
+        self.assertEqual(len(compact.splitlines()), 8)
+        for name in NAMES:
+            p = run(name, "diagram", src, *opts, "--width", "11", "--json-errors")
+            self.assertEqual((p.returncode, p.stdout), (0, compact))
+            warning = json.loads(p.stderr)
+            self.assertEqual((warning["code"], warning["actual"], warning["target"]),
+                             ("diagram_width", 12, 11))
+
+    def test_entity_unicode_and_self_links(self):
+        src = 'erDiagram; 店 ["書店"] { int id PK "番号" }; 店 |o..o{ 店 : 紹介'
+        plain = self.render(src, "--padding", "0", "--coordinates")
+        for text in ("書店", "紹介", "番号", "├|o┈", "├}o┈"):
+            self.assertIn(text.encode(), plain)
+        ascii_art = self.render(src, "--padding", "0", "--coordinates", "--ascii")
+        self.assertNotRegex(ascii_art, rb"[^\x20-\x7e\n]")
+        self.assertEqual(len(plain.splitlines()), len(ascii_art.splitlines()))
+        quoted = 'erDiagram; A ||--o{ B: 5" screen; B ||--|| C: "ok; %%" %% secret'
+        output = self.render(quoted)
+        self.assertIn(b'5" screen', output)
+        self.assertIn(b"ok; %%", output)
+        self.assertNotIn(b"secret", output)
+
+    def test_entity_metadata_stays_out_of_the_artwork(self):
+        src = 'erDiagram\naccDescr{ Shows books }\naccTitle : Library; catalogue\nBOOK'
+        self.assertEqual(self.render(src), self.render("erDiagram; BOOK"))
+
+    def test_invalid_entity_does_not_emit_partial_tables(self):
+        for body, line, kind in (
+            ("A[]", 2, "entity"), ("A {\nint id PK,\n}", 3, "attribute"),
+            ("A {\nint id", 2, "attribute"), ("A\nB ||-- C : name", 3, "relationship"),
+            ("A ||..o{ B", 2, "relationship"), ('A ||--|| B : "bad', 2, "label"),
+            ('A { int id PK "xx\x1b]52;c;hidden\x07" }', 2, "control"),
+            ("B ||--|| C : \u202e", 2, "control"), ("A" * 129, 2, "limit"),
+            ("A ||--|| B : r\n" * 257, 258, "limit"),
+        ):
+            self.error("invalid_diagram", data=("erDiagram\n" + body).encode(),
+                       line=line, kind=kind)
+        self.error("invalid_arguments", "--direction", "LR", "erDiagram; CUSTOMER")

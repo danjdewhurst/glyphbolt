@@ -170,9 +170,9 @@ test "sequence cross arrows respect names containing -x on either side" {
     assert parse_sequence("$single\nclient -x ray: stop")?.participant_count() == 3
 }
 
-test "diagram parsing selects each local renderer and rejects recognised unsupported input" {
+test "diagram parsing selects each local renderer" {
     let src = "---\ntitle: Request\n---\n"
     assert parse_diagram("${src}graph LR; A --> B")? is .Flowchart(c) && c.title() == "Request"
     assert parse_diagram("${src}sequenceDiagram; A->>B: hi")? is .Sequence(c) && c.message_count() == 1
-    assert (try parse_diagram("${src}erDiagram")) is .Err(e) && e.kind == .Unsupported && e.line == 4
+    assert parse_diagram("${src}erDiagram; A")? is .EntityRelationship(c) && c.entity_count() == 1
 }

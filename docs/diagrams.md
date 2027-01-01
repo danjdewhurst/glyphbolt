@@ -64,19 +64,49 @@ Quote an ID that contains an operator, a comma or a colon, as in `"Input->Output
 - Open a fragment with `loop`, `opt`, `alt`, `par`, `critical`, `break` or `rect` and close it with `end`. Nest fragments as needed. Use `else` inside `alt`, `and` inside `par` or `option` inside `critical`. The branch must match the innermost fragment.
 - Use a named terminal colour, `#RGB`, `#RRGGBB`, `rgb(20, 90, 180)` or `rgba(20, 90, 180, 0.5)` before the title of a `box` or `rect`. The border takes the foreground colour. Alpha is ignored.
 
+## Entity relationship diagrams
+
+Render the [Library catalogue](../examples/catalogue.mmd) from a file, or pass a relationship directly.
+
+```sh
+./glyphbolt diagram --input examples/catalogue.mmd --width 80 --ascii
+./gbolt diagram 'erDiagram; AUTHOR ||--o{ BOOK : writes' --padding 0
+```
+
+```text
+┌──────┐                ┌────┐
+│AUTHOR├||── writes ──o{┤BOOK│
+└──────┘                └────┘
+```
+
+Read each marker beside its entity. Each book has exactly one author. An author can write zero or more books. The marker follows its table when the layout changes.
+
+| Meaning | Left marker | Right marker | Other spellings |
+| --- | --- | --- | --- |
+| Exactly one | `\|\|` | `\|\|` | `1`, `one`, `only one`, `exactly one` |
+| Zero or one | `\|o` | `o\|` | `0..1`, `zero or one`, `one or zero` |
+| One or more | `}\|` | `\|{` | `1+`, `1..*`, `many(1)`, `one or more`, `one or many` |
+| Zero or more | `}o` | `o{` | `0+`, `0..*`, `*`, `many`, `many(0)`, `zero or more`, `zero or many` |
+
+- Start with `erDiagram`. Declare entities on their own or introduce them in a relationship. Tables appear in order of first use. Quote IDs containing spaces, as in `"Book Copy"`. Use `B["Published book"]` for a display alias and keep using `B` in links.
+- Put the type and name of each attribute inside the entity's braces, one pair per line or separated by semicolons. Use backticks for a type or name with spaces. Add comma-separated `PK`, `FK` and `UK` keys and an optional double-quoted comment. For example, `COPY { int book_id PK, FK "catalogue number" }` declares one attribute.
+- Use `--` or `to` for an identifying relationship. Use `..`, `-.`, `.-` or `optionally to` for a non-identifying relationship. These draw solid and dotted lines respectively. End each relationship with a colon and a label. Use `""` for an empty label. Write a literal backslash as `\\`. Quote the whole label to keep `;` or `%%` in its text.
+- Two linked tables can fit side by side. More tables, self-links or narrow widths use stacked tables. Follow the line straight through a crossing and turn at a corner. Labels sit on the source branch. When the diagram has no links, tables wrap across rows.
+- Entity text stays on one line. Key columns use cyan in colour output. Style and class declarations, accessibility metadata and a valid `direction` directive do not affect layout or colours. Write `accTitle:` or `accDescr:` on a separate line. The rest of that line, including any semicolons, is metadata. Use `accDescr { ... }` for several lines. Quote a name that conflicts with a directive.
+
 ## Output and limits
 
-Use `--width N` for a target of 1–4096 display columns. The default is the output terminal width or 80 when saved, redirected or run with `--ignore-terminal`. Set `--spacing-x` and `--spacing-y` to 1–64 cells. Horizontal spacing defaults to 4. Vertical spacing defaults to 2 for flowcharts and 1 for sequences. Labels and bends can need more space. Use `--padding 0` for a tight fit or up to 16 cells (default 1). This sets padding on all sides of flowchart nodes and beside names and notes in sequences. A flowchart can use up to 33 connection points per side, excluding corners.
+Use `--width N` for a target of 1–4096 display columns. The default is the output terminal width or 80 when saved, redirected or run with `--ignore-terminal`. Set `--spacing-x` and `--spacing-y` to 1–64 cells. Horizontal spacing defaults to 4. Vertical spacing defaults to 2 for flowcharts and entity tables and 1 for sequences. Labels and bends can need more space. Use `--padding 0` for a tight fit or up to 16 cells (default 1). This sets padding on all sides of flowchart nodes and beside sequence names, notes and table cells. A flowchart can use up to 33 connection points per side, excluding corners.
 
-A compact retry can reduce node or participant spacing to one cell. It preserves flowchart labels and padding. Sequence text can wrap between words or graphemes. Short words can still force a width warning. `--direction` only applies to flowcharts.
+A compact retry can reduce node, participant or relationship spacing to one cell. It preserves flowchart labels and padding. Sequence text can wrap between words or graphemes. Short words can still force a width warning. `--direction` only applies to flowcharts.
 
 `--coordinates` adds zero-based row and column rulers for the body. The title and rulers count towards the width. `--ascii` keeps display widths with ASCII borders and substitutions for Unicode. Redirected output is plain by default. Use `--no-colour` for a plain terminal or force `--colour 16`, `--colour 256` or `--colour rgb` for ANSI. [File protection](cli.md) also applies to diagrams.
 
-The source limit is 1 MiB, 65,536 lines and 16,384 bytes per line. Each label can use up to 1,024 bytes and 32 rows. IDs allow 128 bytes. A flowchart can contain 128 nodes, 256 expanded links and 32 subgraphs nested up to eight levels. A sequence allows 64 participants, 2,048 events and 16 levels of fragments or activations. There are limits on routing work and canvas size (4096 columns, 16,384 rows and 1,048,576 cells). A diagram that exceeds these limits can fail even when it fits the target width.
+The source limit is 1 MiB, 65,536 lines and 16,384 bytes per line. Each label can use up to 1,024 bytes and 32 rows. IDs allow 128 bytes. A flowchart can contain 128 nodes, 256 expanded links and 32 subgraphs nested up to eight levels. A sequence allows 64 participants, 2,048 events and 16 levels of fragments or activations. An entity diagram allows 64 tables, 256 relationships and 1,024 attributes across the tables. There are limits on routing work and canvas size (4096 columns, 16,384 rows and 1,048,576 cells). A diagram that exceeds these limits can fail even when it fits the target width.
 
 ## Diagnostics
 
-A complete diagram can exceed the width target. Glyphbolt writes a warning to stderr and exits with 0. Use `--json-errors` to get a JSON object per diagnostic. Read `actual` and `target` in display columns for a `diagram_width` warning. A malformed diagram produces no artwork, exits with 2 and reports `invalid_diagram`, a stable `kind`, the one-based source `line` and a `message`. A layout limit can point to the header of the affected diagram or subgraph. See [CLI exit codes](cli.md) for input and output errors.
+A complete diagram can exceed the width target. Glyphbolt writes a warning to stderr and exits with 0. Use `--json-errors` to get a JSON object per diagnostic. Read `actual` and `target` in display columns for a `diagram_width` warning. A malformed diagram produces no artwork, exits with 2 and reports `invalid_diagram`, a stable `kind`, the one-based source `line` and a `message`. For entity diagrams, check `entity` for a declaration, `attribute` for a field or unclosed block, and `relationship` for a bad endpoint or connector. A layout limit can point to the header of the affected diagram or subgraph. See [CLI exit codes](cli.md) for input and output errors.
 
 ```sh
 ./gbolt diagram 'graph LR; A-->B' --padding 0 --width 6 --json-errors

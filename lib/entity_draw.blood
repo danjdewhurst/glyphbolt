@@ -1,0 +1,141 @@
+namespace glyphbolt
+
+priv fn er_border(ascii: bool, text: str) -> str {
+    if ascii { "+" } else { text.clone() }
+}
+
+priv fn er_table(mut pen: DiagramPen, table: EntityTable, box: DiagramBox, padding: u64) fails { CanvasError } {
+    let p = diagram_point(pen, box.x, box.y)
+    pen.canvas.rect(Rect { x: p.x, y: p.y, width: box.width, height: box.height }, "", .{})?
+    let name = table.name
+    diagram_put(mut pen, box.x + (box.width - std.text.str_width(name)) / 2, box.y + 1, name)?
+    if table.fields.is_empty() { return }
+    let right = box.x + box.width - 1
+    let bottom = box.y + box.height - 1
+    let rule = box.y + 2
+    diagram_rule(mut pen, box.x + 1, rule, right - 1, rule, if pen.ascii { "-" } else { "─" })?
+    diagram_put(mut pen, box.x, rule, er_border(pen.ascii, "├"))?
+    diagram_put(mut pen, right, rule, er_border(pen.ascii, "┤"))?
+    let x = box.x + 1
+    for col in 0..4 {
+        let width = table.columns[col]
+        if width == 0 { continue }
+        if col != 0 {
+            diagram_put(mut pen, x, rule, er_border(pen.ascii, "┬"))?
+            diagram_rule(mut pen, x, rule + 1, x, bottom - 1, if pen.ascii { "|" } else { "│" })?
+            diagram_put(mut pen, x, bottom, er_border(pen.ascii, "┴"))?
+            x += 1
+        }
+        for row in 0..table.fields.len() {
+            let value = table.fields[row].cells[col]
+            if !value.is_empty() {
+                let colour: Colour = if col == 2 { .Indexed { index: 6 } } else { .Default }
+                diagram_put(mut pen, x + padding, rule + 1 + row, value, colour)?
+            }
+        }
+        x += width + 2 * padding
+    }
+}
+
+priv fn er_marker(kind: Cardinality, left: bool) -> str {
+    match kind {
+        .One => "||",
+        .ZeroOrOne => if left { "|o" } else { "o|" },
+        .OneOrMore => if left { "}|" } else { "|{" },
+        .ZeroOrMore => if left { "}o" } else { "o{" },
+    }
+}
+
+priv fn er_stroke(solid: bool, horizontal: bool, ascii: bool) -> str {
+    if horizontal {
+        if solid { return if ascii { "-" } else { "─" } }
+        return if ascii { "." } else { "┈" }
+    }
+    if solid { return if ascii { "|" } else { "│" } }
+    if ascii { ":" } else { "┊" }
+}
+
+priv fn er_label(mut p: DiagramPen, start: u64, end: u64, y: u64, label: str) fails { CanvasError } {
+    if label.is_empty() { return }
+    let x = start + (end - start - std.text.str_width(label) - 2) / 2
+    diagram_put(mut p, x, y, " $label ")?
+}
+
+priv fn er_pair(mut p: DiagramPen, layout: EntityLayout, edge: EntityLink, y: u64) fails { CanvasError } {
+    let left = layout.tables[0].width - 1
+    let right = layout.tables[1].x
+    let a = if edge.from == 0 { edge.left } else { edge.right }
+    let b = if edge.from == 0 { edge.right } else { edge.left }
+    diagram_put(mut p, left, y, er_border(p.ascii, "├"))?
+    diagram_put(mut p, right, y, er_border(p.ascii, "┤"))?
+    diagram_put(mut p, left + 1, y, er_marker(a, true))?
+    diagram_put(mut p, right - 2, y, er_marker(b, false))?
+    diagram_rule(mut p, left + 3, y, right - 3, y, er_stroke(edge.identifying, true, p.ascii))?
+    er_label(mut p, left + 3, right - 2, y, edge.label)?
+}
+
+priv fn er_branch(mut p: DiagramPen, layout: EntityLayout, id: u64, y: u64, lane: u64,
+                  marker: Cardinality, edge: EntityLink, label: bool) fails { CanvasError } {
+    let start = layout.tables[id].width
+    diagram_put(mut p, start - 1, y, er_border(p.ascii, "├"))?
+    diagram_put(mut p, start, y, er_marker(marker, true))?
+    diagram_rule(mut p, start + 2, y, lane - 1, y, er_stroke(edge.identifying, true, p.ascii))?
+    let end = lane
+    for other in layout.routes {
+        if other.lane >= lane { continue }
+        end = std.num.min(end, other.lane)
+        let top = std.num.min(other.start, other.end)
+        let bottom = std.num.max(other.start, other.end)
+        if y > top && y < bottom { diagram_put(mut p, other.lane, y, er_border(p.ascii, "┼"))? }
+    }
+    if label { er_label(mut p, start + 2, end, y, edge.label)? }
+}
+
+// Draw the vertical sections first. Later horizontal lines cross at right
+// angles and may only touch other endpoints on their own table.
+priv fn er_paint(chart: EntityDiagram, opts: EntityOptions, layout: EntityLayout, view: DiagramView)
+    -> Grid fails { CanvasError } {
+    let p = DiagramPen { canvas: diagram_canvas(view, chart.caption)?, left: view.left, top: view.top, ascii: opts.ascii }
+    for i in 0..chart.tables.len() {
+        er_table(mut p, chart.tables[i], layout.tables[i], opts.padding)?
+    }
+    for i in 0..chart.links.len() {
+        let route = layout.routes[i]
+        let link = chart.links[i]
+        if layout.pair {
+            er_pair(mut p, layout, link, route.start)?
+            continue
+        }
+        let top = std.num.min(route.start, route.end)
+        let bottom = std.num.max(route.start, route.end)
+        let x = route.lane
+        if bottom > top + 1 {
+            diagram_rule(mut p, x, top + 1, x, bottom - 1, er_stroke(link.identifying, false, p.ascii))?
+        }
+        diagram_put(mut p, x, top, er_border(opts.ascii, "┐"))?
+        diagram_put(mut p, x, bottom, er_border(opts.ascii, "┘"))?
+    }
+    if !layout.pair {
+        for i in 0..chart.links.len() {
+            let link = chart.links[i]
+            let route = layout.routes[i]
+            er_branch(mut p, layout, link.from, route.start, route.lane, link.left, link, true)?
+            er_branch(mut p, layout, link.to, route.end, route.lane, link.right, link, false)?
+        }
+    }
+    p.canvas.grid(opts.ascii)?
+}
+
+pub fn EntityDiagram.render(chart: EntityDiagram, opts: EntityOptions) -> DiagramOutput fails { DiagramError } {
+    diagram_options(opts.width, opts.spacing_x, opts.spacing_y, opts.padding, chart.line)?
+    let layout = er_layout(chart, opts)
+    let view = diagram_view(DiagramBox { width: layout.width, height: layout.height },
+                            chart.caption, opts.coordinates, chart.line)?
+    let grid = er_paint(chart, opts, layout, view) ?? fail diagram_error(chart.line, .Limit)
+    diagram_output(move grid, opts.width, layout.compacted)
+}
+
+/// Parse and draw an entity relationship diagram with bounded layout.
+pub fn render_entity_diagram(src: str, opts: EntityOptions) -> DiagramOutput fails { DiagramError } {
+    parse_entity_diagram(src)?.render(opts)?
+}

@@ -1,32 +1,7 @@
 namespace glyphbolt
 
-// All drawing positions below are body-relative terminal cells. The title
-// and optional ruler margins are applied only at the canvas boundary.
-priv struct SeqPen {
-    canvas: Canvas
-    left: u64
-    top: u64
-    ascii: bool
-}
-
-priv fn SeqPen.point(p: SeqPen, x: u64, y: u64) -> Point {
-    Point { x: (p.left + x).to_i64(), y: (p.top + y).to_i64() }
-}
-
-priv fn SeqPen.put(mut p: SeqPen, x: u64, y: u64, text: str, fg: Colour = .Default) fails { CanvasError } {
-    let at = p.point(x, y)
-    p.canvas.write(at, .E, text, Style { fg })?
-}
-
-priv fn SeqPen.rule(mut p: SeqPen, x: u64, y: u64, end_x: u64, end_y: u64, glyph: str,
-                    fg: Colour = .Default) fails { CanvasError } {
-    let start = p.point(x, y)
-    let end = p.point(end_x, end_y)
-    p.canvas.line(start, end, glyph, Style { fg })?
-}
-
-priv fn SeqPen.heavy(p: SeqPen, x: u64, y: u64) -> bool {
-    p.canvas.cell(p.point(x, y)) is .Some(cell) && cell.text is "┃" | "!"
+priv fn DiagramPen.heavy(p: DiagramPen, x: u64, y: u64) -> bool {
+    p.canvas.cell(diagram_point(p, x, y)) is .Some(cell) && cell.text is "┃" | "!"
 }
 
 priv fn seq_vertical(ascii: bool, active: bool) -> str {
@@ -39,46 +14,46 @@ priv fn seq_horizontal(ascii: bool, dotted: bool) -> str {
     if ascii { "-" } else { "─" }
 }
 
-priv fn seq_role(mut p: SeqPen, col: SeqColumn, y: u64, actor: bool, footer: bool) fails { CanvasError } {
+priv fn seq_role(mut p: DiagramPen, col: SeqColumn, y: u64, actor: bool, footer: bool) fails { CanvasError } {
     let top = y
     if actor && !footer {
-        p.put(col.x, y, if p.ascii { "o" } else { "○" })?
-        p.put(col.x - 1, y + 1, if p.ascii { "/|\\" } else { "╱│╲" })?
-        p.put(col.x - 1, y + 2, if p.ascii { "/ \\" } else { "╱ ╲" })?
+        diagram_put(mut p, col.x, y, if p.ascii { "o" } else { "○" })?
+        diagram_put(mut p, col.x - 1, y + 1, if p.ascii { "/|\\" } else { "╱│╲" })?
+        diagram_put(mut p, col.x - 1, y + 2, if p.ascii { "/ \\" } else { "╱ ╲" })?
         top += 3
     } else {
         let height = col.name.lines.len() + 2
-        let at = p.point(col.x - col.width / 2, y)
+        let at = diagram_point(p, col.x - col.width / 2, y)
         p.canvas.rect(Rect { x: at.x, y: at.y, width: col.width, height }, "", .{})?
-        p.put(col.x, if footer { y } else { y + height - 1 }, if footer { "┴" } else { "┬" })?
+        diagram_put(mut p, col.x, if footer { y } else { y + height - 1 }, if footer { "┴" } else { "┬" })?
         top += 1
     }
     for k in 0..col.name.lines.len() {
         let name = col.name.lines[k]
-        p.put(col.x - std.text.str_width(name) / 2, top + k, name)?
+        diagram_put(mut p, col.x - std.text.str_width(name) / 2, top + k, name)?
     }
 }
 
-priv fn seq_box(mut p: SeqPen, left: u64, right: u64, bottom: u64, label: DiagramText, fg: Colour)
+priv fn seq_box(mut p: DiagramPen, left: u64, right: u64, bottom: u64, label: DiagramText, fg: Colour)
     fails { CanvasError } {
     let h = if p.ascii { "=" } else { "═" }
     let v = if p.ascii { "|" } else { "║" }
-    p.rule(left, 0, right, 0, h, fg)?
-    p.rule(left, bottom, right, bottom, h, fg)?
-    p.rule(left, 0, left, bottom, v, fg)?
-    p.rule(right, 0, right, bottom, v, fg)?
-    p.put(left, 0, if p.ascii { "+" } else { "╔" }, fg)?
-    p.put(right, 0, if p.ascii { "+" } else { "╗" }, fg)?
-    p.put(left, bottom, if p.ascii { "+" } else { "╚" }, fg)?
-    p.put(right, bottom, if p.ascii { "+" } else { "╝" }, fg)?
+    diagram_rule(mut p, left, 0, right, 0, h, fg)?
+    diagram_rule(mut p, left, bottom, right, bottom, h, fg)?
+    diagram_rule(mut p, left, 0, left, bottom, v, fg)?
+    diagram_rule(mut p, right, 0, right, bottom, v, fg)?
+    diagram_put(mut p, left, 0, if p.ascii { "+" } else { "╔" }, fg)?
+    diagram_put(mut p, right, 0, if p.ascii { "+" } else { "╗" }, fg)?
+    diagram_put(mut p, left, bottom, if p.ascii { "+" } else { "╚" }, fg)?
+    diagram_put(mut p, right, bottom, if p.ascii { "+" } else { "╝" }, fg)?
     for k in 0..label.lines.len() {
         let text = label.lines[k]
         let start = left + (right + 1 - left - std.text.str_width(text)) / 2
-        p.put(start - 1, k, " $text ", fg)?
+        diagram_put(mut p, start - 1, k, " $text ", fg)?
     }
 }
 
-priv fn seq_lanes(mut p: SeqPen, chart: SequenceDiagram, scene: SeqScene) fails { CanvasError } {
+priv fn seq_lanes(mut p: DiagramPen, chart: SequenceDiagram, scene: SeqScene) fails { CanvasError } {
     let layout = scene.layout
     let bottom = scene.view.bounds.height - 1
     for i in 0..chart.boxes.len() {
@@ -91,10 +66,10 @@ priv fn seq_lanes(mut p: SeqPen, chart: SequenceDiagram, scene: SeqScene) fails 
         let person = chart.people[i]
         seq_role(mut p, col, col.first - col.height, person.actor, false)?
         if col.first < col.stop {
-            p.rule(col.x, col.first, col.x, col.stop - 1, seq_vertical(p.ascii, false))?
+            diagram_rule(mut p, col.x, col.first, col.x, col.stop - 1, seq_vertical(p.ascii, false))?
         }
         if person.died.is_some() {
-            p.put(col.x, col.stop, if p.ascii { "X" } else { "╳" })?
+            diagram_put(mut p, col.x, col.stop, if p.ascii { "X" } else { "╳" })?
         } else {
             seq_role(mut p, col, layout.footer, person.actor, true)?
         }
@@ -104,15 +79,15 @@ priv fn seq_lanes(mut p: SeqPen, chart: SequenceDiagram, scene: SeqScene) fails 
 @derive(Copy)
 priv struct SeqActive { depth: u64 = 0, first: u64 = 0 }
 
-priv fn seq_highlight(mut p: SeqPen, col: SeqColumn, first: u64, stop: u64) fails { CanvasError } {
+priv fn seq_highlight(mut p: DiagramPen, col: SeqColumn, first: u64, stop: u64) fails { CanvasError } {
     let start = std.num.max(col.first, first)
     let end = std.num.min(col.stop, stop)
-    if start < end { p.rule(col.x, start, col.x, end - 1, seq_vertical(p.ascii, true))? }
+    if start < end { diagram_rule(mut p, col.x, start, col.x, end - 1, seq_vertical(p.ascii, true))? }
 }
 
 // A stack depth, not a toggle, lets the outer activation continue through
 // an inner return. The entire span is painted once, including both arrows.
-priv fn seq_activations(mut p: SeqPen, chart: SequenceDiagram, layout: SeqLayout) fails { CanvasError } {
+priv fn seq_activations(mut p: DiagramPen, chart: SequenceDiagram, layout: SeqLayout) fails { CanvasError } {
     let states = Vec.filled<SeqActive>(chart.people.len(), SeqActive {})
     for i in 0..chart.events.len() {
         let (id, change) = match chart.events[i].action {
@@ -136,7 +111,7 @@ priv fn seq_activations(mut p: SeqPen, chart: SequenceDiagram, layout: SeqLayout
 
 // Cross only lifelines that exist on this row. Save active intersections
 // before replacing the intervening cells with a horizontal stroke.
-priv fn seq_across(mut p: SeqPen, layout: SeqLayout, left: u64, right: u64, y: u64, dotted: bool,
+priv fn seq_across(mut p: DiagramPen, layout: SeqLayout, left: u64, right: u64, y: u64, dotted: bool,
                    fg: Colour = .Default) fails { CanvasError } {
     let crossings: Vec<(u64, bool)> = []
     for col in layout.columns {
@@ -144,25 +119,25 @@ priv fn seq_across(mut p: SeqPen, layout: SeqLayout, left: u64, right: u64, y: u
             crossings.push((col.x, p.heavy(col.x, y)))
         }
     }
-    p.rule(left + 1, y, right - 1, y, seq_horizontal(p.ascii, dotted), fg)?
+    diagram_rule(mut p, left + 1, y, right - 1, y, seq_horizontal(p.ascii, dotted), fg)?
     for (x, heavy) in crossings {
-        if heavy { p.put(x, y, if p.ascii { "!" } else { "╂" })? }
-        else { p.put(x, y, "┼")? }
+        if heavy { diagram_put(mut p, x, y, if p.ascii { "!" } else { "╂" })? }
+        else { diagram_put(mut p, x, y, "┼")? }
     }
     for x in layout.rails {
-        if x > left && x < right { p.put(x, y, if p.ascii { "+" } else { "╫" })? }
+        if x > left && x < right { diagram_put(mut p, x, y, if p.ascii { "+" } else { "╫" })? }
     }
 }
 
-priv fn seq_terminal(mut p: SeqPen, x: u64, y: u64, right: bool, head: SeqHead, circle: bool)
+priv fn seq_terminal(mut p: DiagramPen, x: u64, y: u64, right: bool, head: SeqHead, circle: bool)
     fails { CanvasError } {
-    if circle { p.put(x, y, if p.ascii { "o" } else { "○" })? }
+    if circle { diagram_put(mut p, x, y, if p.ascii { "o" } else { "○" })? }
     if head == .Open {
         if !circle {
             let mark = if p.heavy(x, y) {
                 if p.ascii { "!" } else if right { "┠" } else { "┨" }
             } else if right { "├" } else { "┤" }
-            p.put(x, y, mark)?
+            diagram_put(mut p, x, y, mark)?
         }
         return
     }
@@ -171,10 +146,10 @@ priv fn seq_terminal(mut p: SeqPen, x: u64, y: u64, right: bool, head: SeqHead, 
         .Async => if p.ascii { if right { "(" } else { ")" } } else if right { "◁" } else { "▷" },
         _ => if p.ascii { if right { "<" } else { ">" } } else if right { "◀" } else { "▶" },
     }
-    p.put(if right { x + 1 } else { x - 1 }, y, glyph)?
+    diagram_put(mut p, if right { x + 1 } else { x - 1 }, y, glyph)?
 }
 
-priv fn seq_message_ink(mut p: SeqPen, layout: SeqLayout, row: SeqRow, source: u64, target: u64,
+priv fn seq_message_ink(mut p: DiagramPen, layout: SeqLayout, row: SeqRow, source: u64, target: u64,
                         arrow: SeqArrow, created: bool) fails { CanvasError } {
     let x = layout.columns[source].x
     let to = layout.columns[target]
@@ -197,22 +172,22 @@ priv fn seq_message_ink(mut p: SeqPen, layout: SeqLayout, row: SeqRow, source: u
         let line = row.text.lines[k]
         let width = std.text.str_width(line)
         let start = start_x + (end_x - start_x - 1 - width) / 2
-        p.put(start, row.y + k, " $line ")?
+        diagram_put(mut p, start, row.y + k, " $line ")?
     }
     seq_across(mut p, layout, left, right, row.wire, arrow.dotted)?
     seq_terminal(mut p, x, row.wire, x < other, if arrow.both { .Arrow } else { .Open }, arrow.circle_from)?
     if source == target {
         seq_across(mut p, layout, left, right, row.last, arrow.dotted)?
-        p.put(right, row.wire, "┐")?
-        p.put(right, row.wire + 1, if arrow.dotted { if p.ascii { ":" } else { "┆" } } else { "│" })?
-        p.put(right, row.last, "┘")?
+        diagram_put(mut p, right, row.wire, "┐")?
+        diagram_put(mut p, right, row.wire + 1, if arrow.dotted { if p.ascii { ":" } else { "┆" } } else { "│" })?
+        diagram_put(mut p, right, row.last, "┘")?
         seq_terminal(mut p, x, row.last, true, arrow.head, arrow.circle_to)?
     } else if !created || !to.actor || arrow.head != .Open || arrow.circle_to {
         seq_terminal(mut p, other, row.wire, x > other, arrow.head, arrow.circle_to)?
     }
 }
 
-priv fn seq_note_ink(mut p: SeqPen, layout: SeqLayout, row: SeqRow, first: u64, last: u64,
+priv fn seq_note_ink(mut p: DiagramPen, layout: SeqLayout, row: SeqRow, first: u64, last: u64,
                      side: SeqSide, padding: u64) fails { CanvasError } {
     let center = layout.columns[first].x
     let width = row.text.width + 2 + 2 * padding
@@ -224,32 +199,32 @@ priv fn seq_note_ink(mut p: SeqPen, layout: SeqLayout, row: SeqRow, first: u64, 
     let right = if first == last { left + width - 1 } else { layout.columns[last].x + 2 }
     let bottom = row.y + row.text.lines.len() + 1
     let h = seq_horizontal(p.ascii, false)
-    p.rule(left, row.y, right, row.y, h)?
-    p.rule(left, bottom, right, bottom, h)?
-    p.rule(left, row.y, left, bottom, "│")?
-    p.rule(right, row.y, right, bottom, "│")?
-    p.put(left, row.y, if p.ascii { "+" } else { "╭" })?
-    p.put(right, row.y, if p.ascii { "+" } else { "╮" })?
-    p.put(left, bottom, if p.ascii { "+" } else { "╰" })?
-    p.put(right, bottom, if p.ascii { "+" } else { "╯" })?
+    diagram_rule(mut p, left, row.y, right, row.y, h)?
+    diagram_rule(mut p, left, bottom, right, bottom, h)?
+    diagram_rule(mut p, left, row.y, left, bottom, "│")?
+    diagram_rule(mut p, right, row.y, right, bottom, "│")?
+    diagram_put(mut p, left, row.y, if p.ascii { "+" } else { "╭" })?
+    diagram_put(mut p, right, row.y, if p.ascii { "+" } else { "╮" })?
+    diagram_put(mut p, left, bottom, if p.ascii { "+" } else { "╰" })?
+    diagram_put(mut p, right, bottom, if p.ascii { "+" } else { "╯" })?
     if side == .Over {
         for id in first..last + 1 {
             let col = layout.columns[id]
             if row.y >= col.first && row.y < col.stop {
-                p.put(col.x, row.y, "┴")?
-                p.put(col.x, bottom, "┬")?
+                diagram_put(mut p, col.x, row.y, "┴")?
+                diagram_put(mut p, col.x, bottom, "┬")?
             }
         }
     }
     for k in 0..row.text.lines.len() {
         let y = row.y + 1 + k
         let text = row.text.lines[k]
-        p.rule(left + 1, y, right - 1, y, " ")?
-        p.put(left + (right - left + 1 - std.text.str_width(text)) / 2, y, text)?
+        diagram_rule(mut p, left + 1, y, right - 1, y, " ")?
+        diagram_put(mut p, left + (right - left + 1 - std.text.str_width(text)) / 2, y, text)?
     }
 }
 
-priv fn seq_fragment(mut p: SeqPen, chart: SequenceDiagram, scene: SeqScene, index: u64) fails { CanvasError } {
+priv fn seq_fragment(mut p: DiagramPen, chart: SequenceDiagram, scene: SeqScene, index: u64) fails { CanvasError } {
     let layout = scene.layout
     let row = layout.rows[index]
     let (depth, branch, closing, fg) = match chart.events[index].action {
@@ -264,16 +239,16 @@ priv fn seq_fragment(mut p: SeqPen, chart: SequenceDiagram, scene: SeqScene, ind
     let left = depth * 2
     let right = scene.view.bounds.width - left - 1
     seq_across(mut p, layout, left, right, row.y, branch, fg)?
-    p.put(left, row.y, if closing { "└" } else if branch { "├" } else { "┌" }, fg)?
-    p.put(right, row.y, if closing { "┘" } else if branch { "┤" } else { "┐" }, fg)?
+    diagram_put(mut p, left, row.y, if closing { "└" } else if branch { "├" } else { "┌" }, fg)?
+    diagram_put(mut p, right, row.y, if closing { "┘" } else if branch { "┤" } else { "┐" }, fg)?
     for k in 0..row.text.lines.len() {
         let caption = row.text.lines[k]
-        p.put(left + 2, row.y + k, " $caption ", fg)?
+        diagram_put(mut p, left + 2, row.y + k, " $caption ", fg)?
     }
 }
 
 priv fn seq_paint(chart: SequenceDiagram, scene: SeqScene, opts: SequenceOptions) -> Grid fails { CanvasError } {
-    let p = SeqPen {
+    let p = DiagramPen {
         canvas: diagram_canvas(scene.view, chart.caption)?,
         left: scene.view.left, top: scene.view.top, ascii: opts.ascii
     }
@@ -287,7 +262,7 @@ priv fn seq_paint(chart: SequenceDiagram, scene: SeqScene, opts: SequenceOptions
             let bottom = scene.layout.rows[i].y
             if top < bottom {
                 for x in [depth * 2, scene.view.bounds.width - 2 * depth - 1] {
-                    p.rule(x, top, x, bottom - 1, "│", colour)?
+                    diagram_rule(mut p, x, top, x, bottom - 1, "│", colour)?
                 }
             }
         }

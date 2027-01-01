@@ -1,0 +1,20 @@
+---
+title: Library catalogue
+---
+erDiagram
+    AUTHOR["Author"] {
+        int id PK
+        string name
+    }
+    BOOK["Book"] {
+        int id PK
+        int author_id FK "lead author"
+        string title
+    }
+    COPY["Copy"] {
+        int book_id PK, FK
+        int number PK
+    }
+    AUTHOR ||--o{ BOOK : writes
+    BOOK ||--|{ COPY : has
+    BOOK |o..o{ BOOK : follows

@@ -154,7 +154,7 @@ Examples:
        gbolt     [--json-errors] COMMAND [OPTIONS]
 
   banner [TEXT]        Render a built-in or external font.
-  diagram [SOURCE]     Render a local Mermaid flowchart or sequence diagram.
+  diagram [SOURCE]     Render a Mermaid flowchart, sequence or ER diagram.
   draw [SCRIPT]        Draw on a canvas from a script or use --repl.
   fonts ACTION         List, inspect, preview, validate or install fonts.
   image [FILE]         Convert a local image or pipe to terminal art.

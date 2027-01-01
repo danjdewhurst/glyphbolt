@@ -1,0 +1,53 @@
+namespace glyphbolt
+
+pub const MAX_ENTITIES: u64 = 64
+pub const MAX_RELATIONSHIPS: u64 = 256
+pub const MAX_ENTITY_FIELDS: u64 = 1024
+
+/// The width is a target. Narrow layouts may reduce spacing or stack the
+/// tables. Keys, comments, relationship names and aliases stay intact.
+@derive(Copy)
+pub struct EntityOptions {
+    pub width: u64 = 80
+    pub spacing_x: u64 = 4
+    pub spacing_y: u64 = 2
+    pub padding: u64 = 1
+    pub ascii: bool = false
+    pub coordinates: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum Cardinality { One, ZeroOrOne, OneOrMore, ZeroOrMore }
+
+priv struct EntityField {
+    cells: [str; 4]
+}
+
+priv struct EntityTable {
+    name: str
+    fields: Vec<EntityField> = []
+    columns: [u64; 4] = [0, 0, 0, 0]
+}
+
+priv struct EntityLink {
+    from: u64
+    to: u64
+    left: Cardinality
+    right: Cardinality
+    identifying: bool
+    label: str
+}
+
+/// Parsed entity declarations and relationships in first-use order.
+pub struct EntityDiagram {
+    priv caption: str
+    priv line: u64
+    priv tables: Vec<EntityTable> = []
+    priv links: Vec<EntityLink> = []
+    priv fields: u64 = 0
+}
+
+pub fn EntityDiagram.title(chart: EntityDiagram) -> view str { chart.caption }
+pub fn EntityDiagram.entity_count(chart: EntityDiagram) -> u64 { chart.tables.len() }
+pub fn EntityDiagram.relationship_count(chart: EntityDiagram) -> u64 { chart.links.len() }
+pub fn EntityDiagram.attribute_count(chart: EntityDiagram) -> u64 { chart.fields }
