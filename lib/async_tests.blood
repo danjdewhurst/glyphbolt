@@ -1,16 +1,20 @@
 namespace glyphbolt
 
+// Exercise error propagation through an ordinary, explicitly typed caller.
+priv fn joined_render(input: str, options: Options) -> str
+    needs { std.tasks.Tasks } fails { RenderError } {
+    let text = ""
+    render_async(input, options) { move task =>
+        text = task.join()?
+    }
+    text
+}
+
 @tag("pool")
 test "scoped asynchronous renders propagate errors and preserve results" {
     provide { std.tasks.PoolTasks } {
-        let text = ""
-        render_async("Z", .{}) { move task =>
-            text = task.join()?
-        }
-        assert text == "Z\n"
-        render_async("Z", width: 0) { move task =>
-            assert task.join() is .Err(.InvalidSize)
-        }
+        assert joined_render("Z", .{})? == "Z\n"
+        assert (try joined_render("Z", width: 0)) is .Err(.InvalidSize)
     }
 }
 

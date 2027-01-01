@@ -137,7 +137,7 @@ assert cache.evict("keycaps")
 cache.clear()
 ```
 
-Keys are case-sensitive and use 1–255 bytes. A cache holds at most 32 fonts, 4 MiB of source data by input size and 262,144 decoded glyph and comment rows. It retains parsed fonts only. A failed batch leaves existing entries intact. Evict a key before reusing it. Lookups borrow the font for the render.
+Keys are case-sensitive and use 1–255 bytes. A cache holds at most 32 fonts, 4 MiB of source data by input size and 262,144 decoded glyph and comment rows. It retains parsed fonts only. Decoded fonts can use more memory than their source. A failed batch leaves existing entries intact. Errors identify the zero-based input index and distinguish the font, source and row limits. Evict a key before reusing it. Lookups borrow the font for the render.
 
 `render_async` has the same task interface for normal text and the built-in banner. Join the task or call `std.tasks.Task.cancel(move task)` inside the callback. A join returns the synchronous result or error. The task cannot escape its scope. Cancellation can still wait for CPU work to finish. A single short banner typically costs less to render synchronously. The CLI stays synchronous and does not create a cache or worker pool.
 

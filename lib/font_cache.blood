@@ -9,7 +9,9 @@ pub enum FontCacheError {
     InvalidName { index: u64 }
     Duplicate { index: u64 }
     InvalidFont { index: u64, error: FigError }
-    Limit
+    FontLimit { index: u64 }
+    SourceLimit { index: u64 }
+    RowLimit { index: u64 }
 }
 
 priv struct CachedFont {
@@ -41,7 +43,8 @@ priv fn cached_rows(font: FigFont) -> u64 {
 /// Add a complete batch or leave the cache unchanged. Names are case-sensitive
 /// keys of 1 to 255 bytes. Evict a key before replacing it. Indices start at zero.
 pub fn FontCache.preload(mut cache: FontCache, sources: [ArchivedFont]) fails { FontCacheError } {
-    if sources.len() > MAX_CACHED_FONTS - cache.len() { fail .Limit }
+    let available = MAX_CACHED_FONTS - cache.len()
+    if sources.len() > available { fail .FontLimit(available) }
     let added = 0u64
     errdefer {
         for item in sources[..added] { let _ = cache.evict(item.name) }
@@ -51,10 +54,10 @@ pub fn FontCache.preload(mut cache: FontCache, sources: [ArchivedFont]) fails { 
         if item.name.is_empty() || item.name.len() > 255 { fail .InvalidName(i) }
         if cache.fonts.contains(item.name) { fail .Duplicate(i) }
         let source_bytes = item.source.len()
-        if source_bytes > MAX_CACHED_SOURCE_BYTES - cache.bytes { fail .Limit }
+        if source_bytes > MAX_CACHED_SOURCE_BYTES - cache.bytes { fail .SourceLimit(i) }
         let font = parse_figfont(item.source) catch { error => fail .InvalidFont { index: i, error } }
         let rows = cached_rows(font)
-        if rows > MAX_CACHED_ROWS - cache.rows { fail .Limit }
+        if rows > MAX_CACHED_ROWS - cache.rows { fail .RowLimit(i) }
         cache.fonts.insert(item.name.clone(), CachedFont { font, source_bytes })
         cache.bytes += source_bytes
         cache.rows += rows
