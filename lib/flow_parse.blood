@@ -17,10 +17,6 @@ pub fn FlowDirection.parse(name: str) -> Option<FlowDirection> {
     }
 }
 
-priv fn flow_gap(src: str, mut at: u64) {
-    while at < src.len() && (src.byte(at) is ' ' | '\t') { at += 1 }
-}
-
 priv fn flow_name(src: str, mut at: u64, line: u64) -> str fails { DiagramError } {
     let start = at
     while at < src.len() {
@@ -32,57 +28,13 @@ priv fn flow_name(src: str, mut at: u64, line: u64) -> str fails { DiagramError 
     if start == at { fail diagram_error(line, .Node) }
     if at - start > 128 { fail diagram_error(line, .Limit) }
     let name = src[start..at].clone()
-    flow_gap(src, mut at)
+    diagram_gap(src, mut at)
     name
-}
-
-priv fn flow_text(raw: view str, line: u64, multiline: bool) -> FlowText fails { DiagramError } {
-    let s = std.text.trim_view(raw)
-    let quoted = s.starts_with("\"")
-    if quoted && (s.len() < 2 || !s.ends_with("\"")) { fail diagram_error(line, .Label) }
-    if s.len() > MAX_DIAGRAM_LABEL { fail diagram_error(line, .Limit) }
-    let start = if quoted { 1u64 } else { 0u64 }
-    let end = s.len() - start
-    let text = ""
-    let at = start
-    while at < end {
-        let b = s.byte(at)
-        if b == '\\' && at + 1 < end && (s.byte(at + 1) is 'n' | '"' | '\\') {
-            let escaped = s.byte(at + 1)
-            text.push(if escaped == 'n' { "\n" } else if escaped == '"' { "\"" } else { "\\" })
-            at += 2
-        } else if b == '<' && at + 4 <= end && std.bytes.eq_ignore_ascii_case(s, at, at + 3, "<br") {
-            let next = at + 3
-            flow_gap(s, mut next)
-            if next < end && s.byte(next) == '/' { next += 1 }
-            if next < end && s.byte(next) == '>' {
-                text.push("\n")
-                at = next + 1
-            } else {
-                text.push("<")
-                at += 1
-            }
-        } else {
-            if quoted && b == '"' { fail diagram_error(line, .Label) }
-            let len = if b < 128 { 1u64 } else { std.text.decode_char(s, at).len }
-            if b == '\t' { text.push(" ") } else { text.push(s[at..at + len]) }
-            at += len
-        }
-    }
-    let lines = text.split("\n")
-    if !multiline && lines.len() > 1 { fail diagram_error(line, .Label) }
-    if lines.len() > 32 { fail diagram_error(line, .Limit) }
-    let width = 0u64
-    for row in lines {
-        width = std.num.max(width, diagram_columns(row, line)?)
-    }
-    if width == 0 { fail diagram_error(line, .Label) }
-    FlowText { lines: move lines, width }
 }
 
 // Delimiters, comments and link operators in quoted labels are literal.
 priv fn flow_delimited(src: str, mut at: u64, close: str, line: u64, multiline: bool)
-    -> FlowText fails { DiagramError } {
+    -> DiagramText fails { DiagramError } {
     let start = at
     let quoted = false
     while at < src.len() {
@@ -93,9 +45,9 @@ priv fn flow_delimited(src: str, mut at: u64, close: str, line: u64, multiline: 
         }
         if b == '"' { quoted = !quoted }
         if !quoted && b == close.byte(0) && src[at..].starts_with(close) {
-            let result = flow_text(src[start..at], line, multiline)?
+            let result = diagram_text(src[start..at], line, multiline)?
             at += close.len()
-            flow_gap(src, mut at)
+            diagram_gap(src, mut at)
             return move result
         }
         at += 1
@@ -109,7 +61,7 @@ priv fn flow_id(mut parser: FlowParser, name: view str, line: u64) -> u64 fails 
     if parser.ids.get_cloned(name) is .Some(id) { return id }
     if parser.ids.len() >= MAX_FLOW_NODES { fail diagram_error(line, .Limit) }
     let id = parser.chart.items.len()
-    let label = flow_text(name, line, false)?
+    let label = diagram_text(name, line, false)?
     parser.chart.items.push(FlowItem { parent: parser.group, line, label: move label })
     parser.ids.insert(name.to_owned(), id)
     id
@@ -158,7 +110,7 @@ priv fn flow_endpoints(mut parser: FlowParser, src: str, mut at: u64, line: u64)
         if ids.len() > MAX_FLOW_NODES { fail diagram_error(line, .Limit) }
         if at == src.len() || src.byte(at) != '&' { return ids }
         at += 1
-        flow_gap(src, mut at)
+        diagram_gap(src, mut at)
     }
 }
 
@@ -189,7 +141,7 @@ priv fn flow_arrow(src: str, mut at: u64, line: u64) -> (FlowArrow, str) fails {
         let words = flow_delimited(src, mut at, stop, line, false)?
         label = words.lines[0].clone()
     } else { fail invalid }
-    flow_gap(src, mut at)
+    diagram_gap(src, mut at)
     if at < src.len() && src.byte(at) == '|' {
         if !label.is_empty() { fail invalid }
         at += 1
@@ -221,19 +173,6 @@ priv fn flow_chain(mut parser: FlowParser, src: str, line: u64) fails { DiagramE
     }
 }
 
-priv fn flow_colour(value: str) -> Option<Colour> {
-    if value.len() == 4 && value.starts_with("#") {
-        for i in 1..4 {
-            if !std.text.is_ascii_hexdigit(value.byte(i)) { return .None }
-        }
-        let r = value[1..2]
-        let g = value[2..3]
-        let b = value[3..4]
-        return parse_colour("#$r$r$g$g$b$b")
-    }
-    parse_colour(value)
-}
-
 priv fn flow_class(mut parser: FlowParser, src: str, line: u64, definition: bool) fails { DiagramError } {
     let invalid = diagram_error(line, .Class)
     let at = 0u64
@@ -248,7 +187,7 @@ priv fn flow_class(mut parser: FlowParser, src: str, line: u64, definition: bool
             let value = std.text.trim_view(field[colon + 1..])
             if name.is_empty() || value.is_empty() { fail invalid }
             // Only the label colour has a terminal equivalent.
-            if name == "color" { colour = flow_colour(value) ?? fail invalid }
+            if name == "color" { colour = diagram_colour(value) ?? fail invalid }
         }
         if parser.classes.len() >= MAX_FLOW_NODES { fail diagram_error(line, .Limit) }
         parser.classes.insert(move first, colour)
@@ -257,7 +196,7 @@ priv fn flow_class(mut parser: FlowParser, src: str, line: u64, definition: bool
     let ids = [flow_id(mut parser, first, line)?].to_vec()
     while at < src.len() && src.byte(at) == ',' {
         at += 1
-        flow_gap(src, mut at)
+        diagram_gap(src, mut at)
         let name = flow_name(src, mut at, line) ?? fail invalid
         ids.push(flow_id(mut parser, name, line)?)
     }
@@ -276,7 +215,7 @@ priv fn flow_group(mut parser: FlowParser, src: str, line: u64) fails { DiagramE
     }
     let open = if src.starts_with("\"") { src.len() } else { src.find("[") ?? src.len() }
     let label = if open == src.len() {
-        flow_text(src, line, false)?
+        diagram_text(src, line, false)?
     } else {
         let at = open + 1
         let text = flow_delimited(src, mut at, "]", line, false)?
@@ -349,10 +288,14 @@ priv fn flow_statements(mut parser: FlowParser, raw: str, line: u64) fails { Dia
 pub fn parse_flowchart(src: str) -> Flowchart fails { DiagramError } {
     let header = diagram_header(src)?
     if !(header.kind is .Flowchart) { fail diagram_error(header.line, .Unsupported) }
+    flow_body(src, header)?
+}
+
+priv fn flow_body(src: str, header: DiagramHeader) -> Flowchart fails { DiagramError } {
     let primary: FlowDirection = if header.declaration.is_empty() { .TB }
         else { FlowDirection.parse(header.declaration) ?? fail diagram_error(header.line, .Direction) }
     let parser = FlowParser { chart: Flowchart { caption: header.title.clone(), primary } }
-    parser.chart.items.push(FlowItem { parent: 0, line: header.line, shape: .Group, label: FlowText {} })
+    parser.chart.items.push(FlowItem { parent: 0, line: header.line, shape: .Group, label: DiagramText {} })
     let at = header.body
     let line = header.first_line
     while at < src.len() {

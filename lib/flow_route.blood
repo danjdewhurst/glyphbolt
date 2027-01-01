@@ -71,7 +71,7 @@ priv struct FlowPort {
     width: u64 = 0
 }
 
-priv fn flow_obstacles(mut board: FlowBoard, item: FlowItem, box: FlowBox) {
+priv fn flow_obstacles(mut board: FlowBoard, item: FlowItem, box: DiagramBox) {
     let group = item.shape is .Group
     let title = (box.width - item.label.width) / 2
     for y in 0..box.height {
@@ -159,13 +159,13 @@ priv fn flow_next(board: FlowBoard, i: u64, side: u8) -> u64 {
     }
 }
 
-priv fn flow_border(board: FlowBoard, box: FlowBox, side: u8) -> u64 {
+priv fn flow_border(board: FlowBoard, box: DiagramBox, side: u8) -> u64 {
     let x = box.x + match side { 1 => box.width - 1, 3 => 0, _ => box.width / 2 }
     let y = box.y + match side { 0 => 0, 2 => box.height - 1, _ => box.height / 2 }
     y * board.width + x
 }
 
-priv fn flow_port(board: FlowBoard, index: u64, box: FlowBox, other: FlowBox, side: u8, arrow: FlowArrow,
+priv fn flow_port(board: FlowBoard, index: u64, box: DiagramBox, other: DiagramBox, side: u8, arrow: FlowArrow,
                   width: u64, bundle: u64 = 0) -> Option<FlowPort> {
     let border = flow_border(board, box, side)
     let length = if side % 2 == 0 { box.width } else { box.height }
@@ -441,7 +441,7 @@ priv fn flow_spread(board: FlowBoard, mut port: FlowPort, width: u64) {
     }
 }
 
-priv fn flow_face(side: u8, choice: u8, from: FlowBox, to: FlowBox) -> u8 {
+priv fn flow_face(side: u8, choice: u8, from: DiagramBox, to: DiagramBox) -> u8 {
     if choice % 2 == 0 { return (side + choice) % 4 }
     let dx = (to.x + to.width / 2).to_i64() - (from.x + from.width / 2).to_i64()
     let dy = (to.y + to.height / 2).to_i64() - (from.y + from.height / 2).to_i64()

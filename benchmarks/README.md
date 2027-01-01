@@ -156,3 +156,12 @@ must match its own [flowchart.txt](flowchart.txt). The informational workload
 includes input, parsing, subgraph layout, labelled routing and file output.
 Run `blood bench -k bench_flowchart --samples 31` for the Unicode library
 render and plain encoding without process startup or file access.
+
+## Sequence v1
+
+Run `glyphbolt diagram --input examples/build.mmd --width 80 --ascii --no-colour`.
+Use the same [source](../examples/build.mmd) for each build and check its
+own [sequence.txt](sequence.txt). This informational workload includes
+file I/O, message numbering, activation tracking, nested branches and a note.
+Run `blood bench -k bench_sequence --samples 31` for the Unicode library
+render and plain encoding without startup or file access.

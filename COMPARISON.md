@@ -401,18 +401,20 @@ Glyphbolt detects graph, flowchart, sequence and entity relationship headers. Th
 
 | Feature | Glyphbolt | Mermaid |
 | --- | :---: | :---: |
-| Render Mermaid sequence diagrams | ✗ | ✓ |
-| Declare actors and participant aliases | ✗ | ✓ |
-| Group participants in labelled boxes | ✗ | ✓ |
-| Create and destroy participants during a sequence | ✗ | ✓ |
-| Highlight active lifelines, including nested activations | ✗ | ✓ |
-| Draw solid, dotted, crossed, asynchronous and bidirectional messages | ✗ | ✓ |
-| Draw central connections and self-messages | ✗ | ✓ |
-| Number messages automatically | ✗ | ✓ |
-| Place notes beside or across lifelines | ✗ | ✓ |
-| Nest loop and optional fragments | ✗ | ✓ |
-| Draw alternative and parallel branches | ✗ | ✓ |
-| Draw critical, option, break and rectangle fragments | ✗ | ✓ |
+| Render Mermaid sequence diagrams | ◐ | ✓ |
+| Declare actors and participant aliases | ✓ | ✓ |
+| Group participants in labelled boxes | ✓ | ✓ |
+| Create and destroy participants during a sequence | ✓ | ✓ |
+| Highlight active lifelines, including nested activations | ✓ | ✓ |
+| Draw solid, dotted, crossed, asynchronous and bidirectional messages | ✓ | ✓ |
+| Draw central connections and self-messages | ✓ | ✓ |
+| Number messages automatically | ✓ | ✓ |
+| Place notes beside or across lifelines | ✓ | ✓ |
+| Nest loop and optional fragments | ✓ | ✓ |
+| Draw alternative and parallel branches | ✓ | ✓ |
+| Draw critical, option, break and rectangle fragments | ✓ | ✓ |
+
+Glyphbolt renders a [local subset of sequence syntax](docs/diagrams.md#sequence-diagrams). It requires creation and destruction directives immediately before the affected message. It uses terminal colours for frame borders and ignores transparency.
 
 Nested activations use the same heavy lifeline at every depth. Stacked bars are not drawn.
 

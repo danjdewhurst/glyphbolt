@@ -113,7 +113,8 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 - [x] Detect flowchart, sequence and entity relationship headers. [235]
 - [ ] Extend [local Mermaid flowcharts](docs/diagrams.md#flowcharts) beyond single-line frontmatter titles and simple node borders. [236–237]
 - [x] Support layout direction, spacing, padding, width warnings, coordinates, routed labels, edge styles, grouped endpoints, class colours and subgraphs. [238–247]
-- [ ] Add sequence diagrams with actors, aliases, boxes, creation and destruction, nested activation highlighting, message variants, numbering, notes and nested control fragments. [248–259]
+- [ ] Extend the [local sequence diagram subset](docs/diagrams.md#sequence-diagrams) to cover more Mermaid syntax. [248]
+- [x] Add actors, aliases, boxes, creation and destruction, nested activation highlighting, message variants, numbering, notes and nested control fragments. [249–259]
 - [ ] Add entity relationships with all cardinality forms, relationship types, routed labels, attributes, keys, comments, aliases and self-links. [260–265]
 
 **Exit check.** Render one small and one crowded example per diagram family in ASCII and Unicode. Check label collisions, edge endpoints, lifeline state and width warnings. Return useful locations for syntax errors.

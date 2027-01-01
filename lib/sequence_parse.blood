@@ -1,0 +1,503 @@
+namespace glyphbolt
+
+@derive(Copy)
+priv struct SeqScope { block: SeqBlock, line: u64, start: u64 }
+
+@derive(Copy)
+priv struct SeqPending { person: u64, create: bool, line: u64 }
+
+priv struct SeqParser {
+    chart: SequenceDiagram
+    ids: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    active: Vec<u64> = []
+    box: Option<u64> = .None
+    scopes: Vec<SeqScope> = []
+    pending: Option<SeqPending> = .None
+    number: Option<u64> = .None
+    step: u64 = 1
+    statements: u64 = 0
+}
+
+priv fn seq_keyword(src: str, mut at: u64) -> str {
+    let word = script_word(src, mut at)
+    std.text.ascii_lower_str(word.to_owned())
+}
+
+priv fn seq_text(raw: view str, line: u64) -> DiagramText fails { DiagramError } {
+    let text = std.text.trim_view(raw)
+    if text.is_empty() { return DiagramText {} }
+    // A quoted phrase inside a sentence keeps its punctuation. Strip
+    // delimiters only when they surround the entire label.
+    let literal = text.byte(0) == '"' && seq_quote_end(text, 0, line, .Label)? < text.len()
+    diagram_text(text, line, true, literal)?
+}
+
+// Quoted participant IDs can contain arrow operators, "as", commas
+// and colons. Only scan for separators outside a complete quoted ID.
+priv fn seq_quote_end(src: view str, start: u64, line: u64, kind: DiagramProblem = .Participant)
+    -> u64 fails { DiagramError } {
+    let i = start + 1
+    while i < src.len() {
+        if src.byte(i) == '"' { return i + 1 }
+        if src.byte(i) == '\\' && i + 1 < src.len() && (src.byte(i + 1) is '\\' | '"') { i += 1 }
+        i += 1
+    }
+    fail diagram_error(line, kind)
+}
+
+priv fn seq_delimiter(src: view str, separator: u8, line: u64) -> u64 fails { DiagramError } {
+    let at = 0u64
+    while at < src.len() {
+        if src.byte(at) == separator { break }
+        if src.byte(at) == '"' { at = seq_quote_end(src, at, line)? }
+        else { at += 1 }
+    }
+    at
+}
+
+priv fn seq_name(raw: view str, line: u64) -> str fails { DiagramError } {
+    let s = std.text.trim_view(raw)
+    if s.len() > 128 { fail diagram_error(line, .Limit) }
+    if s.starts_with("\"") { return diagram_text(s, line, false)?.lines[0].clone() }
+    if s.is_empty() || s.byte(0) is '+' | '-' || s.ends_with("-") || s.contains("--") {
+        fail diagram_error(line, .Participant)
+    }
+    for i in 0..s.len() {
+        if s.byte(i) is ',' | ':' | '<' | '>' | '(' | ')' | '"' { fail diagram_error(line, .Participant) }
+    }
+    s.to_owned().replace("\t", " ")
+}
+
+priv fn seq_person(mut parser: SeqParser, raw: view str, line: u64) -> u64 fails { DiagramError } {
+    let name = seq_name(raw, line)?
+    if parser.ids.get_cloned(name) is .Some(id) {
+        if parser.chart.people[id].died.is_some() { fail diagram_error(line, .Lifetime) }
+        return id
+    }
+    let id = parser.chart.people.len()
+    if id >= MAX_SEQUENCE_PARTICIPANTS { fail diagram_error(line, .Limit) }
+    parser.chart.people.push(SeqPerson { name: diagram_text(raw, line, true)? })
+    parser.active.push(0)
+    parser.ids.insert(move name, id)
+    id
+}
+
+// Find the alias keyword before the next statement or comment. Quoted
+// IDs may themselves contain "as", semicolons or percent signs.
+priv fn seq_alias(raw: str, start: u64, line: u64) -> (u64, u64) fails { DiagramError } {
+    let at = start
+    while at < raw.len() {
+        let c = raw.byte(at)
+        if c == ';' || (c == '%' && at + 1 < raw.len() && raw.byte(at + 1) == '%') { break }
+        if c == '"' { at = seq_quote_end(raw, at, line)? }
+        else {
+            let word = at
+            while at < raw.len() && !(raw.byte(at) is ' ' | '\t' | ';') {
+                if raw.byte(at) == '%' && at + 1 < raw.len() && raw.byte(at + 1) == '%' { break }
+                at += 1
+            }
+            if std.bytes.eq_ignore_ascii_case(raw, word, at, "as") {
+                diagram_gap(raw, mut at)
+                return (word, at)
+            }
+        }
+        diagram_gap(raw, mut at)
+    }
+    (raw.len(), raw.len())
+}
+
+priv fn seq_declare(mut parser: SeqParser, raw: str, line: u64, actor: bool, create: bool)
+    fails { DiagramError } {
+    let (end, at) = seq_alias(raw, 0, line)?
+    if end < raw.len() && at == raw.len() { fail diagram_error(line, .Participant) }
+    let count = parser.chart.people.len()
+    let id = seq_person(mut parser, raw[..end], line)?
+    if create && id != count { fail diagram_error(line, .Lifetime) }
+    if parser.chart.people[id].declared || (parser.box.is_some() && id != count) {
+        fail diagram_error(line, .Participant)
+    }
+    if at < raw.len() { parser.chart.people[id].name = seq_text(raw[at..], line)? }
+    parser.chart.people[id].declared = true
+    parser.chart.people[id].actor = actor
+    if create {
+        parser.chart.people[id].born = .Some(parser.chart.events.len())
+        parser.pending = .Some(SeqPending { person: id, create, line })
+    }
+}
+
+priv fn seq_change(mut parser: SeqParser, id: u64, change: SeqChange, line: u64) fails { DiagramError } {
+    match change {
+        .Enter => {
+            if parser.active[id] >= MAX_SEQUENCE_DEPTH { fail diagram_error(line, .Limit) }
+            parser.active[id] += 1
+        },
+        .Leave => {
+            if parser.active[id] == 0 { fail diagram_error(line, .Activation) }
+            parser.active[id] -= 1
+        },
+        .None => {},
+    }
+}
+
+priv fn seq_numbering(mut parser: SeqParser, raw: str, line: u64) fails { DiagramError } {
+    if std.text.ascii_lower_str(raw) == "off" { parser.number = .None; return }
+    let at = 0u64
+    let invalid = diagram_error(line, .Numbering)
+    let start = if raw.is_empty() { 1u64 } else { std.num.parse_u64(script_word(raw, mut at)) ?? fail invalid }
+    let step = if at == raw.len() { 1u64 } else { std.num.parse_u64(script_word(raw, mut at)) ?? fail invalid }
+    if at != raw.len() || start > 999_999 || step == 0 || step > 999_999 { fail invalid }
+    parser.number = .Some(start)
+    parser.step = step
+}
+
+// A single -x could also be part of an ID. Prefer an unambiguous arrow
+// anywhere before the colon. Otherwise prefer a separated -x, then a split
+// matching known names. Reject a tie instead of inventing participants.
+priv fn seq_arrow(parser: SeqParser, src: str, line: u64) -> (u64, u64, SeqArrow) fails { DiagramError } {
+    let invalid = diagram_error(line, .Message)
+    let cross: Option<(u64, u64, SeqArrow)> = .None
+    let best = 0u64
+    let tied = false
+    let next = 0u64
+    while next < src.len() {
+        let i = next
+        if src.byte(i) == '"' { next = seq_quote_end(src, i, line)?; continue }
+        next += 1
+        if !(src.byte(i) is '<' | '-') { continue }
+        let arrow = SeqArrow {}
+        let at = i
+        if src[i..].starts_with("<<") { arrow.both = true; at += 2 }
+        if at >= src.len() || src.byte(at) != '-' { fail invalid }
+        at += 1
+        if at < src.len() && src.byte(at) == '-' { arrow.dotted = true; at += 1 }
+        if at == src.len() { fail invalid }
+        if src[at..].starts_with(">>") { at += 2 }
+        else {
+            if arrow.both { fail invalid }
+            arrow.head = match src.byte(at) {
+                '>' => .Open, 'x' => .Cross, ')' => .Async, _ => continue,
+            }
+            at += 1
+        }
+        let left = std.text.trim_end_view(src[..i])
+        let end = left.len()
+        if left.ends_with("()") { arrow.circle_from = true; end -= 2 }
+        diagram_gap(src, mut at)
+        if src[at..].starts_with("()") { arrow.circle_to = true; at += 2; diagram_gap(src, mut at) }
+        if at < src.len() && src.byte(at) is '+' | '-' {
+            arrow.change = if src.byte(at) == '+' { .Enter } else { .Leave }
+            at += 1
+        }
+        if arrow.head == .Cross && !arrow.dotted {
+            if end == 0 || at >= src.len() { continue }
+            let score = 0u64
+            if src.byte(i - 1) is ' ' | '\t' { score += 3 }
+            if src.byte(i + 2) is ' ' | '\t' { score += 3 }
+            let from = std.text.trim_end_view(src[..end])
+            let to = std.text.trim_start_view(src[at..])
+            if from.len() <= 128 && parser.ids.get_cloned(from).is_some() { score += 1 }
+            if to.len() <= 128 && parser.ids.get_cloned(to).is_some() { score += 1 }
+            if cross.is_none() || score > best {
+                cross = .Some((end, at, arrow))
+                best = score
+                tied = false
+            } else if score == best { tied = true }
+            continue
+        }
+        if end == 0 || at >= src.len() { fail invalid }
+        return (end, at, arrow)
+    }
+    if !tied && cross is .Some(found) {
+        // A known ID alone is a missing arrow. Require a separated -x
+        // before splitting that name into two different participants.
+        let whole = std.text.trim_end_view(src)
+        if best < 3 && whole.len() <= 128 && parser.ids.get_cloned(whole).is_some() { fail invalid }
+        return found
+    }
+    fail invalid
+}
+
+priv fn seq_message(mut parser: SeqParser, src: str, line: u64) fails { DiagramError } {
+    let colon = seq_delimiter(src, ':', line)?
+    if colon == src.len() { fail diagram_error(line, .Message) }
+    let (end, at, arrow) = seq_arrow(parser, src[..colon], line)?
+    let source = seq_person(mut parser, src[..end], line)?
+    let target = seq_person(mut parser, src[at..colon], line)?
+    if parser.pending is .Some(p) {
+        if p.create {
+            if source == target || target != p.person { fail diagram_error(p.line, .Lifetime) }
+        } else {
+            if source != p.person && target != p.person { fail diagram_error(p.line, .Lifetime) }
+            parser.chart.people[p.person].died = .Some(parser.chart.events.len())
+        }
+        parser.pending = .None
+    }
+    if arrow.change != .None {
+        let person = if arrow.change == .Enter { target } else { source }
+        seq_change(mut parser, person, arrow.change, line)?
+    }
+    let text = seq_text(src[colon + 1..], line)?
+    if parser.number is .Some(n) {
+        if text.lines.is_empty() { text.lines.push("$n.") }
+        else {
+            let first = text.lines[0]
+            text.lines[0] = "$n. $first"
+        }
+        text.width = std.num.max(text.width, std.text.str_width(text.lines[0]))
+        parser.number = .Some(n + parser.step)
+    }
+    let action = SeqAction.Message { source, target, arrow }
+    parser.chart.events.push(SeqEvent { line, action, text: move text })
+    parser.chart.messages += 1
+}
+
+priv fn seq_note(mut parser: SeqParser, raw: str, line: u64) fails { DiagramError } {
+    let invalid = diagram_error(line, .Note)
+    let colon = seq_delimiter(raw, ':', line)?
+    if colon == raw.len() { fail invalid }
+    let prefix = raw[..colon]
+    let at = 0u64
+    let side: SeqSide = match seq_keyword(prefix, mut at) {
+        "over" => .Over, "left" => .Left, "right" => .Right, _ => fail invalid,
+    }
+    if side != .Over && seq_keyword(prefix, mut at) != "of" { fail invalid }
+    let names = std.text.trim_view(prefix[at..])
+    let comma = seq_delimiter(names, ',', line)?
+    if comma == 0 || (side != .Over && comma < names.len()) { fail invalid }
+    let a = seq_person(mut parser, names[..comma], line)?
+    let b = if comma == names.len() { a } else { seq_person(mut parser, names[comma + 1..], line)? }
+    let text = seq_text(raw[colon + 1..], line)?
+    if text.lines.is_empty() { fail invalid }
+    let action = SeqAction.Note { first: std.num.min(a, b), last: std.num.max(a, b), side }
+    parser.chart.events.push(SeqEvent { line, action, text: move text })
+}
+
+// Named colours and RGB use the terminal foreground on the border. Alpha
+// has no terminal equivalent. Unrecognised names remain part of the title.
+priv fn seq_tint(raw: str) -> (Colour, u64) {
+    let at = 0u64
+    let word = script_word(raw, mut at)
+    if word == "transparent" { return (.Default, at) }
+    if diagram_colour(word) is .Some(c) { return (c, at) }
+    if raw.starts_with("rgb(") || raw.starts_with("rgba(") {
+        let end = raw.find(")") ?? return (.Default, 0)
+        let start = if raw.starts_with("rgb(") { 4u64 } else { 5u64 }
+        let rgb = raw[start..end].clone()
+        let parts = rgb.split(",")
+        if parts.len() != start - 1 { return (.Default, 0) }
+        let values = [0u8, 0, 0]
+        for i in 0..3 {
+            let n = std.num.parse_u64(std.text.trim_view(parts[i])) ?? return (.Default, 0)
+            if n > 255 { return (.Default, 0) }
+            values[i] = n.to_u8()
+        }
+        return (.Rgb { r: values[0], g: values[1], b: values[2] }, end + 1)
+    }
+    (.Default, 0)
+}
+
+priv fn seq_heading(tag: str, raw: str, line: u64) -> DiagramText fails { DiagramError } {
+    let text = seq_text(raw, line)?
+    if text.lines.is_empty() { return diagram_text(tag, line, false)? }
+    let label = text.lines[0]
+    text.lines[0] = "$tag $label"
+    text.width = std.num.max(text.width, std.text.str_width(text.lines[0]))
+    text
+}
+
+priv fn seq_start(mut parser: SeqParser, word: str, raw: str, line: u64) fails { DiagramError } {
+    let block: SeqBlock = match word {
+        "loop" => .Loop, "opt" => .Opt, "alt" => .Alt, "par" => .Par,
+        "critical" => .Critical, "break" => .Break, _ => .Rect,
+    }
+    let depth = parser.scopes.len()
+    if depth >= MAX_SEQUENCE_DEPTH { fail diagram_error(line, .Limit) }
+    let (colour, start) = if block == .Rect { seq_tint(raw) } else { (Colour.Default, 0u64) }
+    let text = seq_heading(word, raw[start..], line)?
+    let action = SeqAction.Start { depth, colour }
+    parser.scopes.push(SeqScope { block, line, start: parser.chart.events.len() })
+    parser.chart.events.push(SeqEvent { line, action, text: move text })
+    parser.chart.depth = std.num.max(parser.chart.depth, depth + 1)
+}
+
+priv fn seq_branch(mut parser: SeqParser, word: str, raw: str, line: u64) fails { DiagramError } {
+    if parser.scopes.is_empty() { fail diagram_error(line, .Fragment) }
+    let depth = parser.scopes.len() - 1
+    let required: SeqBlock = match word { "else" => .Alt, "and" => .Par, _ => .Critical }
+    if parser.scopes[depth].block != required { fail diagram_error(line, .Fragment) }
+    let text = seq_heading(word, raw, line)?
+    let action = SeqAction.Branch { depth }
+    parser.chart.events.push(SeqEvent { line, action, text: move text })
+}
+
+priv fn seq_end(mut parser: SeqParser, line: u64) fails { DiagramError } {
+    if parser.box is .Some(i) {
+        let count = parser.chart.people.len()
+        if parser.chart.boxes[i].first == count { fail diagram_error(line, .ParticipantBox) }
+        parser.chart.boxes[i].last = count - 1
+        parser.box = .None
+        return
+    }
+    let scope = parser.scopes.pop() ?? fail diagram_error(line, .Fragment)
+    let action = SeqAction.End { depth: parser.scopes.len(), start: scope.start }
+    parser.chart.events.push(SeqEvent { line, action })
+}
+
+priv fn seq_statement(mut parser: SeqParser, src: str, line: u64) fails { DiagramError } {
+    if src.is_empty() { return }
+    parser.statements += 1
+    if parser.statements > 8192 { fail diagram_error(line, .Limit) }
+    let at = 0u64
+    let word = seq_keyword(src, mut at)
+    let rest = src[at..]
+    if parser.box.is_some() && !(word is "participant" | "actor" | "end") {
+        fail diagram_error(line, .ParticipantBox)
+    }
+    if parser.pending is .Some(p) {
+        if !src.contains(":") { fail diagram_error(p.line, .Lifetime) }
+        seq_message(mut parser, src, line)?
+    } else {
+        match word {
+            "participant" | "actor" => seq_declare(mut parser, rest, line, word == "actor", false)?,
+            "box" => {
+                if !parser.scopes.is_empty() { fail diagram_error(line, .ParticipantBox) }
+                let (colour, skip) = seq_tint(rest)
+                let label = seq_text(rest[skip..], line)?
+                parser.box = .Some(parser.chart.boxes.len())
+                parser.chart.boxes.push(SeqBox { first: parser.chart.people.len(), line, label: move label, colour })
+            },
+            "create" => {
+                let kind = seq_keyword(src, mut at)
+                if !(kind is "participant" | "actor") { fail diagram_error(line, .Participant) }
+                seq_declare(mut parser, src[at..], line, kind == "actor", true)?
+            },
+            "destroy" => {
+                let name = seq_name(rest, line)?
+                let id = parser.ids.get_cloned(name) ?? fail diagram_error(line, .Lifetime)
+                if parser.chart.people[id].died.is_some() { fail diagram_error(line, .Lifetime) }
+                parser.pending = .Some(SeqPending { person: id, create: false, line })
+            },
+            "activate" | "deactivate" => {
+                let person = seq_person(mut parser, rest, line)?
+                let change: SeqChange = if word == "activate" { .Enter } else { .Leave }
+                seq_change(mut parser, person, change, line)?
+                let action = SeqAction.Toggle { person, change }
+                parser.chart.events.push(SeqEvent { line, action })
+            },
+            "autonumber" => seq_numbering(mut parser, rest, line)?,
+            "note" => seq_note(mut parser, rest, line)?,
+            "loop" | "opt" | "alt" | "par" | "critical" | "break" | "rect" =>
+                seq_start(mut parser, word, rest, line)?,
+            "else" | "and" | "option" => seq_branch(mut parser, word, rest, line)?,
+            "end" => {
+                if !rest.is_empty() { fail diagram_error(line, .Fragment) }
+                seq_end(mut parser, line)?
+            },
+            _ => seq_message(mut parser, src, line)?,
+        }
+    }
+    if parser.chart.events.len() > MAX_SEQUENCE_EVENTS { fail diagram_error(line, .Limit) }
+}
+
+// A heading starts after its keyword and optional tint. Unlike a
+// participant declaration, it does not need an arrow or a colon.
+priv fn seq_label_start(raw: str, start: u64, line: u64, pending: bool) -> u64 fails { DiagramError } {
+    // The statement after create or destroy must be a message, even
+    // when its sender has the same name as a declaration keyword.
+    if pending { return raw.len() }
+    let at = start
+    diagram_gap(raw, mut at)
+    let word = at
+    while at < raw.len() && std.text.is_ascii_alpha(raw.byte(at)) { at += 1 }
+    if at == raw.len() || !(raw.byte(at) is ' ' | '\t') { return raw.len() }
+    let tag = std.text.ascii_lower_str(raw[word..at].clone())
+    diagram_gap(raw, mut at)
+    match tag {
+        "actor" | "participant" | "create" => {
+            let (_, name) = seq_alias(raw, at, line)?
+            name
+        },
+        "loop" | "opt" | "alt" | "par" | "critical" | "break" | "else" | "and" | "option" => at,
+        "box" | "rect" => {
+            let end = at
+            while end < raw.len() && raw.byte(end) != ';' { end += 1 }
+            let (_, skip) = seq_tint(raw[at..end])
+            at += skip
+            diagram_gap(raw, mut at)
+            at
+        },
+        _ => raw.len(),
+    }
+}
+
+priv fn seq_statements(mut parser: SeqParser, raw: str, line: u64) fails { DiagramError } {
+    diagram_check(raw, line)?
+    let at = 0u64
+    let start = 0u64
+    let label = seq_label_start(raw, start, line, parser.pending.is_some())?
+    while at < raw.len() {
+        let b = raw.byte(at)
+        if b == '\\' && at + 1 < raw.len() && raw.byte(at + 1) is '\\' | '"' {
+            at += 2
+            continue
+        }
+        // A quote in free text, such as 5" screen, must not hide a
+        // later message or the comment delimiter. IDs may be quoted
+        // on either side of the arrow, before the first unquoted colon.
+        if b == ':' && label == raw.len() {
+            label = at + 1
+            diagram_gap(raw, mut label)
+        }
+        if b == '"' && (at == label || (at < label &&
+            (at == start || raw.byte(at - 1) is ' ' | '\t' | ',' | '>' | ')' | 'x' | '+' | '-'))) {
+            let kind: DiagramProblem = if at == label { .Label } else { .Participant }
+            let end = seq_quote_end(raw, at, line, kind)?
+            // Do not consume a subsequent statement or comment when an
+            // opening quote is only closed inside that later statement.
+            if at == label && (raw[at..end].contains(";") || raw[at..end].contains("%%")) {
+                let next = end
+                diagram_gap(raw, mut next)
+                if next < raw.len() && raw.byte(next) != ';' && !raw[next..].starts_with("%%") {
+                    fail diagram_error(line, .Label)
+                }
+            }
+            at = end
+            continue
+        }
+        if b == '%' && at + 1 < raw.len() && raw.byte(at + 1) == '%' { break }
+        if b == ';' {
+            seq_statement(mut parser, std.text.trim_view(raw[start..at]), line)?
+            start = at + 1
+            label = seq_label_start(raw, start, line, parser.pending.is_some())?
+        }
+        at += 1
+    }
+    seq_statement(mut parser, std.text.trim_view(raw[start..at]), line)?
+}
+
+/// Parse one local Mermaid sequence. The creation or destruction directive
+/// must immediately precede its message. Branch keywords must match the
+/// innermost open fragment. All errors use physical source line numbers.
+pub fn parse_sequence(src: str) -> SequenceDiagram fails { DiagramError } {
+    let header = diagram_header(src)?
+    if header.kind != .Sequence { fail diagram_error(header.line, .Sequence) }
+    seq_body(src, header)?
+}
+
+priv fn seq_body(src: str, header: DiagramHeader) -> SequenceDiagram fails { DiagramError } {
+    if !header.declaration.is_empty() { fail diagram_error(header.line, .Sequence) }
+    let parser = SeqParser { chart: SequenceDiagram { line: header.line, caption: header.title.clone() } }
+    let at = header.body
+    let line = header.first_line
+    while at < src.len() {
+        let start = at
+        let end = std.bytes.next_line(src, mut at)
+        seq_statements(mut parser, src[start..end], line)?
+        line += 1
+    }
+    if parser.pending is .Some(p) { fail diagram_error(p.line, .Lifetime) }
+    if parser.box is .Some(i) { fail diagram_error(parser.chart.boxes[i].line, .ParticipantBox) }
+    if !parser.scopes.is_empty() { fail diagram_error(parser.scopes[parser.scopes.len() - 1].line, .Fragment) }
+    if parser.chart.people.is_empty() { fail diagram_error(header.line, .Sequence) }
+    move parser.chart
+}

@@ -18,6 +18,7 @@ pub struct DiagramOutput {
 pub enum DiagramProblem {
     Header, Frontmatter, Unsupported, Control, Direction, Node, Edge, Label,
     Class, Subgraph, FrameNode, Empty, Options, Route, Limit,
+    Sequence, Participant, ParticipantBox, Lifetime, Activation, Message, Numbering, Note, Fragment
 }
 
 /// Physical source line, starting at one. Diagnostics never echo input.
@@ -26,9 +27,9 @@ pub struct DiagramError { pub line: u64, pub kind: DiagramProblem }
 
 pub fn DiagramError.message(error: DiagramError) -> str {
     match error.kind {
-        .Header => "Start with a Mermaid graph or flowchart header.",
+        .Header => "Start with graph, flowchart or sequenceDiagram.",
         .Frontmatter => "Use a single-line title and matching frontmatter delimiters.",
-        .Unsupported => "This diagram type is not supported. Use graph or flowchart.",
+        .Unsupported => "This diagram type is not supported. Use graph, flowchart or sequenceDiagram.",
         .Control => "Control characters are not allowed in diagrams.",
         .Direction => "Use LR, RL, TD, TB or BT for the flowchart direction.",
         .Node => "Expected a node ID and an optional bracketed label.",
@@ -40,7 +41,16 @@ pub fn DiagramError.message(error: DiagramError) -> str {
         .Empty => "Add at least one node to the flowchart.",
         .Options => "Use width 1-4096, spacing 1-64 and padding 0-16.",
         .Route => "Could not route this edge. Increase padding or spacing, or simplify the diagram.",
-        .Limit => "Diagram exceeds an input, graph, layout or work limit.",
+        .Limit => "Diagram exceeds an input, layout or work limit.",
+        .Sequence => "Start with sequenceDiagram and include at least one participant.",
+        .Participant => "Use a participant or actor name and an optional alias after as.",
+        .ParticipantBox => "Group participant declarations inside a box and close it with end.",
+        .Lifetime => "Create before the first incoming message and destroy before the last message.",
+        .Activation => "Deactivate only an active participant. A minus on a message ends the sender activation.",
+        .Message => "Use sender->>receiver: label. Put spaces around -x if it also occurs in a name.",
+        .Numbering => "Use autonumber, autonumber START STEP with a positive step, or autonumber off.",
+        .Note => "Place a note left of, right of or over named participants and add a colon.",
+        .Fragment => "Check the fragment type, its branch keyword and its closing end.",
     }
 }
 
@@ -172,4 +182,20 @@ priv fn diagram_header(src: str) -> DiagramHeader fails { DiagramError } {
 /// Identify the declared family without evaluating the diagram body.
 pub fn detect_diagram(src: str) -> DiagramKind fails { DiagramError } {
     diagram_header(src)?.kind
+}
+
+/// A parsed local diagram. Use the family-specific options for each render.
+pub enum Diagram {
+    Flowchart(Flowchart),
+    Sequence(SequenceDiagram),
+}
+
+/// Detect and parse once. Recognised headers without a renderer fail here.
+pub fn parse_diagram(src: str) -> Diagram fails { DiagramError } {
+    let header = diagram_header(src)?
+    match header.kind {
+        .Flowchart => .Flowchart(flow_body(src, header)?),
+        .Sequence => .Sequence(seq_body(src, header)?),
+        .EntityRelationship => fail diagram_error(header.line, .Unsupported),
+    }
 }

@@ -11,8 +11,8 @@ class SkillTests(unittest.TestCase):
     def test_recipes(self):
         skill = Path("skills/glyphbolt/SKILL.md").read_text()
         recipes = re.findall(r"^```sh\n(.*?)^```$", skill, re.M | re.S)
-        self.assertEqual(len(recipes), 5)
-        banner, image, braille, colour, diagram = map(self.render, recipes)
+        self.assertEqual(len(recipes), 6)
+        banner, image, braille, colour, flowchart, sequence = map(self.render, recipes)
         self.assertEqual(banner, Path("benchmarks/banner.txt").read_bytes())
         self.assertEqual(image, Path("benchmarks/image.txt").read_bytes())
         self.assertRegex(braille.decode(), r"[\u2801-\u28ff]")
@@ -20,7 +20,8 @@ class SkillTests(unittest.TestCase):
         self.assertLessEqual(max(map(len, braille.decode().splitlines())), 40)
         self.assertIn(b"\x1b[38;2;", colour)
         self.assertRegex(colour.decode(), "[▀▄]")
-        self.assertEqual(diagram, Path("benchmarks/flowchart.txt").read_bytes())
+        self.assertEqual(flowchart, Path("benchmarks/flowchart.txt").read_bytes())
+        self.assertEqual(sequence, Path("benchmarks/sequence.txt").read_bytes())
 
     def render(self, recipe):
         name, *args = shlex.split(recipe)

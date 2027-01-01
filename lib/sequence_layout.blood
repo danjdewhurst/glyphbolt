@@ -1,0 +1,276 @@
+namespace glyphbolt
+
+priv struct SeqColumn {
+    name: DiagramText
+    width: u64
+    height: u64
+    actor: bool
+    bound_left: bool = false
+    bound_right: bool = false
+    // Room at each side includes notes and loops on this lane.
+    left: u64
+    right: u64
+    x: u64 = 0
+    first: u64 = 0
+    stop: u64 = 0
+}
+
+priv struct SeqRow {
+    text: DiagramText
+    y: u64
+    wire: u64
+    last: u64
+}
+
+@derive(Copy)
+priv struct SeqGap { first: u64, last: u64, distance: u64 }
+
+priv struct SeqLayout {
+    columns: Vec<SeqColumn> = []
+    boxes: Vec<DiagramText> = []
+    rows: Vec<SeqRow> = []
+    gaps: Vec<SeqGap> = []
+    rails: Vec<u64> = []
+    body: u64 = 0
+    footer: u64 = 0
+    foot_height: u64 = 0
+    minimum: u64 = 0
+}
+
+priv struct SeqScene { layout: SeqLayout, view: DiagramView }
+
+priv fn seq_room(total: u64, used: u64) -> u64 {
+    if total > used { total - used } else { 0 }
+}
+
+// Reuse the text renderer for word and grapheme boundaries. Four columns
+// leave room for wide glyphs even when the entire chart cannot fit.
+priv fn seq_fit(text: DiagramText, limit: u64, line: u64) -> DiagramText fails { DiagramError } {
+    let width = std.num.max(4, limit)
+    if text.width <= width { return text.clone() }
+    // Preserve short aliases and words even when several lanes cannot
+    // fit. A numbered first word reads better with its counter attached.
+    for row in text.lines {
+        let words = row.split(" ")
+        for word in words {
+            let n = std.text.str_width(word)
+            if n <= 12 { width = std.num.max(width, n) }
+        }
+        if words.len() > 1 && words[0].ends_with(".") {
+            let first = std.text.str_width(words[0]) + 1 + std.text.str_width(words[1])
+            if first <= 14 { width = std.num.max(width, first) }
+        }
+    }
+    if text.width <= width { return text.clone() }
+    let input = std.text.join(text.lines, "\n")
+    let wrapped = render(input, .{ width }) ?? fail diagram_error(line, .Limit)
+    let result = DiagramText {}
+    let at = 0u64
+    while at < wrapped.len() {
+        let start = at
+        let end = std.bytes.next_line(wrapped, mut at)
+        let row = wrapped[start..end]
+        result.width = std.num.max(result.width, std.text.str_width(row))
+        result.lines.push(row.clone())
+    }
+    result
+}
+
+priv fn seq_columns(chart: SequenceDiagram, opts: SequenceOptions, lane: u64)
+    -> SeqLayout fails { DiagramError } {
+    let layout = SeqLayout {}
+    let padding = 2 + opts.padding * 2
+    let label_width = seq_room(lane, padding + 1)
+    for person in chart.people {
+        let name = seq_fit(person.name, label_width, chart.line)?
+        let width = std.num.max(3, name.width + padding)
+        let height = name.lines.len() + (if person.actor { 3u64 } else { 2u64 })
+        if person.born.is_none() { layout.body = std.num.max(layout.body, height) }
+        if person.died.is_none() { layout.foot_height = std.num.max(layout.foot_height, name.lines.len() + 2) }
+        // An actor who leaves has no footer box. Count the visible figure
+        // and name, so invisible footer padding cannot trigger a warning.
+        let extent = if person.actor && person.died.is_some() { std.num.max(3, name.width) } else { width }
+        layout.columns.push(SeqColumn {
+            name: move name, width, height, actor: person.actor, left: extent / 2, right: (extent - 1) / 2
+        })
+    }
+    let last = layout.columns.len() - 1
+    layout.columns[0].bound_left = true
+    layout.columns[last].bound_right = true
+    let band = 0u64
+    for box in chart.boxes {
+        layout.columns[box.first].bound_left = true
+        layout.columns[box.last].bound_right = true
+        if box.first > 0 { layout.columns[box.first - 1].bound_right = true }
+        if box.last < last { layout.columns[box.last + 1].bound_left = true }
+        let label = seq_fit(box.label, seq_room(lane * (box.last - box.first + 1), 4), box.line)?
+        band = std.num.max(band, std.num.max(1, label.lines.len()) + 1)
+        if box.first == box.last {
+            let i = box.first
+            layout.columns[i].left = std.num.max(layout.columns[i].left, label.width / 2)
+            layout.columns[i].right = std.num.max(layout.columns[i].right, label.width / 2)
+        }
+        layout.boxes.push(move label)
+    }
+    layout.body += band
+    layout
+}
+
+// Notes and self-messages can borrow the space below neighbouring
+// headers, but must not run through another lifeline or a group boundary.
+priv fn seq_reserve(mut layout: SeqLayout, id: u64, left: bool, size: u64) {
+    let col = layout.columns[id]
+    if left && col.bound_left { layout.columns[id].left = std.num.max(col.left, size) }
+    else if !left && col.bound_right { layout.columns[id].right = std.num.max(col.right, size) }
+    else {
+        let first = if left { id - 1 } else { id }
+        layout.gaps.push(SeqGap { first, last: first + 1, distance: size + 2 })
+    }
+}
+
+priv fn seq_note_gap(mut layout: SeqLayout, first: u64, last: u64, side: SeqSide, width: u64) {
+    if side != .Over {
+        seq_reserve(mut layout, first, side == .Left, width + 1)
+    } else if first == last {
+        seq_reserve(mut layout, first, true, width / 2)
+        seq_reserve(mut layout, first, false, (width - 1) / 2)
+    } else {
+        seq_reserve(mut layout, first, true, 2)
+        seq_reserve(mut layout, last, false, 2)
+        layout.gaps.push(SeqGap { first, last, distance: seq_room(width, 5) })
+    }
+}
+
+// Allocate event rows in source order. Lifetimes are half-open intervals in
+// display rows. Creation draws a new header on its incoming message. Death
+// reserves one extra row for a cross, with no lifeline underneath it.
+priv fn seq_rows(chart: SequenceDiagram, mut layout: SeqLayout, opts: SequenceOptions,
+                 lane: u64, inner: u64, compact: bool) fails { DiagramError } {
+    let count = layout.columns.len()
+    let ends = layout.columns[0].left + layout.columns[count - 1].right + 1
+    let step = seq_room(inner, ends) / std.num.max(1, count - 1)
+    let cursor = layout.body + 1
+    for col in mut layout.columns { col.first = layout.body }
+    for i in 0..chart.events.len() {
+        let event = chart.events[i]
+        let y = cursor
+        let wire = y
+        let last = y
+        let text = DiagramText {}
+        let gap = 0u64
+        match event.action {
+            .Message { source, target, .. } => {
+                let a = std.num.min(source, target)
+                let b = std.num.max(source, target)
+                let birth = chart.people[target].born == .Some(i)
+                let half = if !birth { 0u64 } else if source < target {
+                    layout.columns[target].width / 2
+                } else { (layout.columns[target].width - 1) / 2 }
+                let available = if a == b { lane } else { step * (b - a) }
+                let cap = if compact { seq_room(available, half + 3) } else { MAX_WIDTH }
+                text = seq_fit(event.text, cap, event.line)?
+                cursor += text.lines.len()
+                if a == b {
+                    seq_reserve(mut layout, a, false, std.num.max(4, text.width + 3))
+                } else {
+                    layout.gaps.push(SeqGap { first: a, last: b, distance: half + std.num.max(4, text.width + 3) })
+                }
+                if birth {
+                    let col = layout.columns[target]
+                    let rise = if chart.people[target].actor { 3u64 } else { 1u64 }
+                    // Set the message immediately above its wire. The new
+                    // participant's header can share these rows beside it.
+                    let anchor = rise + col.name.lines.len() / 2
+                    wire = y + std.num.max(text.lines.len(), anchor)
+                    last = wire
+                    y = wire - text.lines.len()
+                    cursor = wire - anchor + col.height
+                    layout.columns[target].first = cursor
+                } else {
+                    wire = cursor
+                    last = wire + (if a == b { 2u64 } else { 0u64 })
+                    cursor = last + 1
+                }
+                if chart.people[source].died == .Some(i) {
+                    layout.columns[source].stop = cursor
+                    cursor += 1
+                } else if chart.people[target].died == .Some(i) {
+                    layout.columns[target].stop = cursor
+                    cursor += 1
+                }
+                gap = opts.spacing_y
+            },
+            .Note { first, last: end, side } => {
+                let padding = 2 + 2 * opts.padding
+                let extent = if first == end { lane } else { step * (end - first) + 5 }
+                let cap = if compact { seq_room(extent, padding + 2) } else { MAX_WIDTH }
+                text = seq_fit(event.text, cap, event.line)?
+                seq_note_gap(mut layout, first, end, side, text.width + padding)
+                cursor += text.lines.len() + 2
+                gap = opts.spacing_y
+            },
+            .Start { depth, .. } | .Branch { depth } => {
+                let cap = if compact { seq_room(opts.width, 4 * depth + 6) } else { MAX_WIDTH }
+                text = seq_fit(event.text, cap, event.line)?
+                cursor += text.lines.len()
+                layout.minimum = std.num.max(layout.minimum, 4 * depth + text.width + 6)
+            },
+            .End { .. } | .Toggle { .. } => { cursor += 1 },
+        }
+        layout.rows.push(SeqRow { text: move text, y, wire, last })
+        if i + 1 < chart.events.len() { cursor += gap }
+        if cursor > MAX_HEIGHT { fail diagram_error(event.line, .Limit) }
+    }
+    layout.footer = if layout.foot_height == 0 { cursor } else { cursor + 1 }
+    for col in mut layout.columns {
+        if col.stop == 0 { col.stop = layout.footer }
+    }
+}
+
+// Each gap constrains two ordered columns. By the time a column is placed,
+// all constraints ending there already have a fixed left endpoint.
+priv fn seq_positions(chart: SequenceDiagram, mut layout: SeqLayout, gap: u64) -> u64 {
+    for i in 0..chart.boxes.len() {
+        let box = chart.boxes[i]
+        layout.columns[box.first].left += 2
+        layout.columns[box.last].right += 2
+        if box.first != box.last {
+            let sides = layout.columns[box.first].left + layout.columns[box.last].right
+            let distance = seq_room(layout.boxes[i].width + 3, sides)
+            layout.gaps.push(SeqGap { first: box.first, last: box.last, distance })
+        }
+    }
+    let edge = 2 * chart.depth
+    let right = edge
+    for k in 0..layout.columns.len() {
+        let x = right + layout.columns[k].left
+        if k > 0 { x += gap }
+        for span in layout.gaps {
+            if span.last == k { x = std.num.max(x, layout.columns[span.first].x + span.distance) }
+        }
+        layout.columns[k].x = x
+        right = x + layout.columns[k].right + 1
+    }
+    let natural = right + edge
+    let width = std.num.max(natural, layout.minimum)
+    for col in mut layout.columns { col.x += (width - natural) / 2 }
+    for box in chart.boxes {
+        let a = layout.columns[box.first]
+        let b = layout.columns[box.last]
+        layout.rails.push(a.x - a.left)
+        layout.rails.push(b.x + b.right)
+    }
+    width
+}
+
+priv fn seq_scene(chart: SequenceDiagram, opts: SequenceOptions, compact: bool)
+    -> SeqScene fails { DiagramError } {
+    let inside = seq_room(opts.width, 4 * chart.depth + (if opts.coordinates { 4u64 } else { 0u64 }))
+    let lane = if compact { inside / chart.people.len() } else { MAX_WIDTH }
+    let layout = seq_columns(chart, opts, lane)?
+    seq_rows(chart, mut layout, opts, lane, inside, compact)?
+    let width = seq_positions(chart, mut layout, if compact { 1 } else { opts.spacing_x })
+    let height = layout.footer + layout.foot_height + (if chart.boxes.is_empty() { 0u64 } else { 2u64 })
+    let view = diagram_view(DiagramBox { width, height }, chart.caption, opts.coordinates, chart.line)?
+    SeqScene { layout: move layout, view }
+}
