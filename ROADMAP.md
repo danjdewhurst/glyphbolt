@@ -15,18 +15,21 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 - [ ] Pin the Blood toolchain. Create the library and the `glyphbolt` command with `gbolt` as its shorthand. Add build, type, lint and test checks for a clean checkout.
 - [ ] Define a character grid with display widths, styles and explicit bounds. Read files and stdin, expand tabs, wrap text and position text and canvas independently. Support automatic terminal sizing, explicit dimensions and ignoring terminal size. [149–155]
 - [ ] Separate terminal detection from rendering. Support plain ASCII, no colour, forced 256 colours and safe parsing of input colours. Keep other terminal controls out of user content. [156–159]
-- [ ] Document options, defaults and exit codes in built-in help. Send artwork to stdout and diagnostics to stderr. Offer structured errors, non-interactive options and generated shell completions. [176]
+- [ ] Document options, defaults, short examples and exit codes in built-in help. Send artwork to stdout and diagnostics to stderr. Offer structured errors, non-interactive options and generated shell completions. [176]
 
 **Exit check.** Run both command names with a terminal, a pipe and closed stdin. Compare output bytes for fixed inputs. Verify invalid input exits promptly, a closed pipe stops work and redirected output contains no unsolicited controls.
 
 ## 2. Ship the first banner workflow
 
-- [ ] Start with a redistributable font and a plain text renderer. Parse external FIGlet and TOIlet fonts, including ZIP files. List, inspect, preview, validate and install fonts and packs. Bound decompression and reject unsafe paths. [1–9]
-- [ ] Support in-memory fonts, cache preload and eviction, and synchronous and asynchronous rendering. [10–11, 13]
-- [ ] Implement horizontal and vertical fitting, kerning, smushing rules and bitmasks, hardblanks, direction, alignment, width and word or character wrapping. Handle paragraph joining, control files, legacy encodings, blank lines and named or RGB colours. [14–28]
-- [ ] Let users save text and ANSI directly. Protect existing files and make overwrite behaviour explicit. [125–126]
+- [ ] Bundle a redistributable font. Render plain ASCII banners with a column limit and word or character wrapping. Save output directly without overwriting an existing file unless explicitly requested. [1, 21–22]
 
-**Exit check.** Compare fixed-font output with reference banners at narrow, exact-fit and wide widths. Cover right-to-left text, malformed fonts and cache resets. Generate the README banner unattended. Record startup time and peak memory for the release build.
+**First release candidate.** After milestone 1 and the step above, pipe text into both commands without a terminal. Verify that each saved banner matches stdout, fits within 80 columns and contains no escape codes. Check that a second run protects the original file. The remaining font work can ship later.
+
+- [ ] Parse external FIGlet and TOIlet fonts, including ZIP files. List, inspect, preview, validate and install fonts and packs. Bound decompression and reject unsafe paths. [2–9]
+- [ ] Support in-memory fonts, cache preload and eviction, and synchronous and asynchronous rendering. [10–11, 13]
+- [ ] Implement horizontal and vertical fitting, kerning, smushing rules and bitmasks, hardblanks, direction and alignment. Handle paragraph joining, control files, legacy encodings, blank lines and named or RGB colours. [14–20, 23–28]
+
+**Exit check.** Compare fixed-font output with reference banners at narrow, exact-fit and wide widths. Cover right-to-left text, malformed fonts, pack installation, cache resets, control files and legacy encodings. Generate the README banner unattended. Record startup time and peak memory for the release build.
 
 ## 3. Add filters and programmable drawing
 
@@ -44,8 +47,9 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 - [ ] Add ordered, error diffusion and noise dithering with grain and intensity controls. Implement outlines, hysteresis, brightness and contrast, histogram stretching, inversion and flips. [87–96]
 - [ ] Add plain, greyscale, ANSI, indexed and RGB output. Configure foregrounds, backgrounds, tinted palettes, cell sampling, quantisation and transparency. [97–106]
 - [ ] Size by width, height or both. Support stretching, cell aspect ratios, centring, grids, linked labels, margins and frames. [107–116]
+- [ ] Reuse the banner file writer to save converted images directly as plain text or ANSI. [125–126]
 
-**Exit check.** Decode a valid and a truncated sample for each format. Compare library and CLI output for a gradient, a transparent logo and a rotated photograph. Inspect edges and proportions at 40, 80 and 160 columns. Measure conversion time and peak memory at equal output dimensions.
+**Exit check.** Compare both saved formats with the corresponding output streams. Verify a watched file refreshes after replacement. Test a valid and a truncated sample per codec on a supported build and a clear error when that codec is unavailable. Keep a format open until a supported build passes. Compare library and CLI output for a gradient, a transparent logo and a rotated photograph. Inspect edges and proportions at 40, 80 and 160 columns. Measure conversion time and peak memory at equal output dimensions.
 
 ## 5. Support terminal graphics and file exports
 
@@ -58,7 +62,7 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 ## 6. Build deterministic animation and playback
 
 - [ ] Use a controllable clock and a library frame iterator. Add waypoints, curves, easing, scenes, symbol and colour changes, callbacks, fade backgrounds and configurable gradients. [160–161, 179–183]
-- [ ] Animate arbitrary text. Set frame rate, seed, continuous or bounded playback, snapshots, inline or alternate screen, random selection filters, repeat count, canvas reuse, final hold and trailing newline behaviour. Default unattended playback to a finite run. [162–173, 187]
+- [ ] Animate arbitrary text. Set frame rate, seed, continuous or bounded playback, snapshots, inline or alternate screen, final hold and trailing newline behaviour. Default unattended playback to a finite run. [162–168, 172–173, 187]
 - [ ] Play GIF, APNG, AVIF, JPEG XL and WebP. Composite partial frames, honour disposal and loop metadata, select still frames, override speed and run slideshows. [117–124]
 - [ ] Record, replay and shuffle frame recordings. Export animated GIF and WebP with consistent timing. [184–186]
 
@@ -66,11 +70,11 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 
 ## 7. Deliver the effect catalogue and simulations
 
-- [ ] Add the interactive picker, text editing, frame stepping, opt-in plugins and generated effect flags. Let agents select and configure effects without entering the editor. [174–175, 177–178]
+- [ ] Register wipe and slide first. Add random selection with inclusion and exclusion lists, repeat counts and canvas reuse. Add the interactive picker, text editing, frame stepping, opt-in plugins and generated effect flags. Let agents select and configure effects without entering the editor. [169–171, 174–175, 177–178]
 - [ ] Build the pulsing BLOOD banner, stretching drips, droplets, splash ripples and filling pool. Simulate fire with diffusion, cooling, glow, drifting sparks, keyboard controls and live resizing. [188–195]
-- [ ] Implement the [37 named effects](README.md#effect-names) in small batches. Start with wipe and slide, then cover every remaining name, including randomsequence. Give each effect a deterministic preview. [196–232]
+- [ ] Implement the [37 named effects](README.md#effect-names) in small batches. Include the initial wipe and slide effects in this count. Give each effect a deterministic preview. [196–232]
 
-**Exit check.** Compare the registered names with the full baseline list. Run each effect headlessly with a frame limit and inspect first, middle and final frames. Test resize, cancellation and invalid plugin configuration.
+**Exit check.** Compare the registered names with the full baseline list. Run each effect headlessly with a frame limit and inspect first, middle and final frames. Check filtered selection, repeat counts and canvas reuse. Test resize, cancellation and invalid plugin configuration.
 
 ## 8. Render Mermaid diagrams locally
 
