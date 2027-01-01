@@ -22,6 +22,8 @@ priv fn xwd_header(depth: u32, bits: u32, order: u32, stride: u32) -> Vec<u8> {
 
 test "XWD TrueColor handles byte order, row padding and RGB565 masks" {
     let le = xwd_header(24, 32, 0, 8)
+    // The header's byte count, not a terminator, locates the raster.
+    le[101] = 0x1b
     le.push_bytes(b"\x00\x00\xff\x00\x00\xff\x00\xaa")
     let be = xwd_header(24, 24, 1, 8)
     be.push_bytes(b"\xff\x00\x00\x00\xff\x00\xcc\xdd")

@@ -67,7 +67,6 @@ priv fn exr_window(data: [u8]) -> (u64, u64, i64) fails { ImageError } {
     if right < left || bottom < top { fail .Invalid }
     let width = (right - left + 1).to_u64()
     let height = (bottom - top + 1).to_u64()
-    check_image_size(width, height)?
     (width, height, top)
 }
 
@@ -110,6 +109,9 @@ priv fn exr_header(data: [u8]) -> ExrHeader fails { ImageError } {
                 if kind != "box2i" || size != 16 { fail .Invalid }
                 let (width, height, top) = exr_window(value)?
                 if name == "dataWindow" {
+                    // A small crop can have a much larger logical display.
+                    // Only the data window sizes the raster and row buffers.
+                    check_image_size(width, height)?
                     header.width = width
                     header.height = height
                     header.top = top

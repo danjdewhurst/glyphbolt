@@ -36,6 +36,9 @@ test "ICO takes the largest PNG and checks all directory bounds" {
     let got = decode_image(data)?
     assert got.width == 2 && got.height == 1
     assert got.rgba.view_of().eq(src.pixels.view_of())
+    data[9] = 255
+    data[25] = 255
+    assert decode_image(data)?.rgba.view_of().eq(got.rgba.view_of())
     for i in 0..data.len() { assert (try decode_image(data[..i])) is .Err(_) }
     data[22] = 3
     assert (try decode_image(data)) is .Err(.Invalid)

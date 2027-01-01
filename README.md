@@ -194,10 +194,10 @@ cmp "$tmp/ridge.txt" benchmarks/image.txt
 | --- | --- |
 | PGM and Farbfeld | Plain P2 or binary P5 greyscale with maximum value 1–65535. Farbfeld uses straight RGBA16. Both convert to 8-bit channels. |
 | XWD | X11 version 7 ZPixmap without an X offset. TrueColor with 8, 16, 24 or 32 bits per pixel, or an 8-bit indexed image. |
-| DDS | Top level of one 2D texture. Masked RGB(A), BC1, BC2 and BC3, including DX10 RGBA8, BGRA8, BGRX8 and BC1–3 UNORM or sRGB. Declared mip levels must fit the file. |
+| DDS | Top level of one 2D texture. Masked RGB(A), BC1, BC2 and BC3, including DX10 RGBA8, BGRA8, BGRX8 and BC1–3 UNORM or sRGB. Declared mip levels must fit the file. No BC4–7, cubemaps, volumes or arrays. |
 | ICO | Largest icon by area, then highest declared bit depth. PNG or uncompressed 1, 4, 8, 16, 24 or 32-bit Windows bitmap with a transparency mask. |
-| Radiance HDR | RGBE, flat or run-length encoded. All scan directions. No XYZE or exposure adjustment. |
-| OpenEXR | Version 2 single-part scanlines with contiguous chunks in increasing or decreasing Y order. Uncompressed, RLE, ZIPS or ZIP. Full-resolution RGB or Y with optional alpha. HALF, FLOAT and normalised UINT channels. No tiles, extra channels or deep data. |
+| Radiance HDR | RGBE, flat or run-length encoded. All scan directions. Uses the midpoint of each [Radiance quantisation interval](https://github.com/NREL/Radiance/blob/master/src/common/color.c). Very bright saturated colours can wash out. No XYZE or exposure adjustment. |
+| OpenEXR | Version 2 single-part scanlines with contiguous chunks in increasing or decreasing Y order. Uncompressed, RLE, ZIPS or ZIP. Full-resolution RGB or Y with optional alpha. HALF, FLOAT and normalised UINT channels. No tiles, extra channels, deep data, PIZ, PXR24, B44 or DWA. |
 
 HDR and OpenEXR assume linear sRGB, clip to the unit range and convert to sRGB bytes. OpenEXR returns the data window with straight alpha. It allows at most 4,096 attributes and 4,096 chunks. Each compressed ZIP stream allows eight DEFLATE blocks plus one per full 4 KiB of decoded data.
 
@@ -401,9 +401,9 @@ TOIlet can crop all four margins and apply a border. The pyfiglet option strips 
 | Apply JPEG EXIF orientation to local files | ✓ | ✓ | ✗ | ✓ | ✓ | ✗ |
 | Live refresh when input file changes | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | TGA input | ✓ | ◐ | ✗ | ✓ | ◐ | ◐ |
-| OpenEXR and Radiance HDR input | ✓ | ◐ | ✗ | ✓ | ✗ | ✗ |
+| OpenEXR and Radiance HDR input | ◐ | ◐ | ✗ | ✓ | ✗ | ✗ |
 | Farbfeld input | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
-| DDS and ICO input | ✓ | ◐ | ✗ | ✓ | ✗ | ✗ |
+| DDS and ICO input | ◐ | ◐ | ✗ | ✓ | ✗ | ✗ |
 
 - Glyphbolt combines the Blood 0.0.30 image package with local decoders. See [formats and limits](#converting-images) and [supported image profiles](#supported-image-profiles).
 - Chafa can use optional codecs. Its macOS ImageIO fallback accounts for the ◐ marks above. ImageIO decoded sample files for each of those formats on macOS 26.7.3, including 16-bit PGM. Other system versions may differ.

@@ -96,6 +96,8 @@ priv fn hdr_header(data: [u8], mut at: u64) -> str fails { ImageError } {
         if at == data.len() { fail .Invalid }
         let start = at
         let stop = std.bytes.next_line(data, mut at)
+        // A format line without a following resolution is incomplete.
+        if at == data.len() { fail .Invalid }
         lines += 1
         if at > 65_536 || lines > MAX_IMAGE_CHUNKS { fail .Limit }
         if start == stop { break }
@@ -106,7 +108,7 @@ priv fn hdr_header(data: [u8], mut at: u64) -> str fails { ImageError } {
             found = true
         }
     }
-    if !found || at == data.len() { fail .Invalid }
+    if !found { fail .Invalid }
     let start = at
     let stop = std.bytes.next_line(data, mut at)
     if stop - start > 128 { fail .Limit }

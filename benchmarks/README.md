@@ -107,3 +107,8 @@ The stored and rotated cases decode the same 1280×720 JPEG with an EXIF
 quarter turn. The square case exercises in-place rotation at 1024×1024.
 Each measures decoding from memory, including any rotation. Image generation,
 encoding, terminal sampling and output are outside the timer.
+
+Run `blood bench -k bench_scanlines --samples 31` for the 640×352 Radiance
+RGBE and OpenEXR ZIP decoders. Both expand a uniform grey raster and convert
+linear light to sRGB. The test checks that every output byte matches. The
+inputs are highly compressible and exclude file I/O and terminal output.

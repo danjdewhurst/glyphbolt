@@ -74,7 +74,8 @@ priv fn decode_ico(data: [u8]) -> PixelImage fails { ImageError } {
     let score = 0u64
     for i in 0..count {
         let at = 6 + i * 16
-        if data[at + 3] != 0 || std.bytes.load_u16_le(data, at + 4) > 1 { fail .Invalid }
+        // The reserved directory byte does not describe the payload.
+        if std.bytes.load_u16_le(data, at + 4) > 1 { fail .Invalid }
         let size = std.bytes.load_u32_le(data, at + 8).to_u64()
         let start = std.bytes.load_u32_le(data, at + 12).to_u64()
         if size == 0 || start < directory || start + size > data.len() { fail .Invalid }

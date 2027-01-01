@@ -62,11 +62,13 @@ class ImageCLI(unittest.TestCase):
             self.assertLessEqual(flags, set(re.findall(rb"--[a-z-]+", run("./gbolt", "completions", shell).stdout)))
 
     def test_independent_encoders_and_first_frame_or_page(self):
-        # Original MIT fixtures from ImageMagick. The lossy WebP and LZW
-        # TIFF each show white first, then black.
+        # Original MIT fixtures encoded outside the Blood library. The
+        # lossy WebP and LZW TIFF each show white first, then black.
         letter = b"######\n#.....\n####..\n#.....\n"
         for name, expected in (
             ("f-progressive.jpg", letter), ("f.bmp", letter), ("f.qoi", letter),
+            ("f-bc1.dds", letter), ("f-zip.exr", letter), ("f.ff", letter),
+            ("f.hdr", letter), ("f.ico", letter), ("f.xwd", letter),
             ("two.webp", b"######\n" * 6), ("double.tif", b"######\n" * 3),
         ):
             with self.subTest(name=name):

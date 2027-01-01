@@ -51,3 +51,54 @@ test "EXIF benchmark input rotates clockwise and retains stored pixels on reques
     assert shown.width == 16 && shown.height == 32
     assert shown.rgba[..4].eq(raw.rgba[1920..1924])
 }
+
+// Two compact 640×352 inputs that exercise scanline expansion and linear
+// light conversion. Both are uniform grey and round to the same sRGB byte.
+priv fn bench_hdr_source() -> Vec<u8> {
+    let data: Vec<u8> = []
+    data.push_bytes(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 352 +X 640\n")
+    for _ in 0..352 {
+        data.push_bytes(b"\x02\x02\x02\x80")
+        // Eight runs of 80 per plane. All RGBE components are 128.
+        for _ in 0..32 { data.push_bytes(b"\xd0\x80") }
+    }
+    move data
+}
+
+priv fn bench_exr_source() -> Vec<u8> {
+    let data = exr_test_header(640, 352, [("Y", 1u32)], 3)
+    // HALF 0.5 is 0x3800. After byte shuffling the plane changes once.
+    let differences = Vec.filled<u8>(640 * 16 * 2, 128)
+    differences[0] = 0
+    differences[640 * 16] += 0x38
+    let payload = std.compress.deflate.deflate_zlib(differences)
+    let start = data.len() + 22 * 8
+    for i in 0u64..22 { data.push_u64_le(start + i * (8 + payload.len())) }
+    for i in 0u32..22 { exr_test_block(mut data, i * 16, payload) }
+    move data
+}
+
+priv fn bench_scanlines(mut b: std.perf.Bencher, data: [u8]) -> u64 {
+    let total = 0u64
+    while b.step() {
+        let pixels = decode_image(data) ?? return 0
+        total += pixels.rgba.len().black_box()
+    }
+    total
+}
+
+pub fn bench_scanlines_hdr(mut b: std.perf.Bencher) -> u64 {
+    bench_scanlines(mut b, bench_hdr_source())
+}
+
+pub fn bench_scanlines_exr_zip(mut b: std.perf.Bencher) -> u64 {
+    bench_scanlines(mut b, bench_exr_source())
+}
+
+@tag("stress")
+test "HDR and EXR benchmark inputs expand to matching grey rasters" {
+    let hdr = decode_image(bench_hdr_source())?
+    let exr = decode_image(bench_exr_source())?
+    assert hdr.width == 640 && hdr.height == 352 && hdr.rgba[..4].eq(b"\xbc\xbc\xbc\xff")
+    assert hdr.rgba.view_of().eq(exr.rgba.view_of())
+}

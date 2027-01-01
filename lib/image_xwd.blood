@@ -5,7 +5,7 @@ namespace glyphbolt
 priv fn decode_xwd(data: [u8]) -> PixelImage fails { ImageError } {
     if data.len() < 100 { fail .Invalid }
     let header = std.bytes.load_u32_be(data, 0).to_u64()
-    if header < 100 || header > data.len() || (header > 100 && data[header - 1] != 0) { fail .Invalid }
+    if header < 100 || header > data.len() { fail .Invalid }
     if std.bytes.load_u32_be(data, 8) != 2 || std.bytes.load_u32_be(data, 24) != 0 { fail .Unsupported }
     let width = std.bytes.load_u32_be(data, 16).to_u64()
     let height = std.bytes.load_u32_be(data, 20).to_u64()
