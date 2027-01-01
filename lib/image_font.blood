@@ -114,6 +114,14 @@ pub fn ImageShapes.from_truetype(data: [u8], characters: str) -> ImageShapes fai
     let metrics = face.metrics()
     let height = metrics.ascent - metrics.descent
     if height <= 0 { fail .Invalid }
+    // USE_MY_METRICS can redirect left_side_bearing to a component.
+    // Pair the stored bounds with the same glyph's own hmtx bearing,
+    // including any accent extending to the left of the base letter.
+    let .Some(hhea) = face.table_bytes(text.font.Tag.from_bytes(b"hhea")) else { fail .Invalid }
+    let .Some(hmtx) = face.table_bytes(text.font.Tag.from_bytes(b"hmtx")) else { fail .Invalid }
+    if hhea.len() < 36 { fail .Invalid }
+    let advances = std.bytes.load_u16_be(hhea, 34).to_u64()
+    if advances == 0 || advances > face.glyph_count().to_u64() { fail .Invalid }
     let sink = MaskSink { ascent: metrics.ascent.to_f64(), sy: 64.0 / height.to_f64() }
     let scratch = text.font.Scratch.new()
     let set = ImageShapes {}
@@ -125,7 +133,11 @@ pub fn ImageShapes.from_truetype(data: [u8], characters: str) -> ImageShapes fai
         let bounds = face.glyph_bounds(id) catch { e => fail shape_font_error(e) }
         let mask = 0u32
         if bounds is .Some(box) {
-            sink.origin = box.x_min.to_f64() - face.left_side_bearing(id).to_f64()
+            // Advances stop after numberOfHMetrics. Bearings continue.
+            let index = id.to_u32().to_u64()
+            let offset = 2 * (index + std.num.min(index + 1, advances))
+            if offset + 2 > hmtx.len() { fail .Invalid }
+            sink.origin = box.x_min.to_f64() - std.bytes.load_i16_be(hmtx, offset).to_f64()
             sink.sx = 32.0 / width.to_f64()
             face.outline_into(id, mut scratch, mut sink) catch { e => fail shape_font_error(e) }
             if sink.remaining == 0 { fail .Limit }

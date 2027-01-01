@@ -119,7 +119,7 @@ in another build.
 The **TrueType v1** CLI workload runs the image guide's
 [test font example](../docs/images.md#shape-matching-and-repeated-text)
 with `--no-colour` for a [64×16 result](truetype.txt). It includes parsing
-the 964-byte font, rasterising the selected outlines and matching shapes.
+the 1,008-byte font, rasterising the selected outlines and matching shapes.
 Compare builds only when both the font and PNG match. For a library client
 that reuses the masks, measure `ImageShapes.from_truetype` separately from
 `PixelImage.to_grid`.

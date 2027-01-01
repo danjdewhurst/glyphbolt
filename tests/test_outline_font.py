@@ -13,6 +13,8 @@ from test_render import NAMES, run
 # Original MIT test face, 512-unit advance, ascent 768 and descent -256.
 # Glyphs include an off-centre stroke with a positive side bearing (I),
 # a counter (O), a quadratic arch (A) and a reflected composite (J).
+# Ŕ inherits R's advance but its accent reaches further left. Its bearing
+# is in the trailing array after the last full horizontal metric.
 FONT = Path("tests/images/shapes.ttf")
 
 
@@ -40,14 +42,14 @@ class OutlineFontTests(unittest.TestCase):
             pos = 20 + 16 * i
             offset, = struct.unpack_from(">I", face, pos)
             struct.pack_into(">I", face, pos, offset + len(header))
-        image = stencils([0xff660000, 0x3111c444, 0xf1111117])
+        image = stencils([0xff660000, 0x3111c444, 0xf1111117, 0x8888b999])
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "shapes.ttc"
             path.write_bytes(header + face)
             for font in (FONT, path):
-                p = run("./gbolt", "image", "--width", "3", "--font", font,
-                        "--glyphs", " .ABILJORTcé", data=image)
-                self.assertEqual((p.returncode, p.stderr, p.stdout), (0, b"", "Acé\n".encode()))
+                p = run("./gbolt", "image", "--width", "4", "--font", font,
+                        "--glyphs", " .ABILJORTcéŔ", data=image)
+                self.assertEqual((p.returncode, p.stderr, p.stdout), (0, b"", "AcéŔ\n".encode()))
 
     def test_bad_fonts_and_input_aliases(self):
         image = stencils([0xf1111111])
