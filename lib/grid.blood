@@ -123,6 +123,25 @@ priv fn visible_end(row: Row, mode: ColourMode) -> (u64, u64) {
     (count, end)
 }
 
+// A row restores the default style before another image or a line break.
+priv fn write_row(mut out: str, row: Row, left: u64, mode: ColourMode, quantisation: Quantisation) {
+    let active = Style {}
+    let (count, end) = visible_end(row, mode)
+    if count == 0 { return }
+    std.text.push_pad_start(mut out, "", left + row.left, std.text.Char(32))
+    for i in 0..count {
+        let run: view Run = row.runs[i]
+        let next = terminal_style(run.style, mode, quantisation)
+        if active != next {
+            change_style(mut out, active, next, mode)
+            active = next
+        }
+        if i + 1 == count { out.push(run.text[..end]) }
+        else { out.push(run.text) }
+    }
+    change_style(mut out, active, Style {}, mode)
+}
+
 /// A viewport positions the canvas without clipping it or filling the rest of the screen.
 /// ANSI uses 16 theme colours. Indexed RGB keeps the xterm cube and grey
 /// ramp. DIN99d selects the nearest fixed colour by perceptual distance.
@@ -130,22 +149,7 @@ pub fn Grid.to_text(grid: Grid, mode: ColourMode, quantisation: Quantisation = .
     let out = ""
     for _ in 0..grid.above + grid.top { out.push("\n") }
     for row in grid.rows {
-        let active = Style {}
-        let (count, end) = visible_end(row, mode)
-        if count > 0 {
-            std.text.push_pad_start(mut out, "", grid.left + row.left, std.text.Char(32))
-            for i in 0..count {
-                let run: view Run = row.runs[i]
-                let next = terminal_style(run.style, mode, quantisation)
-                if active != next {
-                    change_style(mut out, active, next, mode)
-                    active = next
-                }
-                if i + 1 == count { out.push(run.text[..end]) }
-                else { out.push(run.text) }
-            }
-            change_style(mut out, active, Style {}, mode)
-        }
+        write_row(mut out, row, grid.left, mode, quantisation)
         out.push("\n")
     }
     for _ in grid.top + grid.rows.len()..grid.lines { out.push("\n") }

@@ -115,7 +115,7 @@ priv fn hdr_header(data: [u8], mut at: u64) -> str fails { ImageError } {
     std.text.from_utf8_slice(data[start..stop]) catch { _ => fail .Invalid }
 }
 
-priv fn decode_hdr(data: [u8]) -> PixelImage fails { ImageError } {
+priv fn decode_hdr(data: [u8], max_pixels: u64) -> PixelImage fails { ImageError } {
     let at = 0u64
     let resolution = hdr_header(data, mut at)?
     let fields = resolution.split_whitespace()
@@ -130,7 +130,7 @@ priv fn decode_hdr(data: [u8]) -> PixelImage fails { ImageError } {
     let length = std.num.parse_u64(fields[3]) catch { _ => fail .Invalid }
     let width = if vertical { lines } else { length }
     let height = if vertical { length } else { lines }
-    check_image_size(width, height)?
+    check_image_size(width, height, max_pixels)?
     if data.len() - at < 4 * lines { fail .Invalid }
     let row = Vec.filled<u8>(length * 4, 0)
     let rgba = Vec.filled<u8>(width * height * 4, 0)

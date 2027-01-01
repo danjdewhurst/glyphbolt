@@ -2,14 +2,14 @@ namespace glyphbolt
 
 // X11 v7 always records its header and colour entries in network order.
 // The image has its own byte order. Ignore the untrusted window name.
-priv fn decode_xwd(data: [u8]) -> PixelImage fails { ImageError } {
+priv fn decode_xwd(data: [u8], max_pixels: u64) -> PixelImage fails { ImageError } {
     if data.len() < 100 { fail .Invalid }
     let header = std.bytes.load_u32_be(data, 0).to_u64()
     if header < 100 || header > data.len() { fail .Invalid }
     if std.bytes.load_u32_be(data, 8) != 2 || std.bytes.load_u32_be(data, 24) != 0 { fail .Unsupported }
     let width = std.bytes.load_u32_be(data, 16).to_u64()
     let height = std.bytes.load_u32_be(data, 20).to_u64()
-    check_image_size(width, height)?
+    check_image_size(width, height, max_pixels)?
     let depth = std.bytes.load_u32_be(data, 12)
     let order = std.bytes.load_u32_be(data, 28)
     let pad = std.bytes.load_u32_be(data, 40).to_u64()

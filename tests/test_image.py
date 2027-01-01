@@ -34,7 +34,7 @@ def rgba(width, height, pixels):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(scan)) + chunk(b"IEND", b"")
 
 
-class ImageCLI(unittest.TestCase):
+class ImageCommands:
     def render(self, *args, data=b""):
         output = []
         for name in NAMES:
@@ -52,6 +52,8 @@ class ImageCLI(unittest.TestCase):
             self.assertEqual(err["code"], code, args)
             self.assertNotIn("\x1b", err["message"])
 
+
+class ImageCLI(ImageCommands, unittest.TestCase):
     def test_formats_and_help(self):
         self.assertEqual(self.render("--formats").decode().splitlines(),
                          "bmp dds exr farbfeld gif hdr ico jpeg pgm png ppm qoi svg tga tiff webp xwd".split())

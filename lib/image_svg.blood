@@ -180,10 +180,10 @@ priv fn svg_error(error: svg.Error) -> ImageError {
     if error is .InvalidDimension { .Invalid } else { .Limit }
 }
 
-priv fn decode_svg(data: [u8], min_side: u64) -> PixelImage fails { ImageError } {
+priv fn decode_svg(data: [u8], min_side: u64, max_pixels: u64) -> PixelImage fails { ImageError } {
     let cost = svg_document(data)?
     let vp = svg.probe_svg_viewport(data, 0, 0) catch { e => fail svg_error(e) }
-    check_image_size(vp.width, vp.height)?
+    check_image_size(vp.width, vp.height, max_pixels)?
     if !svg_fits(cost, vp.width, vp.height) { fail .Limit }
     // Preserve the exact aspect ratio of small icons. If supersampling
     // would exceed the work budget, the intrinsic resolution still fits.
@@ -191,7 +191,8 @@ priv fn decode_svg(data: [u8], min_side: u64) -> PixelImage fails { ImageError }
     let scale = 1u64
     if side < min_side {
         let factor = (std.num.min(min_side, 256) + side - 1) / side
-        if svg_fits(cost, vp.width * factor, vp.height * factor) { scale = factor }
+        if vp.width * vp.height * factor * factor <= max_pixels &&
+           svg_fits(cost, vp.width * factor, vp.height * factor) { scale = factor }
     }
     let result = svg.render(data, vp.width * scale, vp.height * scale) catch { e => fail svg_error(e) }
     PixelImage { width: result.width, height: result.height, rgba: move result.pixels }

@@ -35,6 +35,12 @@ glyphbolt image ridge.png --width 40 --symbols braille --outline 12:32 --no-colo
 glyphbolt image ridge.png --width 80 --symbols half --colour rgb
 ```
 
+**Contact sheet.** Place up to 64 local files in reading order. The width includes borders, gaps and labels. Use `--files-from - --null` for a piped list of NUL-separated paths.
+
+```sh
+glyphbolt image ridge.png beacon.svg --grid 2 --width 79 --frame --labels --centre-x --ascii --no-colour
+```
+
 **Mermaid diagrams.** Pipe the source or pass a local file. Check stderr even on success. If a `diagram_width` warning reports more columns than the target, try `--padding 0` and inspect the labels and arrows again. Flowcharts also accept `--direction`.
 
 ```sh

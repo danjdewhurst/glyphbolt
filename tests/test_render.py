@@ -378,6 +378,11 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions image --cell-colour) == *" median "* ]] || exit 25
             [[ $(suggestions image --colour) == *" 16 "* ]] || exit 26
             [[ $(suggestions image --dither) == *" diffusion "* ]] || exit 19
+            [[ $(suggestions image --grid) != *"--"* ]] || exit 27
+            [[ $(suggestions image --margin) != *"--"* ]] || exit 28
+            COMP_WORDS=(gbolt image --files-from examples/ri); COMP_CWORD=3
+            _glyphbolt
+            [[ " ${COMPREPLY[*]} " == *" examples/ridge.png "* ]] || exit 29
             for command in image draw; do
                 COMP_WORDS=(gbolt "$command" examples/ri); COMP_CWORD=2
                 _glyphbolt
@@ -423,7 +428,11 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions image --cell-colour) == *" median "* ]] || exit 23
                 [[ $(suggestions image --colour) == *" 16 "* ]] || exit 24
                 [[ $(suggestions image --dither) == *" noise "* ]] || exit 17
+                [[ $(suggestions image --grid) != *"--"* ]] || exit 25
+                [[ $(suggestions image --margin) != *"--"* ]] || exit 26
                 _files() { print -r -- "files $PREFIX" }
+                words=(gbolt image --files-from examples/ri); CURRENT=4; PREFIX=examples/ri
+                [[ $(_glyphbolt) == "files examples/ri" ]] || exit 27
                 for command in image draw; do
                     words=(gbolt "$command" examples/ri); CURRENT=3; PREFIX=examples/ri
                     [[ $(_glyphbolt) == "files examples/ri" ]] || exit 16

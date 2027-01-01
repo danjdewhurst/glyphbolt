@@ -49,6 +49,22 @@ Choose [image colours](images.md#choosing-colours) before sampling. Then encode 
 
 Prepare [shapes](../lib/image_shapes.blood) once for repeated conversions. For a parsed FIGlet or TOIlet font, call `glyphbolt.ImageShapes.from_font(font, "ABCD")?`. For [TrueType outlines](images.md#shape-matching-and-repeated-text), pass the font bytes to `glyphbolt.ImageShapes.from_truetype(bytes, " .AILORT")?`. It reports `ShapeFontError` for invalid data, unsupported outlines, resource limits or an unusable glyph selection. The set owns its masks. You can release the font before rendering.
 
+## Image sheets
+
+Create an [`ImageSheet`](../lib/image_sheet.blood) with the image count, sampling options and layout. A positive `columns` fits the entire grid in one box. Zero stacks separate renders with a blank line between them. The box includes frames, labels, gaps and margins.
+
+```blood
+let opts = glyphbolt.ImageOptions { width: 80, height: 24 }
+let sheet = glyphbolt.ImageSheet.new(2, opts, columns: 2, frame: true, labels: true)?
+sheet.add(glyphbolt.decode_image(first, true, sheet.svg_min_side(), sheet.pixels_left())?, "first.png")?
+sheet.add(glyphbolt.decode_image(second, true, sheet.svg_min_side(), sheet.pixels_left())?, "second.png")?
+let pair = sheet.to_text(.Plain)?
+```
+
+Add 1–64 images in row order. Each call borrows the pixels and stores a sampled grid. Use `sheet.svg_min_side()` to scale small icons for the available tile area. Pass `sheet.pixels_left()` as the last argument to `decode_image` or `decode_tga` to check the 67,108,864-pixel total before allocating the next raster. The per-image limits still apply. The complete result must fit 4,096 columns, 16,384 rows and 1,048,576 cells.
+
+Use `centre_x` and `centre_y` to centre within a tile. Set `margin_x` and `margin_y` in cells per side. The layout's `ascii` setting affects frames and labels. Choose ASCII image symbols separately. A third argument to `add` can supply an absolute local path for an OSC 8 label link. Supply it only for a terminal that accepts links. The renderer escapes the label and encodes the path. Neither string can exceed 4,096 UTF-8 bytes. Plain output always omits links.
+
 ## Mermaid diagrams
 
 Call [`detect_diagram(source)?`](../lib/diagram.blood) to identify a graph or flowchart, sequence diagram or entity relationship header. Detection stops at the header. Use `glyphbolt.parse_diagram(source)?` to validate the body and get `.Flowchart(chart)`, `.Sequence(chart)` or `.EntityRelationship(chart)`. For a known family, parse once to reuse the [diagram](diagrams.md). For a single render use `glyphbolt.render_flowchart(source, options)?`, `glyphbolt.render_sequence(source, options)?` or `glyphbolt.render_entity_diagram(source, options)?`.

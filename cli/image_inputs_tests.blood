@@ -1,0 +1,49 @@
+namespace cli
+
+test "image lists preserve spaces, option-like names, CRLF and unterminated final paths" {
+    assert image_paths(" a b \r\n--help\nlast", false)? == [" a b ", "--help", "last"]
+    assert image_paths("literal\r", false)? == ["literal\r"]
+    assert image_paths("a\nb\x00c\r\x00", true)? == ["a\nb", "c\r"]
+    assert image_paths("a\x00last", true)? == ["a", "last"]
+    let paths = image_paths(std.text.repeat("x\n", glyphbolt.MAX_SHEET_IMAGES), false)?
+    assert paths.len() == glyphbolt.MAX_SHEET_IMAGES
+    assert image_paths(std.text.repeat("x", glyphbolt.MAX_IMAGE_PATH), false)?.len() == 1
+}
+
+test "image lists bound individual records and reject ambiguous input" {
+    for bad in ["", "\n", "a\n\nb", "a\x00b", "-", "x\r\n-\n", std.text.repeat("x", 4097), std.text.repeat("x\n", 65)] {
+        assert (try image_paths(bad, false)).is_err()
+    }
+    for bad in ["", "\x00", "a\x00\x00b", "-", "x\x00-\x00", std.text.repeat("x\x00", 65)] {
+        assert (try image_paths(bad, true)).is_err()
+    }
+    assert (try image_paths(b"a\n\x80", false)).is_err()
+    assert (try image_paths(b"\xff\x00", true)).is_err()
+}
+
+test "batch reads cap encoded bytes and decoded pixels before expanding the next image" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        let ppm = "P3\n2 1\n1\n1 1 1 0 0 0\n"
+        std.sys.write_text("pair", ppm)?
+        let bytes = 2 * ppm.len() - 1
+        assert read_image("pair", true, mut bytes, 2)?.width == 2
+        assert bytes == ppm.len() - 1
+        let refused = try {
+            let _ = read_image("pair", true, mut bytes, 2)?
+            false
+        } catch {
+            std.sys.IoError { kind: .Invalid, .. } => true,
+            _ => ?
+        }
+        assert refused && bytes == ppm.len() - 1
+        bytes = ppm.len()
+        let limited = try {
+            let _ = read_image("pair", true, mut bytes, 1)?
+            false
+        } catch {
+            glyphbolt.ImageError.Limit => true,
+            _ => ?
+        }
+        assert limited
+    }
+}

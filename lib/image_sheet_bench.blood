@@ -1,0 +1,21 @@
+namespace glyphbolt
+
+// Reuse the same gradient for all four tiles. This includes fitting,
+// sampling, framing, label layout and encoding, with no host I/O.
+pub fn bench_image_sheet(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_image_source()
+    let layout = ImageLayout {
+        columns: 2, margin_x: 1, margin_y: 1, centre_x: true, centre_y: true, frame: true, labels: true,
+    }
+    let total = 0u64
+    while b.step() {
+        let opts = ImageOptions { width: 80, height: 30, palette: .Rgb, symbols: .Half }
+        let sheet = ImageSheet.new(4, opts, layout) ?? return 0
+        for name in ["A.png", "B.png", "界.png", "é.png"] {
+            sheet.add(src, name) ?? return 0
+        }
+        let art = sheet.to_text(.Indexed) ?? return 0
+        total += art.len().black_box()
+    }
+    total
+}

@@ -1,0 +1,114 @@
+namespace glyphbolt
+
+test "image sheet decodes each borrowed tile within the remaining pixel budget" {
+    let first = b"P3\n2 1\n1\n1 1 1 0 0 0\n"
+    let second = b"P3\n1 1\n1\n1 1 1\n"
+    let opts = ImageOptions { width: 80, height: 24 }
+    let sheet = ImageSheet.new(2, opts, columns: 2, frame: true, labels: true)?
+    // Strip the gap and borders before choosing a sampling resolution.
+    assert sheet.svg_min_side() == 84
+    sheet.add(decode_image(first, true, sheet.svg_min_side(), sheet.pixels_left())?, "first.png")?
+    sheet.add(decode_image(second, true, sheet.svg_min_side(), sheet.pixels_left())?, "second.png")?
+    let pair = sheet.to_text(.Plain)?
+    assert pair.contains("first.png") && pair.contains("second.png")
+    assert sheet.pixels_left() == MAX_SHEET_PIXELS - 3
+}
+
+test "image sheet preserves independent renders in file order and retains no pixels" {
+    let src = still(2, 1, [255, 0])
+    let opts = ImageOptions { width: 2, height: 1, stretch: true, palette: .Rgb, symbols: .Half }
+    let sheet = ImageSheet.new(2, opts.clone())?
+    let first = src.to_grid(opts)?.to_text(.Indexed)
+    sheet.add(src)?
+    assert sheet.pixels_left() == MAX_SHEET_PIXELS - 2
+    assert (try sheet.to_text(.Plain)) is .Err(.InvalidLayout)
+    src.rgba = [0, 0, 0, 255, 255, 255, 255, 255]
+    sheet.add(src)?
+    let second = src.to_grid(opts)?.to_text(.Indexed)
+    assert sheet.to_text(.Indexed)? == "$first\n$second"
+    assert (try sheet.add(src)) is .Err(.Limit)
+    assert sheet.to_text(.Indexed)? == "$first\n$second"
+}
+
+test "image sheet fits frames and labels inside the full box including an incomplete last row" {
+    let white = still(1, 1, [255])
+    let clear = PixelImage { width: 1, height: 1, rgba: [255, 0, 255, 0] }
+    let opts = ImageOptions { width: 9, height: 9, stretch: true }
+    let sheet = ImageSheet.new(3, opts, columns: 2, frame: true, labels: true)?
+    sheet.add(white, "界é")?
+    sheet.add(clear, "B")?
+    sheet.add(white, "longer")?
+    assert sheet.to_text(.Plain)? == "┌──┐ ┌──┐\n│@@│ │  │\n└──┘ └──┘\n界é  B\n\n┌──┐\n│@@│\n└──┘\nlon…\n"
+}
+
+test "image sheet centres mixed aspect ratios independently and reserves margins" {
+    let opts = ImageOptions { width: 15, height: 7 }
+    let layout = ImageLayout { columns: 2, margin_x: 1, margin_y: 1, centre_x: true, centre_y: true }
+    let sheet = ImageSheet.new(2, opts, layout)?
+    sheet.add(still(3, 1, [255, 255, 255]))?
+    sheet.add(still(1, 5, [255, 255, 255, 255, 255]))?
+    let sides = "          @@\n          @@\n"
+    assert sheet.to_text(.Plain)? == "\n$sides @@@@@@   @@\n$sides\n"
+}
+
+test "image sheet centres a labelled image as a unit beside a taller neighbour" {
+    let sheet = ImageSheet.new(2, ImageOptions { width: 13, height: 6 }, columns: 2,
+                               centre_x: true, centre_y: true, labels: true)?
+    sheet.add(still(3, 1, [255, 255, 255]), "界é")?
+    sheet.add(still(1, 5, [255, 255, 255, 255, 255]), "B")?
+    assert sheet.to_text(.Plain)? == "         @@\n         @@\n@@@@@@   @@\n 界é     @@\n         @@\n         B\n"
+}
+
+test "image sheet offsets transparent and coloured rows by display cells" {
+    let src = PixelImage { width: 3, height: 1, rgba: [0, 0, 0, 0, 255, 0, 0, 255, 0, 0, 0, 0] }
+    let opts = ImageOptions { width: 7, height: 1, stretch: true, symbols: .Repeat("é"), threshold: 0, palette: .Rgb }
+    let sheet = ImageSheet.new(2, opts, columns: 2)?
+    sheet.add(src)?
+    sheet.add(src)?
+    assert sheet.to_text(.Plain)? == " é   é\n"
+    let mark = "\x1b[38;2;255;0;0mé\x1b[0m"
+    assert sheet.to_text(.Truecolour)? == " $mark   $mark\n"
+}
+
+test "image sheet escapes controls, clips whole clusters and links only absolute local paths" {
+    assert tile_label("界émore", 4, false) == "界é…"
+    assert tile_label("x界", 2, false) == "x…"
+    assert tile_label("界", 1, false) == "…"
+    assert tile_label("界é!", 3, true) == "??!"
+    assert tile_label("abc", 2, true) == "a~"
+    assert tile_label("\u{0301}X", 4, false) == "?X"
+    assert tile_label("\x1b\n\t\u{9c}\u{202e}", 40, false) == "\\x1b\\n\\t\\u{009c}\\u{202e}"
+    let white = still(1, 1, [255])
+    for path in ["http://example.org", "//remote/path", "relative", ""] {
+        let sheet = ImageSheet.new(1, ImageOptions { width: 2 }, labels: true)?
+        sheet.add(white, "a", path)?
+        assert sheet.to_text(.Indexed)? == "@@\na\n"
+    }
+    let sheet = ImageSheet.new(1, ImageOptions { width: 2 }, labels: true)?
+    sheet.add(white, "x", "/a/%2F; \x1b\\?#界")?
+    assert sheet.to_text(.Plain)? == "@@\nx\n"
+    assert sheet.to_text(.Ansi)? == "@@\n\x1b]8;;file:///a/%252F%3B%20%1B%5C%3F%23%E7%95%8C\x1b\\x\x1b]8;;\x1b\\\n"
+}
+
+test "image sheet bounds dimensions, count, labels and aggregate work before rendering" {
+    let opts = ImageOptions { width: 2 }
+    assert (try ImageSheet.new(0, opts.clone())) is .Err(.Limit)
+    assert (try ImageSheet.new(std.u64.MAX, opts.clone())) is .Err(.Limit)
+    assert (try ImageSheet.new(1, opts.clone(), margin_x: std.u64.MAX)) is .Err(.Limit)
+    assert (try ImageSheet.new(1, opts.clone(), frame: true)) is .Err(.InvalidLayout)
+    assert (try ImageSheet.new(2, opts.clone(), columns: 2)) is .Err(.InvalidLayout)
+    assert (try ImageSheet.new(1, ImageOptions { height: 1 }, labels: true)) is .Err(.InvalidLayout)
+    let huge = ImageOptions { width: MAX_WIDTH, height: 5, stretch: true }
+    assert (try ImageSheet.new(MAX_SHEET_IMAGES, huge)) is .Err(.Limit)
+    let sheet = ImageSheet.new(2, ImageOptions { height: 128 })?
+    let small = still(1, 1, [255])
+    sheet.add(small)?
+    let before = sheet.pixels_left()
+    let wide = still(16, 1, Vec.filled<u8>(16, 255))
+    assert (try sheet.add(wide)) is .Err(.Limit)
+    assert (try sheet.add(small, std.text.repeat("x", 4097))) is .Err(.Limit)
+    assert sheet.pixels_left() == before
+    sheet.add(small)?
+    assert sheet.pixels_left() == before - 1
+    assert sheet.to_text(.Plain)?.len() == 257 * 256 + 1
+}

@@ -66,6 +66,12 @@ Recreate the sunset with the supplied [Ridge landscape](examples/ridge.png) in a
 ./gbolt image examples/ridge.png --width 80 --symbols half --colour rgb
 ```
 
+To [compare several images](docs/images.md#image-batches-and-layout), pass the paths in order. Try a two-column grid with filename labels.
+
+```sh
+./gbolt image examples/ridge.png tests/images/f.bmp --grid 2 --width 80 --frame --labels --centre-x
+```
+
 ### Colour a banner
 
 Apply a rainbow filter to the built-in font. Each `#` is still a text character you can select and copy.
