@@ -178,8 +178,10 @@ priv fn completions(shell: str) -> str fails { Usage } {
     let banner = "$flags --font --font-entry --direction --horizontal --vertical --show-hardblank"
     let actions = "list inspect preview validate install"
     let drawing = "--repl --input --output --overwrite --ascii --colour --no-colour --json-errors --help"
-    let images = "--formats --no-orient --input --output --overwrite --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --palette --threshold --alpha-threshold --matte --brightness --contrast --auto-contrast --dither --grain --intensity --seed --outline --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
+    let images = "--formats --no-orient --input --output --overwrite --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --repeat --classes --exclude --font --font-entry --glyphs --fill --palette --threshold --alpha-threshold --matte --brightness --contrast --auto-contrast --dither --grain --intensity --seed --outline --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
     let commands = "text banner draw fonts image completions --help --version --json-errors"
+    let symbols = "ascii dense blocks half braille sextants octants match"
+    let classes = "ascii letters digits punctuation lines blocks"
     let filters = "rainbow metallic mirror flip crop border rotate-0 rotate-45 rotate-90 rotate-135 rotate-180 rotate-225 rotate-270 rotate-315"
     let positions = "nw n ne w c e sw s se"
     let colours = "default black red green yellow blue magenta cyan white bright-black bright-red bright-green bright-yellow bright-blue bright-magenta bright-cyan bright-white"
@@ -206,10 +208,11 @@ priv fn completions(shell: str) -> str fails { Usage } {
         --) (( paths )) || return; paths=2 ;;
         --width|--height|--tab-width|--viewport|--font-entry|--sample|bash|zsh) return ;;
         --filter) words='$filters' ;;
-        --symbols) words='ascii dense blocks half braille' ;;
+        --symbols) words='$symbols' ;;
+        --classes|--exclude) words='$classes' ;;
         --dither) words='none ordered diffusion noise' ;;
         --palette) words='rgb greyscale' ;;
-        --seed|--outline|--grain|--intensity|--cell-aspect|--brightness|--contrast|--threshold|--alpha-threshold|--matte|--ramp) return ;;
+        --seed|--outline|--grain|--intensity|--cell-aspect|--brightness|--contrast|--threshold|--alpha-threshold|--matte|--ramp|--repeat|--glyphs|--fill) return ;;
         --direction) words='font ltr rtl' ;;
         --horizontal|--vertical) words='font full fit smush' ;;
         --encoding) words='utf8 latin1 cp437' ;;
@@ -254,10 +257,11 @@ _glyphbolt() {
         --) if (( paths )); then _files; fi; return ;;
         --width|--height|--tab-width|--viewport|--font-entry|--sample|bash|zsh) return ;;
         --filter) choices=($filters) ;;
-        --symbols) choices=(ascii dense blocks half braille) ;;
+        --symbols) choices=($symbols) ;;
+        --classes|--exclude) choices=($classes) ;;
         --dither) choices=(none ordered diffusion noise) ;;
         --palette) choices=(rgb greyscale) ;;
-        --seed|--outline|--grain|--intensity|--cell-aspect|--brightness|--contrast|--threshold|--alpha-threshold|--matte|--ramp) return ;;
+        --seed|--outline|--grain|--intensity|--cell-aspect|--brightness|--contrast|--threshold|--alpha-threshold|--matte|--ramp|--repeat|--glyphs|--fill) return ;;
         --direction) choices=(font ltr rtl) ;;
         --horizontal|--vertical) choices=(font full fit smush) ;;
         --encoding) choices=(utf8 latin1 cp437) ;;

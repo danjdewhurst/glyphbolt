@@ -1,8 +1,14 @@
 namespace glyphbolt
 
 /// Custom ramps run from least to most ink. Half uses a 1×2 sample grid.
-/// Braille uses 2×4 samples with independent dot decisions.
-pub enum ImageSymbols { Ascii, Dense, Blocks, Half, Braille, Custom { text: str } }
+/// Threshold Braille and octants on a 2×4 lattice and sextants on 2×3.
+/// Repeat cycles through one-column text in row order, including positions
+/// hidden by the threshold or alpha. Set threshold to zero to keep all ink.
+/// Match compares the 4×8 silhouette of each cell with a prepared shape set.
+pub enum ImageSymbols {
+    Ascii, Dense, Blocks, Half, Braille, Sextants, Octants,
+    Custom { text: str }, Repeat { text: str }, Match { set: ImageShapes },
+}
 
 /// Pick Plain for monochrome shapes. RGB and Greyscale retain colour in the
 /// grid until Grid.to_text chooses a terminal palette.
@@ -34,7 +40,8 @@ pub struct ImageOptions {
 
 @derive(Copy, Eq)
 pub enum ImageRenderError {
-    InvalidImage, InvalidSize, InvalidRamp, InvalidAdjustment, InvalidDither, InvalidOutline, Limit
+    InvalidImage, InvalidSize, InvalidRamp, InvalidAdjustment, InvalidDither, InvalidOutline,
+    InvalidRepeat, InvalidShapes, InvalidShapeMode, Limit
 }
 
 pub fn ImageRenderError.message(error: ImageRenderError) -> str {
@@ -43,8 +50,11 @@ pub fn ImageRenderError.message(error: ImageRenderError) -> str {
         .InvalidSize => "Use positive cell dimensions up to 1024. Stretch requires both width and height.",
         .InvalidRamp => "Use 2 to 64 printable, single-column characters of at most 16 bytes each.",
         .InvalidAdjustment => "Use brightness -255 to 255, contrast 0 to 400 percent and a 24-bit RGB background.",
-        .InvalidDither => "Use grain 1 to 16 and intensity 0 to 100. Dither ramps, Braille or monochrome blocks.",
+        .InvalidDither => "Use grain 1 to 16 and intensity 0 to 100. Dither ramps, repeated text, dots or monochrome blocks.",
         .InvalidOutline => "Use outline thresholds 1 to 255, with the low threshold no higher than the high one.",
+        .InvalidRepeat => "Repeat 1 to 64 printable, single-column characters of at most 16 bytes each.",
+        .InvalidShapes => "Select a shape class or 1 to 64 single-column font characters with visible ink.",
+        .InvalidShapeMode => "Turn off dithering and outlines to match glyph shapes.",
         .Limit => "Fit the image within 4096 columns, 16384 rows and 1048576 cells.",
     }
 }
@@ -73,7 +83,9 @@ priv fn image_shape(src: view PixelImage, opts: ImageOptions) -> ImageShape fail
     }
     if columns > MAX_WIDTH || rows > MAX_HEIGHT || columns * rows > MAX_CELLS { fail .Limit }
     let (across, down): (u64, u64) = match opts.symbols {
-        .Braille => (2, 4),
+        .Braille | .Octants => (2, 4),
+        .Sextants => (2, 3),
+        .Match(_) => (4, 8),
         .Half => (1, 2),
         _ => (1, 1),
     }
@@ -82,7 +94,7 @@ priv fn image_shape(src: view PixelImage, opts: ImageOptions) -> ImageShape fail
 
 // Admit a visible base followed by combining marks. Verify that repeating
 // symbols in any order cannot silently merge two terminal cells.
-priv fn custom_ramp(text: str) -> Vec<str> fails { ImageRenderError } {
+priv fn image_glyphs(text: str, minimum: u64) -> Vec<str> fails { ImageRenderError } {
     if text.len() > 1024 { fail .InvalidRamp }
     let changes: Vec<StyleChange> = []
     if clean_text(text, false, .{}, mut changes) != text { fail .InvalidRamp }
@@ -106,7 +118,7 @@ priv fn custom_ramp(text: str) -> Vec<str> fails { ImageRenderError } {
         ramp.push(glyph.clone())
         at = end
     }
-    if ramp.len() < 2 { fail .InvalidRamp }
+    if ramp.len() < minimum { fail .InvalidRamp }
     for a in ramp {
         for b in ramp {
             if std.text.next_grapheme("$a$b", 0) != a.len() { fail .InvalidRamp }
@@ -120,8 +132,13 @@ priv fn image_ramp(symbols: ImageSymbols) -> Vec<str> fails { ImageRenderError }
         .Ascii => " .:-=+*#%@",
         .Dense => " .,:;irsXA253hMHGS#9B&@",
         .Blocks => " ░▒▓█",
-        .Custom(value) => return custom_ramp(value)?,
-        .Half | .Braille => return [],
+        .Custom(value) => return image_glyphs(value, 2)?,
+        .Repeat(value) => return image_glyphs(value, 1) ?? fail .InvalidRepeat,
+        .Match(set) => {
+            if set.len() == 0 { fail .InvalidShapes }
+            return image_glyphs(set.fill, 2)?
+        },
+        .Half | .Braille | .Sextants | .Octants => return [],
     }
     let ramp: Vec<str> = []
     let at = 0u64
@@ -154,41 +171,17 @@ priv fn half_block(top: ImageSample, bottom: ImageSample, opts: ImageOptions) ->
     Run { text: " ", style: .{} }
 }
 
-// Braille numbers dots down each column, with dots 7 and 8 on the last row.
-priv const BRAILLE_BITS: [u32; 8] = [1, 8, 2, 16, 4, 32, 64, 128]
-
-priv fn braille_cell(band: [ImageSample], x: u64, width: u64, opts: ImageOptions) -> Run {
-    let mask = 0u32
-    let count = 0u32
-    let red = 0u32
-    let green = 0u32
-    let blue = 0u32
-    for i in 0u64..8 {
-        let sample = band[(i / 2) * width + x * 2 + i % 2]
-        if !sample.visible || sample.level < opts.threshold { continue }
-        mask |= BRAILLE_BITS[i]
-        count += 1
-        red += sample.r.to_u32()
-        green += sample.g.to_u32()
-        blue += sample.b.to_u32()
-    }
-    if count == 0 { return Run { text: " ", style: .{} } }
-    let style = Style {}
-    if !(opts.palette is .Plain) {
-        style.fg = .Rgb {
-            r: ((red + count / 2) / count).to_u8(),
-            g: ((green + count / 2) / count).to_u8(),
-            b: ((blue + count / 2) / count).to_u8(),
-        }
-    }
-    Run { text: std.text.from_scalar(0x2800 + mask), style }
-}
-
-priv fn image_mark(band: [ImageSample], x: u64, width: u64, ramp: [str], opts: ImageOptions) -> Run {
-    if opts.symbols is .Braille { return braille_cell(band, x, width, opts) }
+priv fn image_mark(band: [ImageSample], x: u64, y: u64, width: u64, ramp: [str], opts: ImageOptions) -> Run {
+    if opts.symbols is .Braille | .Octants | .Sextants { return dot_cell(band, x, width, opts) }
+    if opts.symbols is .Match(set) { return shape_cell(band, x, width, set, ramp, opts.palette) }
     if opts.symbols is .Half { return half_block(band[x], band[x + width], opts) }
     let sample = band[x]
     if !sample.visible { return Run { text: " ", style: .{} } }
+    if opts.symbols is .Repeat(_) {
+        if sample.level < opts.threshold { return Run { text: " ", style: .{} } }
+        let i = (y * width + x) % ramp.len()
+        return Run { text: ramp[i].clone(), style: Style { fg: sample_ink(sample, opts.palette) } }
+    }
     let index = (sample.level.to_u64() * (ramp.len() - 1) + 127) / 255
     let text = if opts.symbols is .Blocks && !(opts.palette is .Plain) { "█" }
                else { ramp[index].clone() }
@@ -201,8 +194,9 @@ priv fn image_mark(band: [ImageSample], x: u64, width: u64, ramp: [str], opts: I
 /// Composite partial alpha over packed 0xRRGGBB, default black or white
 /// when inverted. Fully transparent samples are always blank.
 /// Auto-contrast stretches the visible 1st to 99th percentile range.
-/// Detect outlines at 2×4 samples per cell, then dither the selected
-/// glyphs or dots. All three effects are disabled by default.
+/// Detect outlines at 2×4 samples per cell (2×3 for sextants), then dither
+/// the selected glyphs or dots. Matching supports auto-contrast and
+/// adjustments. Combining it with outlines or active dither is an error.
 pub fn PixelImage.to_grid(src: view PixelImage, opts: ImageOptions = ImageOptions {})
     -> Grid fails { ImageRenderError } {
     if (try src.validate()).is_err() { fail .InvalidImage }
@@ -211,12 +205,17 @@ pub fn PixelImage.to_grid(src: view PixelImage, opts: ImageOptions = ImageOption
     let ramp = image_ramp(opts.symbols)?
     let grid = Grid { columns: shape.columns, lines: shape.rows }
     let sampling = shape
-    if !(opts.outline is .None) { sampling.across = 2; sampling.down = 4 }
+    if !(opts.outline is .None) {
+        sampling.across = 2
+        // Sextants need three rows of contours, one per subcell.
+        sampling.down = if shape.down == 3 { 3 } else { 4 }
+    }
     let plan = image_sampler(src, sampling, opts)
     let width = shape.columns * shape.across
     let tones = if opts.auto_contrast { image_tones(src, opts, mut plan) } else { [] }
     let edges = outline_mask(src, opts, mut plan, tones)
     let dither = use_dither(opts)
+    let levels = if opts.symbols is .Repeat(_) { 0u64 } else { ramp.len() }
     let errors = if dither && opts.dither is .Diffusion {
         Vec.filled<i32>(2 * opts.grain.to_u64() * width, 0)
     } else { [] }
@@ -230,12 +229,12 @@ pub fn PixelImage.to_grid(src: view PixelImage, opts: ImageOptions = ImageOption
             } else {
                 outline_row(edges, shape, sample_y, opts.invert, mut band, offset)
             }
-            if dither { dither_row(mut band, offset, width, sample_y, ramp.len(), opts, mut errors) }
+            if dither { dither_row(mut band, offset, width, sample_y, levels, opts, mut errors) }
         }
         let row = Row {}
         let end = 0u64
         for x in 0..shape.columns {
-            let mark = image_mark(band, x, width, ramp, opts)
+            let mark = image_mark(band, x, y, width, ramp, opts)
             if mark.text == " " { continue }
             if row.runs.is_empty() { row.left = x }
             else if x > end { append_run(mut row, std.text.repeat(" ", x - end), .{}) }

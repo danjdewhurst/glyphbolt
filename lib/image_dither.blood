@@ -11,6 +11,7 @@ priv fn use_dither(opts: ImageOptions) -> bool {
 }
 
 priv fn check_effects(opts: ImageOptions) fails { ImageRenderError } {
+    if opts.symbols is .Match(_) && (use_dither(opts) || !(opts.outline is .None)) { fail .InvalidShapeMode }
     if opts.grain == 0 || opts.grain > 16 || opts.intensity > 100 { fail .InvalidDither }
     if use_dither(opts) && opts.symbols is .Blocks | .Half && !(opts.palette is .Plain) {
         fail .InvalidDither
@@ -35,7 +36,7 @@ priv fn diffuse(mut band: Vec<ImageSample>, offset: u64, width: u64, y: u64,
     let reverse = (y / grain) % 2 != 0
     let current = (y % (2 * grain)) * width
     let below = ((y + grain) % (2 * grain)) * width
-    let binary = opts.symbols is .Half | .Braille
+    let binary = opts.symbols is .Half | .Braille | .Sextants | .Octants | .Repeat(_)
     for i in 0..width {
         let x = if reverse { width - 1 - i } else { i }
         let incoming = errors[current + x]
