@@ -117,6 +117,13 @@ class ImageCLI(unittest.TestCase):
                  + b"<g/>" * 300 + b"<use href='#star'/>" * 20 + b"</svg>")
         out = self.render("--width", "80", "--ascii", data=large)
         self.assertTrue(out.startswith(b"@"))
+        # Editor exports often repeat default paint properties on every path.
+        shapes = b"<path style='opacity: 1; fill-opacity:0.5;stroke-opacity:1' d='M0 0h2v2z'/>" * 70
+        stops = b"<stop style='stop-opacity:1'/>" * 70
+        picture = large.replace(b"<g/>" * 300, b"<defs><linearGradient>" + stops +
+                                b"</linearGradient></defs>" + shapes + b"<g opacity='100%'/>" * 70)
+        self.assertEqual(self.render("--width", "80", "--ascii", data=picture), out)
+        self.error("image_limit", data=picture.replace(b"opacity: 1;", b"Opacity: .5;"))
         small = b"<svg viewBox='0 0 12 12'><path d='M0 0L12 12H0Z' fill='white'/></svg>"
         flags = ("--width", "48", "--symbols", "half", "--colour", "rgb")
         explicit = small.replace(b"<svg ", b"<svg width='96' height='96' ")

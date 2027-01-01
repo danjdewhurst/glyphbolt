@@ -25,6 +25,35 @@ priv fn svg_add(mut total: SvgCost, part: SvgCost) {
 
 priv struct SvgFrame { tag: xml.Token, children: SvgCost = SvgCost {} }
 
+// Only element opacity can require a separate canvas. Fill, stroke and
+// gradient stop opacity apply directly to paint. Count ambiguous values.
+priv fn svg_opaque(raw: view str) -> bool {
+    let s = std.text.trim_view(raw)
+    let percent = s.ends_with("%")
+    let end = if percent { s.len() - 1 } else { s.len() }
+    if end > 32 { return false }
+    let n = std.num.parse_f64(s[..end]) ?? return false
+    n.is_finite() && n >= (if percent { 100.0 } else { 1.0 })
+}
+
+priv fn svg_layer(t: xml.Token, data: [u8]) -> bool {
+    let attrs = t.attrs(data)
+    while attrs.next(data) is .Some(a) {
+        if a.named(data, "opacity") && !svg_opaque(a.value(data)) { return true }
+        if !a.named(data, "style") { continue }
+        let style = std.text.ascii_lower_str(a.value(data))
+        if !style.contains("opacity") { continue }
+        if style.contains("/*") { return true }
+        for field in std.text.split_views(style, ";") {
+            let colon = field.find(":") ?? continue
+            if std.text.trim_view(field[..colon]) == "opacity" && !svg_opaque(field[colon + 1..]) {
+                return true
+            }
+        }
+    }
+    false
+}
+
 priv fn svg_element(t: xml.Token, data: [u8], mut cost: SvgCost, mut refs: Vec<str>) fails { ImageError } {
     cost.elements += 1
     cost.bytes += t.end - t.start
@@ -49,14 +78,9 @@ priv fn svg_element(t: xml.Token, data: [u8], mut cost: SvgCost, mut refs: Vec<s
     }
     // A fill and stroke may be inherited. Budget one layer even if an
     // individual shape ultimately needs no separate compositing.
-    let attrs = t.attrs(data)
-    while attrs.next(data) is .Some(a) {
-        if a.named(data, "opacity") ||
-           (a.named(data, "style") && std.text.ascii_lower_str(a.value(data)).contains("opacity")) {
-            cost.layers += 1
-            cost.peak += 1
-            break
-        }
+    if svg_layer(t, data) {
+        cost.layers += 1
+        cost.peak += 1
     }
 }
 
