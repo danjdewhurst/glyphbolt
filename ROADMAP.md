@@ -28,6 +28,18 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 
 **First release candidate.** The [agent example](docs/agents.md) and [release CLI tests](tests/test_render.py) exercise this workflow. Pipe text into both commands without a terminal. Verify that each saved banner matches stdout, fits within 80 columns and contains no escape codes. Check that a second run protects the original file. The remaining font work can ship later.
 
+### Distribute the first release
+
+- [ ] Use GitHub Actions to build and test binaries on each version tag. Publish archives and SHA-256 checksums to GitHub Releases for macOS and Linux on both ARM64 and x86-64.
+- [ ] Document a one-line shell installer in the README. Detect the operating system and architecture, verify the archive checksum and install `glyphbolt` and `gbolt` in `~/.local/bin` without sudo. Show how to add that directory to `PATH` if needed.
+- [ ] Default to the latest stable release. Support installing a specific version and upgrading an existing installation.
+
+**Install check.** On a clean machine for each target, run the one-liner without a compiler or interactive prompts. Aim to render the first banner in under 30 seconds, including the download. Verify that both command names produce identical output. Install a pinned version, upgrade it and confirm that a checksum failure leaves the working installation intact.
+
+**After the first release.** Add a Homebrew formula and test installation and upgrades with both command names.
+
+### Complete font support
+
 - [x] Parse external FIGlet and TOIlet fonts, including ZIP files. List, inspect, preview, validate and install fonts and packs. Bound decompression and reject unsafe paths. [2–9]
 - [x] Parse in-memory fonts. [10]
 - [x] Support cache preload and eviction, and synchronous and asynchronous rendering. [11, 13]
