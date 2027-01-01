@@ -1,0 +1,172 @@
+namespace glyphbolt
+
+@derive(Copy)
+priv enum DdsKind { Rgb, Bc1, Bc2, Bc3 }
+
+@derive(Copy)
+priv struct DdsFormat {
+    kind: DdsKind
+    start: u64 = 128
+    bits: u32 = 32
+    masks: [u32; 4] = [0; 4]
+    opaque: bool = false
+}
+
+// One two-dimensional texture. Treat UNORM and UNORM_SRGB alike, as with
+// the other still formats that preserve the encoded component values.
+priv fn dds_dx10(data: [u8]) -> DdsFormat fails { ImageError } {
+    if data.len() < 148 { fail .Invalid }
+    let code = std.bytes.load_u32_le(data, 128)
+    let alpha = std.bytes.load_u32_le(data, 144)
+    if std.bytes.load_u32_le(data, 132) != 3 || std.bytes.load_u32_le(data, 136) & 4 != 0 ||
+       std.bytes.load_u32_le(data, 140) != 1 || !(alpha is 0 | 1 | 3) {
+        fail .Unsupported
+    }
+    let opaque = alpha == 3
+    let kind: DdsKind = match code {
+        28 | 29 | 87 | 88 | 91 | 93 => .Rgb,
+        71 | 72 => .Bc1,
+        74 | 75 => .Bc2,
+        77 | 78 => .Bc3,
+        _ => fail .Unsupported,
+    }
+    let a = if opaque || (code is 88 | 93) { 0u32 } else { 0xff000000 }
+    let masks = if code is 28 | 29 { [0xffu32, 0xff00, 0xff0000, a] }
+        else { [0xff0000u32, 0xff00, 0xff, a] }
+    DdsFormat { kind, start: 148, masks, opaque }
+}
+
+priv fn dds_format(data: [u8]) -> DdsFormat fails { ImageError } {
+    let flags = std.bytes.load_u32_le(data, 80)
+    if flags & 4 != 0 {
+        let tag = data[84..88]
+        if tag.eq(b"DX10") { return dds_dx10(data)? }
+        if tag.eq(b"DXT1") { return DdsFormat { kind: .Bc1 } }
+        if tag.eq(b"DXT3") { return DdsFormat { kind: .Bc2 } }
+        if tag.eq(b"DXT5") { return DdsFormat { kind: .Bc3 } }
+        fail .Unsupported
+    }
+    if !(flags is 0x40 | 0x41) { fail .Unsupported }
+    let bits = std.bytes.load_u32_le(data, 88)
+    if !(bits is 8 | 16 | 24 | 32) { fail .Unsupported }
+    let a = if flags & 1 != 0 { std.bytes.load_u32_le(data, 104) } else { 0u32 }
+    if flags & 1 != 0 && a == 0 { fail .Invalid }
+    let masks = [std.bytes.load_u32_le(data, 92), std.bytes.load_u32_le(data, 96),
+                 std.bytes.load_u32_le(data, 100), a]
+    DdsFormat { kind: .Rgb, bits, masks }
+}
+
+priv fn dds_rgb565(word: u16) -> u32 {
+    let r = word.to_u32() >> 11
+    let g = (word.to_u32() >> 5) & 63
+    let b = word.to_u32() & 31
+    (r << 3 | r >> 2) | ((g << 2 | g >> 4) << 8) | ((b << 3 | b >> 2) << 16)
+}
+
+priv fn dds_blend(a: u32, b: u32, numerator: u32, divisor: u32) -> u32 {
+    let rgb = 0u32
+    for shift in [0u32, 8, 16] {
+        let x = (a >> shift) & 255
+        let y = (b >> shift) & 255
+        rgb |= ((x * (divisor - numerator) + y * numerator) / divisor) << shift
+    }
+    rgb
+}
+
+priv fn dds_alpha_table(word: u64) -> [u32; 8] {
+    let a = (word & 255).to_u32()
+    let b = ((word >> 8) & 255).to_u32()
+    let table = [a, b, 0, 0, 0, 0, 0, 255]
+    let divisor = if a > b { 7u32 } else { 5u32 }
+    for i in 1u32..divisor {
+        table[i + 1] = (a * (divisor - i) + b * i) / divisor
+    }
+    table
+}
+
+// The stored block always spans 4×4 texels even at a partial right or bottom edge.
+priv fn dds_blocks(data: [u8], width: u64, height: u64, format: DdsFormat) -> PixelImage {
+    let rgba = Vec.filled<u8>(width * height * 4, 0)
+    let dst = rgba.view_of_mut()
+    let at = 0u64
+    for by in 0..(height + 3) / 4 {
+        for bx in 0..(width + 3) / 4 {
+            let alpha = if format.kind is .Bc1 { 0u64 } else { std.bytes.load_u64_le(data, at) }
+            if !(format.kind is .Bc1) { at += 8 }
+            let table = if format.kind is .Bc3 { dds_alpha_table(alpha) } else { [0u32; 8] }
+            let a = std.bytes.load_u16_le(data, at)
+            let b = std.bytes.load_u16_le(data, at + 2)
+            let indices = std.bytes.load_u32_le(data, at + 4)
+            at += 8
+            let punch = format.kind is .Bc1 && a <= b
+            let palette = [dds_rgb565(a), dds_rgb565(b), 0, 0]
+            if punch {
+                palette[2] = dds_blend(palette[0], palette[1], 1, 2)
+            } else {
+                palette[2] = dds_blend(palette[0], palette[1], 1, 3)
+                palette[3] = dds_blend(palette[0], palette[1], 2, 3)
+            }
+            for i in 0u32..16 {
+                let x = bx * 4 + (i % 4).to_u64()
+                let y = by * 4 + (i / 4).to_u64()
+                if x >= width || y >= height { continue }
+                let code = (indices >> (2 * i)) & 3
+                let opacity = if format.opaque { 255u32 } else {
+                    match format.kind {
+                        .Bc2 => ((alpha >> (4 * i.to_u64())) & 15).to_u32() * 17,
+                        .Bc3 => table[(alpha >> (16 + 3 * i.to_u64())) & 7],
+                        _ => if punch && code == 3 { 0u32 } else { 255u32 },
+                    }
+                }
+                let pixel = palette[code] | (opacity << 24)
+                std.bytes.store_u32_le_slice(mut dst, (y * width + x) * 4, pixel)
+            }
+        }
+    }
+    PixelImage { width, height, rgba }
+}
+
+// Check every declared mip level, then decode only the full-size surface.
+// Legacy uncompressed scanlines can be tightly packed or DWORD-aligned.
+priv fn decode_dds(data: [u8]) -> PixelImage fails { ImageError } {
+    if data.len() < 128 || std.bytes.load_u32_le(data, 4) != 124 ||
+       std.bytes.load_u32_le(data, 76) != 32 { fail .Invalid }
+    if std.bytes.load_u32_le(data, 112) & 0x0020fe00 != 0 ||
+       std.bytes.load_u32_le(data, 24) > 1 { fail .Unsupported }
+    let width = std.bytes.load_u32_le(data, 16).to_u64()
+    let height = std.bytes.load_u32_le(data, 12).to_u64()
+    check_image_size(width, height)?
+    let format = dds_format(data)?
+    let levels = std.num.max<u32>(1, std.bytes.load_u32_le(data, 28))
+    if levels > 15 { fail .Invalid }
+    let w = width
+    let h = height
+    let tight = 0u64
+    let padded = 0u64
+    let stride = 0u64
+    let pitched = std.bytes.load_u32_le(data, 8) & 8 != 0
+    let pitch = std.bytes.load_u32_le(data, 20).to_u64()
+    for i in 0..levels {
+        let row = if format.kind is .Rgb {
+            w * (format.bits.to_u64() / 8)
+        } else {
+            ((w + 3) / 4) * (if format.kind is .Bc1 { 8u64 } else { 16u64 })
+        }
+        if i == 0 { stride = row }
+        let rows = if format.kind is .Rgb { h } else { (h + 3) / 4 }
+        tight += row * rows
+        padded += (row + 3) / 4 * 4 * rows
+        if w == 1 && h == 1 && i + 1 < levels { fail .Invalid }
+        w = std.num.max<u64>(1, w / 2)
+        h = std.num.max<u64>(1, h / 2)
+    }
+    let size = data.len() - format.start
+    if size == padded { stride = (stride + 3) / 4 * 4 }
+    else if size != tight { fail .Invalid }
+    if format.kind is .Rgb {
+        if pitched && pitch != stride { fail .Invalid }
+        return decode_packed(data[format.start..format.start + stride * height],
+            width, height, stride, format.bits, true, format.masks)?
+    }
+    dds_blocks(data[format.start..], width, height, format)
+}

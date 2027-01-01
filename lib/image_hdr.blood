@@ -1,0 +1,149 @@
+namespace glyphbolt
+
+// Radiance RGBE represents linear light. Use the midpoint of each
+// quantisation interval and clip at unit intensity before sRGB transfer.
+// Only exponents 116 through 136 can produce a nontrivial display byte.
+priv const HDR_SRGB: [u8; 5376] = {
+    let levels = [0u8; 5376]
+    for e in 116u32..137 {
+        let divisor = (1u32 << (136 - e)).to_f64()
+        for sample in 0u32..256 {
+            let linear = (sample.to_f64() + 0.5) / divisor
+            let encoded = if linear >= 1.0 { 1.0 }
+                else if linear <= 0.0031308 { 12.92 * linear }
+                else { 1.055 * linear.pow(1.0 / 2.4) - 0.055 }
+            levels[(e - 116) * 256 + sample] = (255.0 * encoded).round().to_u8()
+        }
+    }
+    levels
+}
+
+priv fn hdr_rgba(row: [u8], at: u64) -> u32 {
+    let e = row[at + 3].to_u64()
+    if e <= 115 { return 0xff00_0000 }
+    if e >= 137 { return 0xffff_ffff }
+    let base = (e - 116) * 256
+    let r = HDR_SRGB[base + row[at].to_u64()].to_u32()
+    let g = HDR_SRGB[base + row[at + 1].to_u64()].to_u32()
+    let b = HDR_SRGB[base + row[at + 2].to_u64()].to_u32()
+    0xff00_0000 | r | (g << 8) | (b << 16)
+}
+
+// Flat data and old run coding share the same scanline representation.
+// A second repeat marker supplies the high byte of a long run.
+priv fn hdr_flat(data: [u8], mut at: u64, mut row: [u8]) fails { ImageError } {
+    let out = 0u64
+    let previous = 0u32
+    let shift = 0u32
+    let needs_high = false
+    while out < row.len() {
+        if data.len() - at < 4 { fail .Invalid }
+        let word = std.bytes.load_u32_le(data, at)
+        at += 4
+        if word & 0x00ff_ffff == 0x0001_0101 {
+            if out == 0 || shift >= 16 { fail .Invalid }
+            let repeat = ((word >> 24) << shift).to_u64()
+            if repeat * 4 > row.len() - out || (shift > 0 && repeat == 0) { fail .Invalid }
+            for _ in 0..repeat {
+                std.bytes.store_u32_le_slice(mut row, out, previous)
+                out += 4
+            }
+            needs_high = repeat == 0
+            shift += 8
+        } else {
+            if needs_high { fail .Invalid }
+            previous = word
+            std.bytes.store_u32_le_slice(mut row, out, word)
+            out += 4
+            shift = 0
+        }
+    }
+}
+
+priv fn hdr_scan(data: [u8], mut at: u64, mut row: [u8]) fails { ImageError } {
+    let length = row.len() / 4
+    if data.len() - at < 4 { fail .Invalid }
+    if length < 8 || data[at] != 2 || data[at + 1] != 2 || data[at + 2] >= 128 {
+        hdr_flat(data, mut at, mut row)?
+        return
+    }
+    if std.bytes.load_u16_be(data, at + 2).to_u64() != length { fail .Invalid }
+    at += 4
+    for channel in 0..4u64 {
+        let x = 0u64
+        while x < length {
+            if at == data.len() { fail .Invalid }
+            let code = data[at].to_u64()
+            at += 1
+            let count = if code > 128 { code - 128 } else { code }
+            let payload = if code > 128 { 1u64 } else { count }
+            if count == 0 || count > length - x || payload > data.len() - at { fail .Invalid }
+            for i in 0..count {
+                row[(x + i) * 4 + channel] = if code > 128 { data[at] } else { data[at + i] }
+            }
+            at += payload
+            x += count
+        }
+    }
+}
+
+priv fn hdr_header(data: [u8], mut at: u64) -> str fails { ImageError } {
+    let end = std.bytes.next_line(data, mut at)
+    if !data[..end].eq(b"#?RADIANCE") && !data[..end].eq(b"#?RGBE") { fail .Invalid }
+    let found = false
+    let lines = 0u64
+    loop {
+        if at == data.len() { fail .Invalid }
+        let start = at
+        let stop = std.bytes.next_line(data, mut at)
+        // A format line without a following resolution is incomplete.
+        if at == data.len() { fail .Invalid }
+        lines += 1
+        if at > 65_536 || lines > MAX_IMAGE_CHUNKS { fail .Limit }
+        if start == stop { break }
+        let line = data[start..stop]
+        if line.starts_with(b"FORMAT=") {
+            if found { fail .Invalid }
+            if !line.eq(b"FORMAT=32-bit_rle_rgbe") { fail .Unsupported }
+            found = true
+        }
+    }
+    if !found { fail .Invalid }
+    let start = at
+    let stop = std.bytes.next_line(data, mut at)
+    if stop - start > 128 { fail .Limit }
+    std.text.from_utf8_slice(data[start..stop]) catch { _ => fail .Invalid }
+}
+
+priv fn decode_hdr(data: [u8]) -> PixelImage fails { ImageError } {
+    let at = 0u64
+    let resolution = hdr_header(data, mut at)?
+    let fields = resolution.split_whitespace()
+    if fields.len() != 4 { fail .Invalid }
+    let vertical = fields[0] is "+X" | "-X"
+    if vertical {
+        if !(fields[2] is "+Y" | "-Y") { fail .Invalid }
+    } else if !(fields[0] is "+Y" | "-Y") || !(fields[2] is "+X" | "-X") { fail .Invalid }
+    let reverse_lines = fields[0] is "+Y" | "-X"
+    let reverse_pixels = fields[2] is "+Y" | "-X"
+    let lines = std.num.parse_u64(fields[1]) catch { _ => fail .Invalid }
+    let length = std.num.parse_u64(fields[3]) catch { _ => fail .Invalid }
+    let width = if vertical { lines } else { length }
+    let height = if vertical { length } else { lines }
+    check_image_size(width, height)?
+    if data.len() - at < 4 * lines { fail .Invalid }
+    let row = Vec.filled<u8>(length * 4, 0)
+    let rgba = Vec.filled<u8>(width * height * 4, 0)
+    let dst = rgba.view_of_mut()
+    for line in 0..lines {
+        hdr_scan(data, mut at, mut row.view_of_mut())?
+        let v = if reverse_lines { lines - 1 - line } else { line }
+        for i in 0..length {
+            let u = if reverse_pixels { length - 1 - i } else { i }
+            let index = if vertical { u * width + v } else { v * width + u }
+            std.bytes.store_u32_le_slice(mut dst, index * 4, hdr_rgba(row, i * 4))
+        }
+    }
+    if at != data.len() { fail .Invalid }
+    PixelImage { width, height, rgba }
+}

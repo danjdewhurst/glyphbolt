@@ -2,7 +2,7 @@ namespace cli
 
 // The version-one TGA header has no signature. Try it only when the
 // filename identifies a TGA and no other format matched the data.
-priv fn read_image(path: str) -> glyphbolt.PixelImage needs { std.sys.Fs, std.sys.Stdio }
+priv fn read_image(path: str, auto_orient: bool) -> glyphbolt.PixelImage needs { std.sys.Fs, std.sys.Stdio }
     fails { Usage, std.sys.IoError, glyphbolt.ImageError } {
     let data = if !path.is_empty() {
         std.sys.Fs.read_regular_bounded(path, glyphbolt.MAX_IMAGE_BYTES)?
@@ -12,7 +12,7 @@ priv fn read_image(path: str) -> glyphbolt.PixelImage needs { std.sys.Fs, std.sy
         std.sys.Stdio.read_all_bytes(glyphbolt.MAX_IMAGE_BYTES)?
     }
     if data.is_empty() { fail Usage { message: "Expected a non-empty image file or pipe." } }
-    glyphbolt.decode_image(data.view_of()) catch {
+    glyphbolt.decode_image(data.view_of(), auto_orient) catch {
         glyphbolt.ImageError.Unsupported => {
             if std.text.ascii_lower_str(path).ends_with(".tga") {
                 return glyphbolt.decode_tga(data.view_of())?
@@ -26,7 +26,7 @@ priv fn read_image(path: str) -> glyphbolt.PixelImage needs { std.sys.Fs, std.sy
 priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
     needs { std.sys.Fs, std.sys.Stdio } fails { Usage } {
     if req.formats {
-        return stdout("bmp\ngif\njpeg\npng\nppm\nqoi\ntga\ntiff\nwebp\n", json)
+        return stdout("bmp\ndds\nexr\nfarbfeld\ngif\nhdr\nico\njpeg\npgm\npng\nppm\nqoi\ntga\ntiff\nwebp\nxwd\n", json)
     }
     let options = req.image.clone()
     options.width = req.options.width
@@ -38,7 +38,7 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
     }
     if opts.colour is .Plain { options.palette = .Plain }
     else if req.auto_symbols { options.symbols = .Half }
-    let src = try { read_image(req.input)? } catch {
+    let src = try { read_image(req.input, req.auto_orient)? } catch {
         std.sys.IoError { kind: .Invalid, .. } => {
             report(json, "invalid_input", "Use a regular image file or pipe up to 16 MiB.")
             return 2
@@ -73,10 +73,12 @@ priv fn image_help() -> str {
        gbolt image --formats
 
 Convert a still image. Supply a file, --input FILE or a pipe (also -).
-Read BMP, GIF, JPEG, PNG, PPM, QOI, TGA, TIFF and WebP. Use a .tga filename
-for footerless TGA. Take the first frame or page. Ignore EXIF orientation.
+Read BMP, DDS, OpenEXR, Farbfeld, GIF, Radiance HDR, ICO, JPEG, PGM, PNG,
+PPM, QOI, TGA, TIFF, WebP and XWD. Use a .tga filename for footerless TGA.
+Take the first frame or page, the largest icon or the top mip level.
 
   --formats           List input formats built into this version, one per line.
+  --no-orient         Ignore JPEG EXIF orientation (applied by default).
   --width N           Set columns (1-4096). Derive height if omitted.
   --height N          Set rows (1-16384). Derive width if omitted.
   --stretch           Fill both dimensions. Otherwise fit within the box.

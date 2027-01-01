@@ -12,6 +12,7 @@ priv struct Request {
     repl: bool = false
     formats: bool = false
     auto_symbols: bool = false
+    auto_orient: bool = true
     image: glyphbolt.ImageOptions = glyphbolt.ImageOptions { palette: .Rgb }
     operand: Option<str> = .None
     input: str = ""
@@ -200,10 +201,11 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
                 "--preserve-colour" => { req.options.preserve_colour = true },
                 "--show-hardblank" => { req.fig.show_hardblank = true },
                 "--overwrite" => { req.overwrite = true },
-                "--formats" | "--stretch" | "--invert" | "--flip-x" | "--flip-y" => {
+                "--formats" | "--no-orient" | "--stretch" | "--invert" | "--flip-x" | "--flip-y" => {
                     if !(req.command is .Image) { fail Usage { message: "Use this option with image." } }
                     match arg {
                         "--formats" => { req.formats = true },
+                        "--no-orient" => { req.auto_orient = false },
                         "--stretch" => { req.image.stretch = true },
                         "--invert" => { req.image.invert = true },
                         "--flip-x" => { req.image.flip_x = true },

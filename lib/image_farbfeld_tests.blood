@@ -1,0 +1,20 @@
+namespace glyphbolt
+
+test "Farbfeld preserves hidden colours and rounds all four 16-bit channels" {
+    let data: Vec<u8> = []
+    data.push_bytes(b"farbfeld")
+    data.push_u32_be(1)
+    data.push_u32_be(2)
+    for v in [0xffffu16, 0x8000, 0x0081, 0, 0x1010, 0x2020, 0x3030, 0x7fff] {
+        data.push_u16_be(v)
+    }
+    let got = decode_image(data)?
+    assert got.width == 1 && got.height == 2
+    assert got.rgba.view_of().eq(b"\xff\x80\x01\x00\x10\x20\x30\x7f")
+    for i in 0..data.len() { assert (try decode_image(data[..i])) is .Err(_) }
+    data.push(0)
+    assert (try decode_image(data)) is .Err(.Invalid)
+    data.put_u32_be(8, 0xffff_ffff)
+    data.put_u32_be(12, 0xffff_ffff)
+    assert (try decode_image(data)) is .Err(.Limit)
+}

@@ -1,0 +1,104 @@
+namespace glyphbolt
+
+priv fn dds_header(w: u32, h: u32, fourcc: [u8]) -> Vec<u8> {
+    let data = Vec.filled<u8>(128, 0)
+    data.put_u32_le(0, 0x20534444)
+    data.put_u32_le(4, 124)
+    data.put_u32_le(8, 0x1007)
+    data.put_u32_le(12, h)
+    data.put_u32_le(16, w)
+    data.put_u32_le(76, 32)
+    data.put_u32_le(80, 4)
+    data.put_u32_le(84, std.bytes.load_u32_le(fourcc, 0))
+    data.put_u32_le(108, 0x1000)
+    move data
+}
+
+test "DDS reads little-endian masked RGBA and rejects ambiguous masks" {
+    let data = dds_header(2, 1, b"    ")
+    data.put_u32_le(80, 0x41)
+    data.put_u32_le(84, 0)
+    data.put_u32_le(88, 32)
+    data.put_u32_le(92, 0xff0000)
+    data.put_u32_le(96, 0xff00)
+    data.put_u32_le(100, 0xff)
+    data.put_u32_le(104, 0xff000000)
+    data.push_bytes(b"\x03\x02\x01\x04\x07\x06\x05\x08")
+    let got = decode_image(data)?
+    assert got.rgba.view_of().eq(b"\x01\x02\x03\x04\x05\x06\x07\x08")
+    data.put_u32_le(104, 0xff)
+    assert (try decode_image(data)) is .Err(.Invalid)
+    data.put_u32_le(104, 0x05000000)
+    assert (try decode_image(data)) is .Err(.Invalid)
+}
+
+test "DDS BC1 crops edge blocks, handles transparency and checks mip sizes" {
+    let data = dds_header(5, 2, b"DXT1")
+    data.push_bytes(b"\x00\xf8\x1f\x00\xe4\xe4\x00\x00")
+    data.push_bytes(b"\x00\x00\xff\xff\x03\x02\x00\x00")
+    let got = decode_image(data)?
+    assert got.width == 5 && got.height == 2
+    assert got.rgba[..8].eq(b"\xff\x00\x00\xff\x00\x00\xff\xff")
+    assert got.rgba[8..16].eq(b"\xaa\x00\x55\xff\x55\x00\xaa\xff")
+    assert got.rgba[16..20].eq(b"\x00\x00\x00\x00")
+    assert got.rgba[36..40].eq(b"\x7f\x7f\x7f\xff")
+    for i in 0..data.len() { assert (try decode_image(data[..i])) is .Err(_) }
+    data.put_u32_le(28, 2)
+    assert (try decode_image(data)) is .Err(.Invalid)
+    data.push_u64_le(0)
+    assert decode_image(data)?.rgba.view_of().eq(got.rgba.view_of())
+    data.put_u32_le(28, 0xffff_ffff)
+    assert (try decode_image(data)) is .Err(.Invalid)
+}
+
+test "DDS BC2 and BC3 preserve colour with explicit or interpolated alpha" {
+    let explicit = dds_header(4, 1, b"DXT3")
+    explicit.push_u64_le(0x4f50)
+    explicit.push_bytes(b"\x00\x00\xff\xff\xff\xff\xff\xff")
+    let rgba = decode_image(explicit)?.rgba
+    assert rgba[..8].eq(b"\xaa\xaa\xaa\x00\xaa\xaa\xaa\x55")
+    assert rgba[11] == 255 && rgba[15] == 68
+    let interpolated = dds_header(4, 1, b"DXT5")
+    let indices = 2u64 | (5 << 3) | (6 << 6) | (7 << 9)
+    interpolated.push_u64_le(0xff00 | (indices << 16))
+    interpolated.push_u64_le(0xf800)
+    let low = decode_image(interpolated)?.rgba
+    assert low[3] == 51 && low[7] == 204 && low[11] == 0 && low[15] == 255
+    interpolated.put_u16_le(128, 0x64f0)
+    let high = decode_image(interpolated)?.rgba
+    assert high[3] == 220 && high[7] == 160 && high[11] == 140 && high[15] == 120
+    assert (try decode_image(interpolated[..143])) is .Err(.Invalid)
+}
+
+test "DDS DX10 accepts a single 2D surface and rejects other profiles" {
+    let data = dds_header(1, 1, b"DX10")
+    for field in [28u32, 3, 0, 1, 3] { data.push_u32_le(field) }
+    data.push_bytes(b"\x12\x34\x56\x78")
+    assert decode_image(data)?.rgba.view_of().eq(b"\x12\x34\x56\xff")
+    data.put_u32_le(144, 1)
+    assert decode_image(data)?.rgba.view_of().eq(b"\x12\x34\x56\x78")
+    data.put_u32_le(140, 2)
+    assert (try decode_image(data)) is .Err(.Unsupported)
+    data.put_u32_le(16, 16385)
+    assert (try decode_image(data)) is .Err(.Limit)
+}
+
+test "DDS accepts tight or DWORD-aligned smaller mip levels after an aligned first row" {
+    let data = dds_header(4, 1, b"    ")
+    data.put_u32_le(8, 0x2100f)
+    data.put_u32_le(20, 12)
+    data.put_u32_le(28, 2)
+    data.put_u32_le(80, 0x40)
+    data.put_u32_le(84, 0)
+    data.put_u32_le(88, 24)
+    data.put_u32_le(92, 0xff0000)
+    data.put_u32_le(96, 0xff00)
+    data.put_u32_le(100, 0xff)
+    data.push_bytes(b"\xff\x00\x00\x00\xff\x00\x00\x00\xff\xff\xff\xff")
+    data.push_bytes(b"\x00\x00\x00\xff\xff\xff")
+    let original = decode_image(data)?
+    data.push(0)
+    assert (try decode_image(data)) is .Err(.Invalid)
+    data.push(0)
+    assert decode_image(data)?.rgba.view_of().eq(original.rgba.view_of())
+}

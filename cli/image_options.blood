@@ -61,7 +61,7 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
         return
     }
     for flag in seen.items_view() {
-        if flag is "--input" | "--output" | "--overwrite" | "--ignore-terminal" |
+        if flag is "--no-orient" | "--input" | "--output" | "--overwrite" | "--ignore-terminal" |
                    "--width" | "--height" | "--ascii" | "--colour" | "--stretch" |
                    "--invert" | "--flip-x" | "--flip-y" | "--symbols" | "--ramp" |
                    "--palette" | "--threshold" | "--alpha-threshold" | "--brightness" |

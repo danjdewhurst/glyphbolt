@@ -1,0 +1,90 @@
+namespace glyphbolt
+
+priv fn icon_entry(mut bytes: Vec<u8>, w: u8, h: u8, bits: u16, len: u64, start: u64) {
+    bytes.push(w)
+    bytes.push(h)
+    bytes.push_u16_le(0)
+    bytes.push_u16_le(1)
+    bytes.push_u16_le(bits)
+    bytes.push_u32_le(len.to_u32())
+    bytes.push_u32_le(start.to_u32())
+}
+
+priv fn icon_bitmap(bits: u16, size: u64) -> Vec<u8> {
+    let data: Vec<u8> = []
+    data.push_bytes(b"\x00\x00\x01\x00\x01\x00")
+    icon_entry(mut data, 2, 2, bits, size + 40, 22)
+    data.push_u32_le(40)
+    data.push_u32_le(2)
+    data.push_u32_le(4)
+    data.push_u16_le(1)
+    data.push_u16_le(bits)
+    for _ in 0..6 { data.push_u32_le(0) }
+    move data
+}
+
+test "ICO takes the largest PNG and checks all directory bounds" {
+    let small = image.png_encode(image.Image { w: 1, h: 1, pixels: [0, 0, 0, 255] })?
+    let src = image.Image { w: 2, h: 1, pixels: [10, 20, 30, 40, 255, 0, 0, 0] }
+    let large = image.png_encode(src)?
+    let data: Vec<u8> = []
+    data.push_bytes(b"\x00\x00\x01\x00\x02\x00")
+    icon_entry(mut data, 1, 1, 32, small.len(), 38 + large.len())
+    icon_entry(mut data, 2, 1, 32, large.len(), 38)
+    data.push_bytes(large)
+    data.push_bytes(small)
+    let got = decode_image(data)?
+    assert got.width == 2 && got.height == 1
+    assert got.rgba.view_of().eq(src.pixels.view_of())
+    data[9] = 255
+    data[25] = 255
+    assert decode_image(data)?.rgba.view_of().eq(got.rgba.view_of())
+    for i in 0..data.len() { assert (try decode_image(data[..i])) is .Err(_) }
+    data[22] = 3
+    assert (try decode_image(data)) is .Err(.Invalid)
+    data[22] = 2
+    data.put_u32_le(18, 38)
+    assert (try decode_image(data)) is .Err(.Invalid)
+    data.put_u32_le(18, 0xffff_ffff)
+    assert (try decode_image(data)) is .Err(.Invalid)
+    data.put_u16_le(4, 4097)
+    assert (try decode_image(data)) is .Err(.Limit)
+}
+
+test "ICO DIB honours bottom-up alpha and falls back to the AND mask for zero alpha" {
+    let data = icon_bitmap(32, 24)
+    data.push_bytes(b"\xff\x00\x00\x80\xff\xff\xff\x00")
+    data.push_bytes(b"\x00\x00\xff\xff\x00\xff\x00\x00")
+    data.push_bytes(b"\x80\x00\x00\x00\x40\x00\x00\x00")
+    let argb = decode_image(data)?
+    assert argb.rgba[..8].eq(b"\xff\x00\x00\xff\x00\xff\x00\x00")
+    assert argb.rgba[8..].eq(b"\x00\x00\xff\x80\xff\xff\xff\x00")
+    data[65] = 0
+    data[73] = 0
+    let masked = decode_image(data)?
+    assert masked.rgba[3] == 255 && masked.rgba[7] == 0 && masked.rgba[11] == 0 && masked.rgba[15] == 255
+    assert (try decode_image(data[..data.len() - 1])) is .Err(.Invalid)
+    data.put_u32_le(14, 63)
+    assert (try decode_image(data[..data.len() - 1])) is .Err(.Invalid)
+}
+
+test "ICO reads packed palette DIBs with independently padded colour and mask rows" {
+    let data = icon_bitmap(1, 24)
+    data.push_bytes(b"\x00\x00\xff\x00\xff\x00\x00\x00")
+    data.push_bytes(b"\x80\x00\x00\x00\x40\x00\x00\x00")
+    data.push_u64_le(0)
+    let got = decode_image(data)?
+    assert got.rgba[..8].eq(b"\xff\x00\x00\xff\x00\x00\xff\xff")
+    assert got.rgba[8..].eq(b"\x00\x00\xff\xff\xff\x00\x00\xff")
+}
+
+test "ICO rejects colour indices missing from a shortened palette" {
+    let data = icon_bitmap(4, 24)
+    data.put_u32_le(54, 2)
+    data.push_bytes(b"\x00\x00\xff\x00\xff\x00\x00\x00")
+    data.push_bytes(b"\x10\x00\x00\x00\x01\x00\x00\x00")
+    data.push_u64_le(0)
+    assert decode_image(data)?.rgba[..8].eq(b"\xff\x00\x00\xff\x00\x00\xff\xff")
+    data[70] = 0x20
+    assert (try decode_image(data)) is .Err(.Invalid)
+}

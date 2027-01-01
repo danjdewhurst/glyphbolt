@@ -1,0 +1,126 @@
+namespace glyphbolt
+
+priv fn exif16(bytes: [u8], at: u64, little: bool) -> u16 {
+    if little { std.bytes.load_u16_le(bytes, at) } else { std.bytes.load_u16_be(bytes, at) }
+}
+
+priv fn exif32(bytes: [u8], at: u64, little: bool) -> u32 {
+    if little { std.bytes.load_u32_le(bytes, at) } else { std.bytes.load_u32_be(bytes, at) }
+}
+
+// Read the inline SHORT of the primary image only. The thumbnail and
+// subdirectories may have their own orientation and arbitrary offsets.
+priv fn exif_orientation(tiff: [u8]) -> u16 {
+    if tiff.len() < 8 { return 1 }
+    let little = tiff.starts_with(b"II")
+    if (!little && !tiff.starts_with(b"MM")) || exif16(tiff, 2, little) != 42 { return 1 }
+    let dir = exif32(tiff, 4, little).to_u64()
+    if dir < 8 || dir + 6 > tiff.len() { return 1 }
+    let count = exif16(tiff, dir, little).to_u64()
+    if dir + 6 + count * 12 > tiff.len() { return 1 }
+    for i in 0..count {
+        let entry = dir + 2 + i * 12
+        if exif16(tiff, entry, little) != 0x0112 { continue }
+        if exif16(tiff, entry + 2, little) != 3 || exif32(tiff, entry + 4, little) != 1 { return 1 }
+        let value = exif16(tiff, entry + 8, little)
+        return if value >= 1 && value <= 8 { value } else { 1 }
+    }
+    1
+}
+
+// Called after a successful JPEG decode. Optional malformed metadata does
+// not discard valid pixels. Never search for markers in entropy-coded data.
+priv fn jpeg_orientation(data: [u8]) -> u16 {
+    let at = 2u64
+    for _ in 0..MAX_IMAGE_CHUNKS {
+        if at >= data.len() || data[at] != 0xff { break }
+        while at < data.len() && data[at] == 0xff { at += 1 }
+        if at >= data.len() { break }
+        let marker = data[at]
+        at += 1
+        if marker is 0xda | 0xd9 | 0xd8 | 0 { break }
+        if marker == 1 || (marker >= 0xd0 && marker <= 0xd7) { continue }
+        if data.len() - at < 2 { break }
+        let size = std.bytes.load_u16_be(data, at).to_u64()
+        if size < 2 || size > data.len() - at { break }
+        let end = at + size
+        if marker == 0xe1 && data[at + 2..end].starts_with(b"Exif\x00\x00") {
+            return exif_orientation(data[at + 8..end])
+        }
+        at = end
+    }
+    1
+}
+
+@inline
+priv fn exchange_pixels(mut bytes: [u8], a: u64, b: u64) {
+    let first = std.bytes.load_u32_le(bytes, a)
+    let second = std.bytes.load_u32_le(bytes, b)
+    std.bytes.store_u32_le_slice(mut bytes, a, second)
+    std.bytes.store_u32_le_slice(mut bytes, b, first)
+}
+
+// EXIF 2 through 4 are reflections or a half-turn. Pair up the
+// original pixels and swap in place to avoid a second full raster.
+priv fn reflect_jpeg(mut src: PixelImage, flip_x: bool, flip_y: bool) {
+    let bytes = src.rgba.view_of_mut()
+    let rows = if flip_y { (src.height + 1) / 2 } else { src.height }
+    for y in 0..rows {
+        let opposite_y = if flip_y { src.height - y - 1 } else { y }
+        if y == opposite_y && !flip_x { continue }
+        let count = if y == opposite_y { src.width / 2 } else { src.width }
+        for x in 0..count {
+            let opposite_x = if flip_x { src.width - x - 1 } else { x }
+            let a = (y * src.width + x) * 4
+            let b = (opposite_y * src.width + opposite_x) * 4
+            exchange_pixels(mut bytes, a, b)
+        }
+    }
+}
+
+// Work on eight columns at a time to avoid walking a whole image column
+// between reads of neighbouring pixels. On a square raster the transpose
+// pairs are symmetric. Swap one triangle in place.
+priv fn transpose_square(mut bytes: [u8], size: u64) {
+    let start = 0u64
+    while start < size {
+        let end = std.num.min(start + 8, size)
+        for y in 0..end {
+            for x in std.num.max(y + 1, start)..end {
+                exchange_pixels(mut bytes, (y * size + x) * 4, (x * size + y) * 4)
+            }
+        }
+        start = end
+    }
+}
+
+// The tag describes where the source's first row and column appear.
+priv fn orient_jpeg(move src: PixelImage, orientation: u16) -> PixelImage {
+    if orientation == 1 { return move src }
+    let flip_x = orientation is 2 | 3 | 6 | 7
+    let flip_y = orientation is 3 | 4 | 7 | 8
+    if orientation < 5 || src.width == src.height {
+        if orientation >= 5 { transpose_square(mut src.rgba.view_of_mut(), src.width) }
+        if flip_x || flip_y { reflect_jpeg(mut src, flip_x, flip_y) }
+        return move src
+    }
+    let width = src.height
+    let height = src.width
+    let rgba = Vec.filled<u8>(src.rgba.len(), 0)
+    let target = rgba.view_of_mut()
+    let bytes = src.rgba.view_of()
+    let start = 0u64
+    while start < height {
+        let end = std.num.min(start + 8, height)
+        for x in 0..width {
+            let u = if flip_x { width - 1 - x } else { x }
+            for y in start..end {
+                let v = if flip_y { height - 1 - y } else { y }
+                let pixel = std.bytes.load_u32_le(bytes, (u * src.width + v) * 4)
+                std.bytes.store_u32_le_slice(mut target, (y * width + x) * 4, pixel)
+            }
+        }
+        start = end
+    }
+    PixelImage { width, height, rgba }
+}

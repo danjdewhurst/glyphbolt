@@ -1,0 +1,42 @@
+namespace glyphbolt
+
+// Synthetic scanlines shared by the decoder tests and benchmarks.
+priv fn exr_test_attr(mut dst: Vec<u8>, name: str, kind: str, value: [u8]) {
+    dst.push_str(name)
+    dst.push(0)
+    dst.push_str(kind)
+    dst.push(0)
+    dst.push_u32_le(value.len().to_u32())
+    dst.push_bytes(value)
+}
+
+priv fn exr_test_header(w: u32, h: u32, channels: [(str, u32)], compression: u8 = 0,
+                        order: u8 = 0) -> Vec<u8> {
+    let dst: Vec<u8> = []
+    dst.push_bytes(b"\x76\x2f\x31\x01\x02\x00\x00\x00")
+    let planes: Vec<u8> = []
+    for (name, kind) in channels {
+        planes.push_str(name)
+        planes.push(0)
+        for field in [kind, 0, 1, 1] { planes.push_u32_le(field) }
+    }
+    planes.push(0)
+    exr_test_attr(mut dst, "channels", "chlist", planes)
+    exr_test_attr(mut dst, "compression", "compression", [compression])
+    let window: Vec<u8> = []
+    for part in [0u32, 0, w - 1, h - 1] { window.push_u32_le(part) }
+    exr_test_attr(mut dst, "dataWindow", "box2i", window)
+    exr_test_attr(mut dst, "displayWindow", "box2i", window)
+    exr_test_attr(mut dst, "lineOrder", "lineOrder", [order])
+    exr_test_attr(mut dst, "pixelAspectRatio", "float", b"\x00\x00\x80\x3f")
+    exr_test_attr(mut dst, "screenWindowCenter", "v2f", b"\x00\x00\x00\x00\x00\x00\x00\x00")
+    exr_test_attr(mut dst, "screenWindowWidth", "float", b"\x00\x00\x80\x3f")
+    dst.push(0)
+    dst
+}
+
+priv fn exr_test_block(mut dst: Vec<u8>, y: u32, payload: [u8]) {
+    dst.push_u32_le(y)
+    dst.push_u32_le(payload.len().to_u32())
+    dst.push_bytes(payload)
+}

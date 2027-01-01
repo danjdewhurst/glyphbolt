@@ -1,0 +1,339 @@
+namespace glyphbolt
+
+// OpenEXR version 2, single-part flat scanlines. Return the data window
+// with unit-sampled RGB(A) or Y(A). Ignore display placement and colour
+// metadata. UINT spans 0..1 across its full range, HALF and FLOAT use
+// their numeric values. Channel planes are alphabetical on disk (A B G R Y).
+// https://openexr.com/en/latest/OpenEXRFileLayout.html
+@derive(Copy)
+priv struct ExrPlane {
+    kind: u32 = 3 // UINT, HALF, FLOAT, absent
+    offset: u64 = 0
+}
+
+priv struct ExrHeader {
+    width: u64 = 0
+    height: u64 = 0
+    top: i64 = 0
+    planes: [ExrPlane; 5] = [ExrPlane {}; 5]
+    row_bytes: u64 = 0
+    compression: u8 = 0 // None, RLE, ZIPS (one row), ZIP (up to 16 rows)
+    decreasing: bool = false
+    lines: u64 = 1
+    chunks: u64 = 0
+    table: u64 = 0
+}
+
+priv fn exr_name(data: [u8], mut at: u64, limit: u64) -> str fails { ImageError } {
+    let stop = if data.len() - at > limit { at + limit + 1 } else { data.len() }
+    let end = std.bytes.find_byte(data, at, stop, 0)
+    if end == stop { fail .Invalid }
+    let start = at
+    at = end + 1
+    std.text.from_utf8_slice(data[start..end]) catch { _ => fail .Invalid }
+}
+
+priv fn exr_channels(data: [u8], limit: u64, mut header: ExrHeader) fails { ImageError } {
+    let at = 0u64
+    loop {
+        let name = exr_name(data, mut at, limit)?
+        if name.is_empty() { break }
+        let index: u64 = match name {
+            "A" => 0, "B" => 1, "G" => 2, "R" => 3, "Y" => 4,
+            _ => fail .Unsupported,
+        }
+        if data.len() - at < 16 || header.planes[index].kind != 3 { fail .Invalid }
+        let kind = std.bytes.load_u32_le(data, at)
+        if kind > 2 || std.bytes.load_u32_le(data, at + 4) > 1 { fail .Invalid }
+        if std.bytes.load_u32_le(data, at + 8) != 1 || std.bytes.load_u32_le(data, at + 12) != 1 {
+            fail .Unsupported
+        }
+        header.planes[index].kind = kind
+        at += 16
+    }
+    if at != data.len() { fail .Invalid }
+    // RGB must be complete and cannot be mixed with luminance.
+    let mono = header.planes[4].kind != 3
+    for i in 1u64..4 {
+        if (header.planes[i].kind != 3) == mono { fail .Unsupported }
+    }
+}
+
+priv fn exr_window(data: [u8]) -> (u64, u64, i64) fails { ImageError } {
+    let left = std.bytes.load_i32_le(data, 0).to_i64()
+    let top = std.bytes.load_i32_le(data, 4).to_i64()
+    let right = std.bytes.load_i32_le(data, 8).to_i64()
+    let bottom = std.bytes.load_i32_le(data, 12).to_i64()
+    if right < left || bottom < top { fail .Invalid }
+    let width = (right - left + 1).to_u64()
+    let height = (bottom - top + 1).to_u64()
+    (width, height, top)
+}
+
+priv fn exr_float(data: [u8], at: u64) -> f32 {
+    std.f32.from_bits(std.bytes.load_u32_le(data, at))
+}
+
+priv fn exr_header(data: [u8]) -> ExrHeader fails { ImageError } {
+    if data.len() < 8 { fail .Invalid }
+    let version = std.bytes.load_u32_le(data, 4)
+    if !(version is 2 | 0x402) { fail .Unsupported }
+    let limit = if version == 2 { 31u64 } else { 255u64 }
+    let at = 8u64
+    let header = ExrHeader {}
+    let names = Set.with_capacity<str>(8)
+    let stated_chunks = 0u64
+    loop {
+        let name = exr_name(data, mut at, limit)?
+        if name.is_empty() { break }
+        if names.len() >= MAX_IMAGE_CHUNKS { fail .Limit }
+        let kind = exr_name(data, mut at, limit)?
+        if kind.is_empty() || data.len() - at < 4 { fail .Invalid }
+        let size = std.bytes.load_u32_le(data, at).to_u64()
+        at += 4
+        if size > data.len() - at { fail .Invalid }
+        let value = data[at..at + size]
+        at += size
+        match name {
+            "channels" => {
+                if kind != "chlist" { fail .Invalid }
+                exr_channels(value, limit, mut header)?
+            },
+            "compression" => {
+                if kind != "compression" || size != 1 { fail .Invalid }
+                if value[0] > 3 { fail .Unsupported }
+                header.compression = value[0]
+                if value[0] == 3 { header.lines = 16 }
+            },
+            "dataWindow" | "displayWindow" => {
+                if kind != "box2i" || size != 16 { fail .Invalid }
+                let (width, height, top) = exr_window(value)?
+                if name == "dataWindow" {
+                    // A small crop can have a much larger logical display.
+                    // Only the data window sizes the raster and row buffers.
+                    check_image_size(width, height)?
+                    header.width = width
+                    header.height = height
+                    header.top = top
+                }
+            },
+            "lineOrder" => {
+                if kind != "lineOrder" || size != 1 || value[0] > 1 { fail .Invalid }
+                header.decreasing = value[0] == 1
+            },
+            "pixelAspectRatio" | "screenWindowWidth" => {
+                if kind != "float" || size != 4 { fail .Invalid }
+                let number = exr_float(value, 0)
+                if !number.is_finite() || number < 0.0 || (name == "pixelAspectRatio" && number == 0.0) {
+                    fail .Invalid
+                }
+            },
+            "screenWindowCenter" => {
+                if kind != "v2f" || size != 8 ||
+                   !exr_float(value, 0).is_finite() || !exr_float(value, 4).is_finite() { fail .Invalid }
+            },
+            "type" => {
+                if kind != "string" { fail .Invalid }
+                if !value.eq(b"scanlineimage") { fail .Unsupported }
+            },
+            "chunkCount" => {
+                if kind != "int" || size != 4 { fail .Invalid }
+                stated_chunks = std.bytes.load_u32_le(value, 0).to_u64()
+                if stated_chunks == 0 { fail .Invalid }
+            },
+            "tiles" => fail .Unsupported,
+            _ => {},
+        }
+        if !names.insert(move name) { fail .Invalid }
+    }
+    for required in ["channels", "compression", "dataWindow", "displayWindow", "lineOrder",
+                     "pixelAspectRatio", "screenWindowCenter", "screenWindowWidth"] {
+        if !names.contains(required) { fail .Invalid }
+    }
+    for i in 0u64..5 {
+        let kind = header.planes[i].kind
+        if kind == 3 { continue }
+        header.planes[i].offset = header.row_bytes
+        header.row_bytes += header.width * (if kind == 1 { 2u64 } else { 4u64 })
+    }
+    header.table = at
+    header.chunks = (header.height + header.lines - 1) / header.lines
+    if header.chunks > MAX_IMAGE_CHUNKS { fail .Limit }
+    if stated_chunks != 0 && stated_chunks != header.chunks { fail .Invalid }
+    header
+}
+
+@derive(Copy)
+priv struct ExrBlock {
+    y: u64
+    rows: u64
+    start: u64
+    size: u64
+}
+
+// Validate the full table before allocating a raster. Its entries always
+// run top to bottom, even when the physical blocks run bottom to top.
+// Requiring contiguous blocks in line order excludes aliases and overlaps.
+priv fn exr_blocks(data: [u8], h: view ExrHeader) -> Vec<ExrBlock> fails { ImageError } {
+    let at = h.table + h.chunks * 8
+    if at > data.len() { fail .Invalid }
+    let blocks = Vec.with_capacity<ExrBlock>(h.chunks)
+    for i in 0..h.chunks {
+        let index = if h.decreasing { h.chunks - 1 - i } else { i }
+        let offset = std.bytes.load_u64_le(data, h.table + index * 8)
+        if offset != at || data.len() - at < 8 { fail .Invalid }
+        let y = index * h.lines
+        let rows = if h.height - y < h.lines { h.height - y } else { h.lines }
+        if std.bytes.load_i32_le(data, at).to_i64() != h.top + y.to_i64() { fail .Invalid }
+        let size = std.bytes.load_u32_le(data, at + 4).to_u64()
+        at += 8
+        let expected = rows * h.row_bytes
+        if size == 0 || size > expected || size > data.len() - at ||
+           (h.compression == 0 && size != expected) { fail .Invalid }
+        blocks.push(ExrBlock { y, rows, start: at, size })
+        at += size
+    }
+    if at != data.len() { fail .Invalid }
+    blocks
+}
+
+priv fn exr_rle(src: [u8], expected: u64, mut out: Vec<u8>) fails { ImageError } {
+    out.clear()
+    out.reserve_u8(expected)
+    let at = 0u64
+    while at < src.len() {
+        let code = src[at].to_u64()
+        at += 1
+        let count = if code < 128 { code + 1 } else { 256 - code }
+        if count > expected - out.len() { fail .Invalid }
+        if code < 128 {
+            if at == src.len() { fail .Invalid }
+            out.resize_u8(out.len() + count, src[at])
+            at += 1
+        } else {
+            if count > src.len() - at { fail .Invalid }
+            out.push_bytes(src[at..at + count])
+            at += count
+        }
+    }
+    if out.len() != expected { fail .Invalid }
+}
+
+// ZIP and RLE code the first differences of two byte planes. The first
+// element has no predictor. All supported sample widths are even.
+priv fn exr_expand(src: [u8], compression: u8, mut raw: Vec<u8>, mut dst: [u8]) fails { ImageError } {
+    let expected = dst.len()
+    if compression == 1 {
+        exr_rle(src, expected, mut raw)?
+    } else {
+        // Charge each zlib stream a fixed allowance and one DEFLATE block
+        // per 4 KiB of output. The sum is bounded by chunk and pixel limits.
+        let budget = 8 + expected / 4096
+        let bounds = std.compress.deflate.Options {
+            max_out: expected, size_hint: expected, max_blocks: budget,
+        }
+        raw.clear()
+        let size = std.compress.deflate.inflate_zlib_into(src, bounds, mut raw) catch {
+            std.compress.deflate.Error.BlockLimit => fail .Limit,
+            _ => fail .Invalid,
+        }
+        if size != expected { fail .Invalid }
+    }
+    let half = expected / 2
+    let previous = raw[0]
+    dst[0] = previous
+    for i in 1..half {
+        previous = previous.wrapping_add(raw[i] ^ 128)
+        dst[i * 2] = previous
+    }
+    for i in 0..half {
+        previous = previous.wrapping_add(raw[i + half] ^ 128)
+        dst[i * 2 + 1] = previous
+    }
+}
+
+priv fn exr_sample(row: [u8], plane: ExrPlane, x: u64) -> f64 {
+    match plane.kind {
+        0 => std.bytes.load_u32_le(row, plane.offset + 4 * x).to_f64() / 4294967295.0,
+        1 => std.f16.from_bits(std.bytes.load_u16_le(row, plane.offset + 2 * x)).to_f64(),
+        2 => exr_float(row, plane.offset + 4 * x).to_f64(),
+        _ => 1.0, // Absent alpha.
+    }
+}
+
+// Scene-linear sRGB values round to the next byte at these boundaries.
+// Each interval of width 1/4096 spans less than one output level, even
+// in the steepest, linear segment (255 * 12.92 / 4096 < 1). One lookup
+// and a single threshold comparison replace a per-sample power function.
+priv const EXR_THRESHOLDS: [f64; 256] = {
+    let edges = [1.0; 256]
+    for i in 0u64..255 {
+        let encoded = (i.to_f64() + 0.5) / 255.0
+        edges[i] = if encoded <= 0.04045 { encoded / 12.92 }
+                   else { ((encoded + 0.055) / 1.055).pow(2.4) }
+    }
+    edges
+}
+
+priv const EXR_LEVELS: [u8; 4096] = {
+    let levels = [0u8; 4096]
+    let code = 0u8
+    for i in 0u64..4096 {
+        if i.to_f64() / 4096.0 >= EXR_THRESHOLDS[code] { code += 1 }
+        levels[i] = code
+    }
+    levels
+}
+
+priv fn exr_srgb(value: f64) -> u8 {
+    if !(value > 0.0) { return 0 } // Includes NaNs.
+    if value >= 1.0 { return 255 }
+    let code = EXR_LEVELS[(value * 4096.0).to_u64()]
+    if value >= EXR_THRESHOLDS[code] { code + 1 } else { code }
+}
+
+priv fn exr_row(src: [u8], h: view ExrHeader, mut dst: [u8]) {
+    let mono = h.planes[4].kind != 3
+    for x in 0..h.width {
+        let raw_alpha = exr_sample(src, h.planes[0], x)
+        let alpha = if raw_alpha > 0.0 { raw_alpha.min(1.0) } else { 0.0 }
+        // EXR uses associated colour. Retain hidden values at zero alpha.
+        let scale = if alpha > 0.0 { 1.0 / alpha } else { 1.0 }
+        let start = x * 4
+        if mono {
+            let value = exr_srgb(exr_sample(src, h.planes[4], x) * scale)
+            dst[start] = value
+            dst[start + 1] = value
+            dst[start + 2] = value
+        } else {
+            dst[start] = exr_srgb(exr_sample(src, h.planes[3], x) * scale)
+            dst[start + 1] = exr_srgb(exr_sample(src, h.planes[2], x) * scale)
+            dst[start + 2] = exr_srgb(exr_sample(src, h.planes[1], x) * scale)
+        }
+        dst[start + 3] = (255.0 * alpha).round().to_u8()
+    }
+}
+
+priv fn decode_exr(data: [u8]) -> PixelImage fails { ImageError } {
+    let h = exr_header(data)?
+    let blocks = exr_blocks(data, h)?
+    let rgba = Vec.filled<u8>(h.width * h.height * 4, 0)
+    // Each reusable buffer holds at most 16 rows of four 32-bit planes.
+    let predicted: Vec<u8> = []
+    let scratch: Vec<u8> = []
+    for block in blocks {
+        let src = data[block.start..block.start + block.size]
+        let expected = block.rows * h.row_bytes
+        // Encoders use raw bytes when compression would not save space.
+        if src.len() != expected {
+            if scratch.len() < expected { scratch = Vec.filled<u8>(expected, 0) }
+            exr_expand(src, h.compression, mut predicted, mut scratch.slice_mut(0, expected))?
+        }
+        let raw = if src.len() == expected { src } else { scratch.view_of()[..expected] }
+        for i in 0..block.rows {
+            let at = (block.y + i) * h.width * 4
+            exr_row(raw[i * h.row_bytes..(i + 1) * h.row_bytes], h, mut rgba.slice_mut(at, at + h.width * 4))
+        }
+    }
+    PixelImage { width: h.width, height: h.height, rgba }
+}

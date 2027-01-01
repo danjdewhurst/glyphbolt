@@ -53,7 +53,7 @@ class ImageCLI(unittest.TestCase):
 
     def test_formats_and_help(self):
         self.assertEqual(self.render("--formats").decode().splitlines(),
-                         "bmp gif jpeg png ppm qoi tga tiff webp".split())
+                         "bmp dds exr farbfeld gif hdr ico jpeg pgm png ppm qoi tga tiff webp xwd".split())
         help_text = self.render("--help")
         for flag in (b"--width", b"--height", b"--symbols", b"--colour", b"--ramp", b"--formats"):
             self.assertIn(flag, help_text)
@@ -62,11 +62,13 @@ class ImageCLI(unittest.TestCase):
             self.assertLessEqual(flags, set(re.findall(rb"--[a-z-]+", run("./gbolt", "completions", shell).stdout)))
 
     def test_independent_encoders_and_first_frame_or_page(self):
-        # Original MIT fixtures from ImageMagick. The lossy WebP and LZW
-        # TIFF each show white first, then black.
+        # Original MIT fixtures encoded outside the Blood library. The
+        # lossy WebP and LZW TIFF each show white first, then black.
         letter = b"######\n#.....\n####..\n#.....\n"
         for name, expected in (
             ("f-progressive.jpg", letter), ("f.bmp", letter), ("f.qoi", letter),
+            ("f-bc1.dds", letter), ("f-zip.exr", letter), ("f.ff", letter),
+            ("f.hdr", letter), ("f.ico", letter), ("f.xwd", letter),
             ("two.webp", b"######\n" * 6), ("double.tif", b"######\n" * 3),
         ):
             with self.subTest(name=name):
@@ -86,6 +88,30 @@ class ImageCLI(unittest.TestCase):
                 self.assertEqual(self.render(path, "--width", "2", "--ramp", ".#"), b"#.\n")
                 path.write_bytes(tga[:-1])
                 self.error("invalid_image", path)
+
+    def test_jpeg_orientation_before_sizing_and_override(self):
+        # APP1 with a little-endian IFD0. Rotate the F 90 degrees clockwise.
+        src = (IMAGES / "f-progressive.jpg").read_bytes()
+        tag = bytes.fromhex("ffe10022 457869660000 49492a00 08000000 0100 12010300 01000000 06000000 00000000")
+        tagged = src[:2] + tag + src[2:]
+        opts = ("--cell-aspect", "1:1", "--ramp", ".#")
+        expected = b"####\n.#.#\n.#.#\n.#.#\n...#\n...#\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            camera = Path(tmp) / "photo.jpg"
+            camera.write_bytes(tagged)
+            self.assertEqual(self.render(camera, "--width", "4", *opts), expected)
+            self.assertEqual(self.render("--height", "6", *opts, data=tagged), expected)
+            self.assertEqual(self.render(camera, "--no-orient", "--width", "6", *opts),
+                             self.render("--width", "6", *opts, data=src))
+        self.error("invalid_arguments", "--formats", "--no-orient")
+
+    def test_binary_greyscale_and_unsupported_image_profiles(self):
+        data = b"P5\n3 1\n65535\n\x00\x00\x80\x00\xff\xff"
+        self.assertEqual(self.render("--width", "3", data=data), b" +@\n")
+        self.error("invalid_image", data=data[:-1])
+        self.error("image_limit", data=b"P2\n16385 1\n255\n")
+        self.error("unsupported_image", data=b"#?RADIANCE\nFORMAT=32-bit_rle_xyze\n\n-Y 1 +X 1\n")
+        self.error("unsupported_image", data=bytes.fromhex("762f3101 02020000"))
 
     def test_scriptable_fixtures_and_output_sizes(self):
         image = RIDGE.read_bytes()

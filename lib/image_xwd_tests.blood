@@ -1,0 +1,75 @@
+namespace glyphbolt
+
+test "XWD detection preserves TGA images with matching colour map fields" {
+    let data: Vec<u8> = []
+    data.push_bytes(b"\x00\x00\x02\x00\x00\x00\x00\x07\x00\x00\x00\x00")
+    data.push_bytes(b"\x01\x00\x01\x00\x18\x20\x10\x20\x30")
+    assert (try decode_image(data)) is .Err(.Unsupported)
+    data.push_u64_le(0)
+    data.push_bytes(b"TRUEVISION-XFILE.\x00")
+    assert decode_image(data)?.rgba.view_of().eq(b"\x30\x20\x10\xff")
+}
+
+priv fn xwd_header(depth: u32, bits: u32, order: u32, stride: u32) -> Vec<u8> {
+    let data: Vec<u8> = []
+    for v in [102u32, 7, 2, depth, 2, 1, 0, order, 32, order, 32, bits, stride, 4,
+              0xff0000, 0xff00, 0xff, 8, 256, 0, 2, 1, 0, 0, 0] {
+        data.push_u32_be(v)
+    }
+    data.push_bytes(b"x\x00")
+    move data
+}
+
+test "XWD TrueColor handles byte order, row padding and RGB565 masks" {
+    let le = xwd_header(24, 32, 0, 8)
+    // The header's byte count, not a terminator, locates the raster.
+    le[101] = 0x1b
+    le.push_bytes(b"\x00\x00\xff\x00\x00\xff\x00\xaa")
+    let be = xwd_header(24, 24, 1, 8)
+    be.push_bytes(b"\xff\x00\x00\x00\xff\x00\xcc\xdd")
+    let rgb565 = xwd_header(16, 16, 0, 4)
+    rgb565.put_u32_be(56, 0xf800)
+    rgb565.put_u32_be(60, 0x07e0)
+    rgb565.put_u32_be(64, 0x001f)
+    rgb565.push_bytes(b"\x00\xf8\xe0\x07")
+    for data in [le, be, rgb565] {
+        let result = decode_image(data)?
+        assert result.width == 2 && result.height == 1
+        assert result.rgba.view_of().eq(b"\xff\x00\x00\xff\x00\xff\x00\xff")
+        for i in 0..data.len() { assert (try decode_image(data[..i])) is .Err(_) }
+    }
+}
+
+test "XWD indexed colours use the recorded pixel keys" {
+    let data = xwd_header(8, 8, 0, 4)
+    data.put_u32_be(52, 3)
+    data.put_u32_be(76, 2)
+    for key in [4u32, 2] {
+        data.push_u32_be(key)
+        data.push_u16_be(if key == 4 { 0xffffu16 } else { 0 })
+        data.push_u16_be(0x8000)
+        data.push_u16_be(0)
+        data.push_bytes(b"\x07\x00")
+    }
+    data.push_bytes(b"\x02\x04\x00\x00")
+    let result = decode_image(data)?
+    assert result.rgba.view_of().eq(b"\x00\x80\x00\xff\xff\x80\x00\xff")
+    data[126] = 5
+    assert (try decode_image(data)) is .Err(.Invalid)
+    data.put_u32_be(102, 0xffff_ffff)
+    assert (try decode_image(data)) is .Err(.Invalid)
+}
+
+test "XWD rejects overlapping channels and invalid header sizes before allocation" {
+    let data = xwd_header(24, 32, 0, 8)
+    data.push_u64_be(0)
+    for at in [0u64, 48, 56, 76] {
+        let bad = data.clone()
+        bad.put_u32_be(at, 0xffff_ffff)
+        assert (try decode_image(bad)) is .Err(_)
+    }
+    data.put_u32_be(56, 0xff00)
+    assert (try decode_image(data)) is .Err(.Invalid)
+    data.put_u32_be(16, 16385)
+    assert (try decode_image(data)) is .Err(.Limit)
+}

@@ -1,0 +1,183 @@
+namespace glyphbolt
+
+priv fn exr_test_one(mut dst: Vec<u8>, payload: [u8]) {
+    dst.push_u64_le(dst.len() + 8)
+    exr_test_block(mut dst, 0, payload)
+}
+
+test "OpenEXR reads mixed planes and converts associated linear light to straight sRGB" {
+    let data = exr_test_header(3, 1, [("R", 2u32), ("G", 0), ("B", 1), ("A", 1)])
+    let row: Vec<u8> = []
+    for alpha in [0u16, 0x3800, 0x3c00] { row.push_u16_le(alpha) }
+    for blue in [0x3c00u16, 0x3400, 0x7c00] { row.push_u16_le(blue) }
+    for green in [0u32, 0x20000000, 0xffffffff] { row.push_u32_le(green) }
+    for red in [0x3f000000u32, 0x3f000000, 0x7fc00000] { row.push_u32_le(red) }
+    exr_test_one(mut data, row)
+    let result = decode_image(data)?
+    assert result.width == 3 && result.height == 1
+    assert result.rgba.view_of().eq(b"\xbc\x00\xff\x00\xff\x89\xbc\x80\x00\xff\xff\xff")
+    for n in 0..data.len() { assert (try decode_image(data[..n])) is .Err(_) }
+}
+
+// Independent zlib stream for 32 HALF samples [0, 0.25, 0.5, 1] repeated
+// eight times, with the EXR byte shuffle and predictor applied first.
+priv const EXR_TEST_GRADIENT: [u8; 17] = b"\x78\x9c\x63\x68\x20\x00\xb6\xb4\xb4\xb8\xe0\xc1\x00\xf5\xad\x1f\xbd"
+
+test "OpenEXR ZIPS checks zlib framing, checksum, output length and block count" {
+    let data = exr_test_header(32, 1, [("Y", 1u32)], 2)
+    exr_test_one(mut data, EXR_TEST_GRADIENT)
+    let result = decode_image(data)?
+    for i in 0u64..8 {
+        assert result.rgba[i * 16..(i + 1) * 16].eq(b"\x00\x00\x00\xff\x89\x89\x89\xff\xbc\xbc\xbc\xff\xff\xff\xff\xff")
+    }
+    data[data.len() - 1] ^= 1
+    assert (try decode_image(data)) is .Err(.Invalid)
+    for width in [31u32, 33] {
+        let mismatch = exr_test_header(width, 1, [("Y", 1u32)], 2)
+        exr_test_one(mut mismatch, EXR_TEST_GRADIENT)
+        assert (try decode_image(mismatch)) is .Err(.Invalid)
+    }
+    let expensive = exr_test_header(256, 1, [("Y", 1u32)], 2)
+    let stream: Vec<u8> = [0x78, 0x9c]
+    for _ in 0..8 { stream.push_bytes(b"\x00\x00\x00\xff\xff") }
+    stream.push_bytes(b"\x63\x60\x18\x05\x23\x19\x00\x00\x02\x00\x00\x01")
+    exr_test_one(mut expensive, stream)
+    assert (try decode_image(expensive)) is .Err(.Limit)
+}
+
+test "OpenEXR ZIP uses signed data windows, reverse chunk order and a short raw final block" {
+    let data = exr_test_header(2, 17, [("Y", 1u32)], 3, 1)
+    let window = std.bytes.find(data, 0, data.len(), b"dataWindow\x00box2i\x00") + 21
+    data.put_u32_le(window, 0xfffffffe)
+    data.put_u32_le(window + 4, 0xfffffff9)
+    data.put_u32_le(window + 8, 0xffffffff)
+    data.put_u32_le(window + 12, 9)
+    let first = data.len() + 16
+    data.push_u64_le(first + 12)
+    data.push_u64_le(first)
+    exr_test_block(mut data, 9, b"\x00\x3c\x00\x00")
+    exr_test_block(mut data, 0xfffffff9, EXR_TEST_GRADIENT)
+    let result = decode_image(data)?
+    assert result.width == 2 && result.height == 17
+    assert result.rgba[..8].eq(b"\x00\x00\x00\xff\x89\x89\x89\xff")
+    assert result.rgba[120..128].eq(b"\xbc\xbc\xbc\xff\xff\xff\xff\xff")
+    assert result.rgba[128..].eq(b"\xff\xff\xff\xff\x00\x00\x00\xff")
+    for n in 0..data.len() { assert (try decode_image(data[..n])) is .Err(_) }
+    data.put_u64_le(first - 16, first)
+    assert (try decode_image(data)) is .Err(.Invalid)
+}
+
+test "OpenEXR RLE interleaves byte planes and bounds both literal and repeat runs" {
+    let data = exr_test_header(16, 1, [("A", 1u32), ("Y", 1)], 1)
+    exr_test_one(mut data, b"\xff\x00\x1e\x80\xff\xbc\x16\x80\xff\x44\x06\x80")
+    let result = decode_image(data)?
+    assert result.rgba[28..36].eq(b"\xff\xff\xff\xff\x00\x00\x00\xff")
+    for payload in [b"\xff\x00", b"\xfe\x00", b"\x7f\x80", b"\x00\xff"] {
+        let bad = exr_test_header(2, 1, [("Y", 1u32)], 1)
+        exr_test_one(mut bad, payload)
+        assert (try decode_image(bad)) is .Err(.Invalid)
+    }
+    let truncated = exr_test_header(2, 1, [("Y", 1u32)], 1)
+    exr_test_one(mut truncated, b"\x01")
+    assert (try decode_image(truncated)) is .Err(.Invalid)
+    let excess = exr_test_header(8, 1, [("Y", 1u32)], 1)
+    exr_test_one(mut excess, b"\x0f\x00\x00\x00")
+    assert (try decode_image(excess)) is .Err(.Invalid)
+    let full = exr_test_header(128, 1, [("Y", 1u32)], 1)
+    let runs = Vec.filled<u8>(129, 0x80)
+    runs.push_bytes(b"\x7f\x80")
+    exr_test_one(mut full, runs)
+    assert decode_image(full)?.rgba.len() == 512
+}
+
+test "OpenEXR rejects unsupported flags, channel sets, sampling and compression" {
+    let data = exr_test_header(1, 1, [("Y", 1u32)])
+    exr_test_one(mut data, b"\x00\x3c")
+    for flag in [0x200u32, 0x800, 0x1000, 0x80000000] {
+        data.put_u32_le(4, 2 | flag)
+        assert (try decode_image(data)) is .Err(.Unsupported)
+    }
+    data.put_u32_le(4, 2)
+    let channel = std.bytes.find(data, 0, data.len(), b"Y\x00\x01\x00\x00\x00")
+    data.put_u32_le(channel + 10, 2)
+    assert (try decode_image(data)) is .Err(.Unsupported)
+    data.put_u32_le(channel + 10, 1)
+    data[channel + 7] = 1
+    assert (try decode_image(data)) is .Err(.Invalid)
+    assert (try decode_image(exr_test_header(1, 1, [("Y", 1u32)], 4))) is .Err(.Unsupported)
+    assert (try decode_image(exr_test_header(1, 1, [("R", 1u32)]))) is .Err(.Unsupported)
+    assert (try decode_image(exr_test_header(1, 1, [("Z", 2u32)]))) is .Err(.Unsupported)
+    assert (try decode_image(exr_test_header(1, 1, [("Y", 1u32), ("Y", 1)]))) is .Err(.Invalid)
+}
+
+test "OpenEXR bounds pixels by the data window and checks display window ordering" {
+    let crop = exr_test_header(1, 1, [("Y", 1u32)])
+    exr_test_one(mut crop, b"\x00\x3c")
+    let display = std.bytes.find(crop, 0, crop.len(), b"displayWindow\x00box2i\x00") + 24
+    crop.put_u32_le(display + 8, 7679)
+    crop.put_u32_le(display + 12, 4319)
+    let decoded = decode_image(crop)?
+    assert decoded.width == 1 && decoded.height == 1 && decoded.rgba.len() == 4
+    crop.put_u32_le(display, 7680)
+    assert (try decode_image(crop)) is .Err(.Invalid)
+}
+
+test "OpenEXR caps attributes, dimensions and chunks before allocating the raster" {
+    for (width, height) in [(16385u32, 1u32), (4097, 4096), (1, 4097)] {
+        let data = exr_test_header(width, height, [("Y", 1u32)])
+        assert (try decode_image(data)) is .Err(.Limit)
+    }
+    let wide = exr_test_header(1, 1, [("Y", 1u32)])
+    let window = std.bytes.find(wide, 0, wide.len(), b"dataWindow\x00box2i\x00") + 21
+    wide.put_u32_le(window, 0x80000000)
+    wide.put_u32_le(window + 8, 0x7fffffff)
+    assert (try decode_image(wide)) is .Err(.Limit)
+    let data = exr_test_header(1, 1, [("Y", 1u32)])
+    data.truncate(data.len() - 1)
+    for i in 0..MAX_IMAGE_CHUNKS { exr_test_attr(mut data, "attr${i}", "string", b"") }
+    data.push(0)
+    assert (try decode_image(data)) is .Err(.Limit)
+}
+
+test "OpenEXR validates required attributes, long names, chunk offsets, sizes and coordinates" {
+    let data = exr_test_header(1, 1, [("Y", 1u32)])
+    data.truncate(data.len() - 1)
+    exr_test_attr(mut data, "this_is_a_custom_long_attribute_name", "string", b"ignored")
+    exr_test_attr(mut data, "type", "string", b"scanlineimage")
+    exr_test_attr(mut data, "chunkCount", "int", b"\x01\x00\x00\x00")
+    data.push(0)
+    let table = data.len()
+    exr_test_one(mut data, b"\x00\x3c")
+    assert (try decode_image(data)) is .Err(.Invalid)
+    data.put_u32_le(4, 0x402)
+    assert decode_image(data)?.rgba.view_of().eq(b"\xff\xff\xff\xff")
+    data[8] = 0x43
+    assert (try decode_image(data)) is .Err(.Invalid)
+    data[8] = 0x63
+    data.put_u32_le(table - 5, 2)
+    assert (try decode_image(data)) is .Err(.Invalid)
+    data.put_u32_le(table - 5, 1)
+    for offset in [0u64, table, table + 9, 0xffffffffffffffff] {
+        data.put_u64_le(table, offset)
+        assert (try decode_image(data)) is .Err(.Invalid)
+    }
+    data.put_u64_le(table, table + 8)
+    data.put_u32_le(table + 8, 1)
+    assert (try decode_image(data)) is .Err(.Invalid)
+    data.put_u32_le(table + 8, 0)
+    for size in [0u32, 1, 3, 0xffffffff] {
+        data.put_u32_le(table + 12, size)
+        assert (try decode_image(data)) is .Err(.Invalid)
+    }
+    data.put_u32_le(table + 12, 2)
+    data.push(0)
+    assert (try decode_image(data)) is .Err(.Invalid)
+}
+
+test "OpenEXR transfer table matches the sRGB curve for every HALF value in range" {
+    for bits in 0u16..0x3c01 {
+        let v = std.f16.from_bits(bits).to_f64()
+        let encoded = if v <= 0.0031308 { 12.92 * v } else { 1.055 * v.pow(1.0 / 2.4) - 0.055 }
+        assert exr_srgb(v) == (255.0 * encoded).round().to_u8()
+    }
+}

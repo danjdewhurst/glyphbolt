@@ -49,9 +49,12 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 ## 4. Convert still images
 
 - [x] Publish a still image-to-ASCII library API and convert local PNG and JPEG files. Bound input bytes, pixel counts and decoded dimensions. [54–55, 59]
-- [ ] Add batch input, newline and NUL lists, explicit HTTP(S) input, EXIF orientation and file watching. Limit download size and redirects. [56–58, 70–71]
+- [x] Apply JPEG EXIF orientation before sizing, with an option to keep the stored orientation. [70]
+- [ ] Add batch input, newline and NUL lists, explicit HTTP(S) input and file watching. Limit download size and redirects. [56–58, 71]
 - [x] Decode still GIF, WebP, TIFF, BMP, QOI, PPM and both TGA variants. Report available codecs with `image --formats`. [60–64, 72]
-- [ ] Add still decoding for 16-bit PGM, SVG, AVIF, HEIF, JPEG XL, XWD, OpenEXR, Radiance HDR, Farbfeld, DDS and ICO. [65–69, 73–75]
+- [x] Decode 16-bit PGM, XWD and Farbfeld. [65, 69, 74]
+- [ ] Extend [OpenEXR and DDS coverage](README.md#supported-image-profiles). Radiance HDR, common OpenEXR scanlines, single DDS textures through BC3 and ICO already work. [73, 75]
+- [ ] Add still decoding for SVG, AVIF, HEIF and JPEG XL. [66–68]
 - [x] Map brightness to presets or custom characters. Render Braille with a configurable threshold. [77–79, 84–85]
 - [ ] Add glyph shape matching, symbol classes, fill symbols, runtime fonts and repeated text. Extend block symbols with sextant and octant shapes. [76, 80–83, 86]
 - [x] Adjust brightness and contrast independently, reverse the ramp and flip images. [93, 95–96]

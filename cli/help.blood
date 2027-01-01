@@ -178,7 +178,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
     let banner = "$flags --font --font-entry --direction --horizontal --vertical --show-hardblank"
     let actions = "list inspect preview validate install"
     let drawing = "--repl --input --output --overwrite --ascii --colour --no-colour --json-errors --help"
-    let images = "--formats --input --output --overwrite --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --palette --threshold --alpha-threshold --matte --brightness --contrast --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
+    let images = "--formats --no-orient --input --output --overwrite --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --palette --threshold --alpha-threshold --matte --brightness --contrast --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
     let commands = "text banner draw fonts image completions --help --version --json-errors"
     let filters = "rainbow metallic mirror flip crop border rotate-0 rotate-45 rotate-90 rotate-135 rotate-180 rotate-225 rotate-270 rotate-315"
     let positions = "nw n ne w c e sw s se"

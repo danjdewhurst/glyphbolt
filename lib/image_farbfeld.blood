@@ -1,0 +1,18 @@
+namespace glyphbolt
+
+// Farbfeld stores unassociated RGBA, most significant byte first.
+// Divide by 257 with rounding to use both bytes of every sample.
+priv fn decode_farbfeld(data: [u8]) -> PixelImage fails { ImageError } {
+    if data.len() < 16 { fail .Invalid }
+    let width = std.bytes.load_u32_be(data, 8).to_u64()
+    let height = std.bytes.load_u32_be(data, 12).to_u64()
+    check_image_size(width, height)?
+    let samples = width * height * 4
+    if data.len() - 16 != samples * 2 { fail .Invalid }
+    let rgba = Vec.with_capacity_u8(samples)
+    for i in 0..samples {
+        let value = std.bytes.load_u16_be(data, 16 + i * 2).to_u32()
+        rgba.push(((value + 128) / 257).to_u8())
+    }
+    PixelImage { width, height, rgba }
+}

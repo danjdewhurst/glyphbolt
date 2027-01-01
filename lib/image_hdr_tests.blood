@@ -1,0 +1,57 @@
+namespace glyphbolt
+
+test "Radiance RGBE honours scan direction and both axis orders" {
+    let axes = ["-Y 2 +X 3", "-Y 2 -X 3", "+Y 2 +X 3", "+Y 2 -X 3",
+                "+X 3 -Y 2", "-X 3 -Y 2", "+X 3 +Y 2", "-X 3 +Y 2"]
+    let expected = ["ABCDEF", "CBAFED", "DEFABC", "FEDCBA", "ACEBDF", "ECAFDB", "BDFACE", "FDBECA"]
+    let reds = [100u8, 137, 165, 188, 207, 225]
+    for n in 0..axes.len() {
+        let data: Vec<u8> = []
+        data.push_bytes("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n${axes[n]}\n")
+        for r in [32u8, 64, 96, 128, 160, 192] {
+            data.push(r)
+            data.push_bytes(b"\x80\x80\x80")
+        }
+        let decoded = decode_image(data)?
+        assert decoded.width == 3 && decoded.height == 2
+        for i in 0..6u64 {
+            assert decoded.rgba[i * 4] == reds[expected[n].byte(i) - 'A']
+            assert decoded.rgba[i * 4 + 1..i * 4 + 4].eq(b"\xbc\xbc\xff")
+        }
+    }
+}
+
+test "Radiance RGBE accepts literal and repeated packets, rejects bad lengths" {
+    let data: Vec<u8> = []
+    data.push_bytes("#?RGBE\r\nFORMAT=32-bit_rle_rgbe\r\n\r\n-Y 1 +X 8\r\n")
+    let start = data.len()
+    data.push_bytes(b"\x02\x02\x00\x08\x04\x20\x40\x60\x80\x84\xa0\x88\x80\x88\x80\x88\x80")
+    let decoded = decode_image(data)?
+    let reds = [100u8, 137, 165, 188, 207, 207, 207, 207]
+    for i in 0..8u64 { assert decoded.rgba[i * 4] == reds[i] }
+    for i in 0..data.len() { assert (try decode_image(data[..i])) is .Err(_) }
+    for bad in [0u8, 9, 137] {
+        data[start + 4] = bad
+        assert (try decode_image(data)) is .Err(.Invalid)
+    }
+    data[start + 4] = 4
+    data[start + 3] = 9
+    assert (try decode_image(data)) is .Err(.Invalid)
+}
+
+test "Radiance RGBE decodes old long repeats and rejects invalid headers and runs" {
+    let data: Vec<u8> = []
+    data.push_bytes("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 257\n")
+    let start = data.len()
+    data.push_bytes(b"\x80\x00\x00\x81\x01\x01\x01\x00\x01\x01\x01\x01")
+    let got = decode_image(data)?
+    for i in 0..257u64 { assert got.rgba[i * 4..i * 4 + 4].eq(b"\xff\x0d\x0d\xff") }
+    data[start + 11] = 2
+    assert (try decode_image(data)) is .Err(.Invalid)
+    data.truncate(start)
+    data.push_bytes(b"\x01\x01\x01\x01")
+    assert (try decode_image(data)) is .Err(.Invalid)
+    assert (try decode_image("#?RGBE\nFORMAT=32-bit_rle_xyze\n\n-Y 1 +X 1\n")) is .Err(.Unsupported)
+    assert (try decode_image("#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +Y 1\n")) is .Err(.Invalid)
+    assert (try decode_image("#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 4096 +X 4097\n")) is .Err(.Limit)
+}
