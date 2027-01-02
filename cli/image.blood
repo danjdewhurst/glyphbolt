@@ -52,6 +52,13 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
     let options = req.image.clone()
     options.width = req.options.width
     options.height = req.options.height
+    options.viewport_width = opts.viewport_width
+    // A detected terminal needs one row for the next prompt. Reserve
+    // it for bottom anchors as well as for the initial fit.
+    options.viewport_height = if req.options.viewport_height == 0 && opts.viewport_height > 0 {
+        std.num.max(1, opts.viewport_height - 1)
+    } else { opts.viewport_height }
+    options.canvas_anchor = opts.canvas_anchor
     if opts.colour is .Plain { options.palette = .Plain }
     else if req.auto_symbols { options.symbols = .Half }
     if !req.font.is_empty() {
@@ -82,8 +89,8 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
         // A multi-row sheet can scroll. Shrinking every row onto a single
         // screen may leave too little space even for the frames and labels.
         let columns = req.batch.layout.columns
-        if opts.viewport_height > 0 && (columns == 0 || paths.len() <= columns) {
-            options.height = std.num.max(1, opts.viewport_height - 1)
+        if columns == 0 || paths.len() <= columns || req.options.viewport_height > 0 {
+            options.height = options.viewport_height
         }
     }
     if req.motion.play || req.playback.snapshot.is_some() {
@@ -95,7 +102,16 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
     } }
     let links = req.batch.links && !(opts.colour is .Plain) && req.output.is_empty() && std.sys.Stdio.is_tty(1)
     let bytes_left = MAX_BATCH_BYTES
+    // An ungridded stack can exceed the display limit even when each
+    // slide fits. Stop before opening more files once that is known.
+    let stack = paths.len() > 1 && req.batch.layout.columns == 0 && req.motion.slides_ms == 0
     for i in 0..paths.len() {
+        if stack {
+            let _ = sheet.size() catch { e => {
+                report(json, "image_layout", e.message())
+                return 2
+            } }
+        }
         let path = paths[i].clone()
         let index = if paths.len() > 1 { i + 1 } else { 0u64 }
         let src = try { read_image(path, req.auto_orient, mut bytes_left, mut sheet, req.graphics)? } catch {
@@ -224,6 +240,11 @@ Character options:
   --height N          Set rows (1-16384). Derive width if omitted.
   --stretch           Fill both dimensions. Otherwise fit within the box.
   --cell-aspect W:H   Cell width to height, 1-1024 each (default 1:2).
+  --viewport WxH      Available columns and rows, e.g. 80x24. Defaults to
+                      the terminal less one prompt row. Set the art size
+                      separately with --width or --height. No clipping.
+  --canvas-anchor P   Place the sheet or frame in that viewport. Choose
+                      nw (default), n, ne, w, c, e, sw, s or se.
   --ignore-terminal   Use 80 columns unless dimensions are set.
                       By default fit the terminal or use 80 columns.
                       Multi-row grids can scroll. Set --height to cap them.
@@ -334,6 +355,7 @@ Exit: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout error.
 Ctrl+C during the interactive probe exits with status 130.
 
 Examples:
+  gbolt image examples/ridge.png --width 32 --viewport 64x16 --canvas-anchor c
   gbolt image examples/ridge.png --graphics auto
   gbolt image examples/ridge.png --graphics probe
   gbolt image examples/ridge.png --graphics kitty --passthrough tmux

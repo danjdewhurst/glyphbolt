@@ -54,6 +54,26 @@ class ImageCommands:
 
 
 class ImageCLI(ImageCommands, unittest.TestCase):
+    def test_viewport_positions_the_canvas_without_clipping_or_resampling(self):
+        art = ("--width", "2", "--height", "1", "--stretch", "--no-colour")
+        for row, vertical in enumerate(("n", "", "s")):
+            for col, horizontal in enumerate(("w", "", "e")):
+                anchor = vertical + horizontal or "c"
+                got = self.render(*art, "--viewport", "7x4", "--canvas-anchor", anchor, data=WHITE)
+                self.assertEqual(got, b"\n" * (0, 1, 3)[row] + b" " * (0, 2, 5)[col] + b"@@\n", anchor)
+        self.assertEqual(self.render(*art, "--viewport", "1x1", "--canvas-anchor", "se", data=WHITE), b"@@\n")
+        self.assertEqual(self.render("--viewport", "7x4", data=WHITE), b"@@@@@@@\n" * 4)
+        self.assertEqual(self.render(*art, "--viewport", "4096x16384", data=WHITE), b"@@\n")
+        oversized = (*art, "--viewport", "4096x16384", "--canvas-anchor", "se")
+        self.error("image_layout", *oversized, data=WHITE)
+        # Reject an impossible display before reading or decoding the file.
+        p = run("./gbolt", "image", *oversized, "--json-errors", data=b"not an image")
+        self.assertEqual((p.returncode, p.stdout), (2, b""))
+        self.assertEqual(json.loads(p.stderr)["code"], "image_layout")
+        self.assertIn("viewport", json.loads(p.stderr)["message"])
+        for flag, value in [("--viewport", "0x3"), ("--viewport", "5"), ("--canvas-anchor", "south")]:
+            self.error("invalid_arguments", flag, value, data=WHITE)
+
     def test_formats_and_help(self):
         self.assertEqual(self.render("--formats").decode().splitlines(),
                          "bmp dds exr farbfeld gif hdr ico jpeg pgm png ppm qoi svg tga tiff webp xwd".split())
@@ -457,6 +477,16 @@ class ImageCLI(ImageCommands, unittest.TestCase):
                     self.assertEqual((p.returncode, p.stderr), (0, b""))
                     os.set_blocking(master, False)
                     self.assertEqual(os.read(master, 1024), expected * 2)
+                for extra, expected in [
+                    ((), b"      @@@@\r\n" * 2),
+                    (("--width", "2"), b"\r\n        @@\r\n"),
+                    (("--viewport", "10x3", "--width", "2"), b"\r\n\r\n        @@\r\n"),
+                    (("--ignore-terminal", "--width", "2"), b"@@\r\n"),
+                ]:
+                    p = run(name, "image", "--canvas-anchor", "se", "--no-colour", *extra,
+                            data=WHITE, stdout=slave, env=env)
+                    self.assertEqual((p.returncode, p.stderr), (0, b""))
+                    self.assertEqual(os.read(master, 1024), expected)
                 # Active diffusion or ordered dithering needs a brightness
                 # ramp. Explicit half blocks use a monochrome threshold.
                 env = dict(os.environ, TERM="xterm-256color", NO_COLOR="", COLORTERM="truecolor")

@@ -51,6 +51,22 @@ def apng(plays=1, corrupt=False):
 
 
 class ImagePlayback(ImageCommands, unittest.TestCase):
+    def test_viewport_applies_to_every_composited_frame_and_snapshot(self):
+        args = (*PLAIN, "--viewport", "8x3", "--canvas-anchor", "se")
+        first = b"\n\n     #\n"
+        last = b"\n\n     # #\n"
+        self.assertEqual(self.render(*args, "--play", data=gif()), first + last)
+        self.assertEqual(self.render(*args, "--snapshot", "1", data=gif()), last)
+        self.assertEqual(self.render(*args, "--snapshot", "1", "--format", "plain", data=gif()), last)
+
+        p = run("./glyphbolt", "image", *PLAIN, "--play", "--frames", "129", "--viewport", "4096x256",
+                "--canvas-anchor", "se", "--json-errors", data=gif(0))
+        self.assertEqual((p.returncode, p.stdout, json.loads(p.stderr)["code"]), (2, b"", "image_limit"))
+        self.assertIn("viewport", json.loads(p.stderr)["message"])
+        # Check the canvas before decoding a damaged frame.
+        self.error("image_layout", *PLAIN, "--snapshot", "3", "--viewport", "4096x16384",
+                   "--canvas-anchor", "se", data=apng(corrupt=True))
+
     def test_file_limits_apply_before_frame_selection(self):
         header = gif()[:19]
         pair = gif()[19:-1]
@@ -210,6 +226,23 @@ class ImagePlayback(ImageCommands, unittest.TestCase):
 
 
 class TerminalImages(PlaybackTerminal, unittest.TestCase):
+    def test_terminal_checks_and_redraws_include_viewport_offsets(self):
+        for viewport in ("10x4", "9x7"):
+            status, out, err = self.terminal("./gbolt", "--play", *PLAIN, "--viewport", viewport,
+                                             "--canvas-anchor", "se", command="image", data=gif())
+            self.assertEqual((status, out, json.loads(err)["code"]), (2, b"", "layout_error"))
+        status, out, err = self.terminal("./gbolt", "--play", *PLAIN, "--viewport", "8x3",
+                                         "--canvas-anchor", "se", "--fps", "500", command="image", data=gif())
+        self.assertEqual((status, err), (0, b""))
+        self.assertIn(b"     #\r\x1b[2A", out)
+        self.assertTrue(out.endswith(b"     # #\x1b[?25h\r\n"))
+
+        status, out, err = self.terminal("./gbolt", "--play", *PLAIN, "--viewport", "8x3",
+                                         "--canvas-anchor", "se", "--continuous", "--alternate-screen",
+                                         action="shrink", command="image", data=gif())
+        self.assertEqual((status, json.loads(err)["code"]), (2, "layout_error"))
+        self.assertTrue(out.endswith(LEAVE))
+
     def test_continuous_pass_budget_fails_before_entering_the_screen(self):
         data = gif()[:19] + gif()[19:-1] * 65 + b";"
         status, out, err = self.terminal("./gbolt", "--continuous", "--play", "--width", "4096",

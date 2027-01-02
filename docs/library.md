@@ -71,6 +71,8 @@ let words = pixels.to_grid(width: 72, symbols: .Repeat("Glyphbolt"), threshold: 
 
 For animated input, [open an animation](image-animation.md) and use `select` or `next` to borrow a composited frame. For repeated renders prepare an `ImageRenderer` once to reuse the validated ramp. Pass a `PixelView` to `renderer.render`. Use `image.pixels()` to borrow the pixels of a `PixelImage`.
 
+To [position an image](images.md#image-viewport) after sampling, set `viewport_width`, `viewport_height` and `canvas_anchor` on `ImageOptions`. These fields position a sheet as one unit. Set `width` and `height` separately to control sampling. `grid.width()` and `grid.height()` describe the canvas. `grid.display_size()`, `renderer.size` and `sheet.slide_size()` include leading space.
+
 Choose [image colours](images.md#choosing-colours) before sampling. Then encode the same grid with `.Ansi` (16 colours), `.Indexed` (256), `.Truecolour` or `.Plain`. The optional second argument to `to_text` defaults to `.Rgb`. It affects only 16- and 256-colour output.
 
 Prepare [shapes](../lib/image_shapes.blood) once for repeated conversions. For a parsed FIGlet or TOIlet font, call `glyphbolt.ImageShapes.from_font(font, "ABCD")?`. For [TrueType outlines](images.md#shape-matching-and-repeated-text), pass the font bytes to `glyphbolt.ImageShapes.from_truetype(bytes, " .AILORT")?`. It reports `ShapeFontError` for invalid data, unsupported outlines, resource limits or an unusable glyph selection. The set owns its masks. You can release the font before rendering.
@@ -95,7 +97,7 @@ Add 1–64 images in row order. Each call borrows the pixels and stores a sample
 
 Use `sheet.into_grid()?` to consume a complete sheet for [export](#exporting-a-grid) or filtering. This keeps the tile layout and labels. Terminal links appear only in styled `sheet.to_text` output.
 
-For a slideshow, prepare a stack with zero columns. After adding the final image, call `sheet.slide_size()?` for the common width and height in cells. Use `sheet.slide(index, .Truecolour)?` to render one slide, numbered from zero.
+Use `sheet.size()?` before decoding the next image to check the minimum display size of the grid or stack, including leading space. The size is exact after the last image. For a slideshow, prepare a stack with zero columns. After adding the final image, call `sheet.slide_size()?` for the common width and height in cells. Use `sheet.slide(index, .Truecolour)?` to render one slide, numbered from zero.
 
 Use `centre_x` and `centre_y` to centre within a tile. Set `margin_x` and `margin_y` in cells per side. The layout's `ascii` setting affects frames and labels. Choose ASCII image symbols separately. A third argument to `add` can supply an absolute local path for an OSC 8 label link. Supply it only for a terminal that accepts links. The renderer escapes the label and encodes the path. Neither string can exceed 4,096 UTF-8 bytes. Plain output always omits links.
 

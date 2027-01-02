@@ -106,7 +106,7 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
                    "--frame" | "--labels" | "--links" |
                    "--play" | "--slideshow-ms" | "--frames" | "--fps" | "--speed" | "--snapshot" |
                    "--loops" | "--hold-ms" | "--alternate-screen" | "--continuous" | "--no-newline" |
-                   "--width" | "--height" | "--ascii" | "--colour" | "--stretch" |
+                   "--width" | "--height" | "--viewport" | "--canvas-anchor" | "--ascii" | "--colour" | "--stretch" |
                    "--invert" | "--flip-x" | "--flip-y" | "--symbols" | "--ramp" | "--repeat" |
                    "--classes" | "--exclude" | "--fill" | "--font" | "--font-entry" | "--glyphs" |
                    "--palette" | "--fg" | "--cell-colour" | "--quantise" | "--threshold" | "--alpha-threshold" | "--brightness" |

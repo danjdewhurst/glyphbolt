@@ -87,7 +87,8 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 
 - [x] Send [Kitty, iTerm2 and Sixel graphics](docs/images.md#terminal-graphics) directly or through tmux and screen. Control escape compression. Fall back to characters when automatic selection cannot confirm a suitable output terminal. [130–133, 135]
 - [x] [Query the terminal](docs/images.md#interactive-probe) for Kitty, iTerm2 and Sixel support on request. Bound both the time and the input size. [134]
-- [ ] Control CPU threads, effort, cursor movement, polite mode, clearing, viewport size and preprocessing. [136–142]
+- [x] Set [image viewport dimensions and canvas position](docs/images.md#image-viewport) independently of the sampling size. [141]
+- [ ] Control CPU threads, effort, cursor movement, polite mode, clearing and preprocessing. [136–140, 142]
 - [x] Ship completion scripts for image options using milestone 1’s generator. [143]
 - [x] List export formats. Add HTML, IRC colours, banner SVG and TGA, PostScript, troff and BBCode. Reuse SVG output for images. Add PNG and configurable raster fonts and backgrounds. [39–42, 127–129]
 

@@ -180,6 +180,13 @@ RGBE and OpenEXR ZIP decoders. Both expand a uniform grey raster and convert
 linear light to sRGB. The test checks that every output byte matches. The
 inputs are highly compressible and exclude file I/O and terminal output.
 
+## Viewport v1
+
+Render [the ridge](../examples/ridge.png) at 32 columns in the lower right
+of a 64 × 16 viewport. Check all bytes against [viewport.txt](viewport.txt),
+including the eight blank lines and the 32 leading spaces on each image row.
+Only compare builds that support image viewports and use the same fixture.
+
 ## Terminal graphics
 
 The CLI comparison decodes the first frame of Flight and writes a

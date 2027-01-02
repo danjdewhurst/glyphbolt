@@ -113,6 +113,16 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(svg.attrib["viewBox"], "0 0 328 368")
         self.assertIn("beacon.svg", "".join(svg.itertext()))
         self.assertIn("ridge.png", "".join(svg.itertext()))
+        offset = (*sheet, "--viewport", "56x30", "--canvas-anchor", "c")
+        moved = ET.fromstring(self.both(*offset, "--format", "svg"))
+        self.assertEqual(moved.attrib["viewBox"], "0 0 384 416")
+        labels = svg.findall(".//{*}text")
+        shifted = moved.findall(".//{*}text")
+        self.assertEqual([el.text for el in shifted], [el.text for el in labels])
+        for before, after in zip(labels, shifted):
+            self.assertEqual(int(after.attrib["x"]), int(before.attrib["x"]) + 7 * 8)
+            self.assertEqual(int(after.attrib["y"]), int(before.attrib["y"]) + 3 * 16)
+        self.assertEqual(self.both(*offset, "--format", "plain"), self.both(*offset, "--no-colour"))
         for diagram in ("publish", "catalogue", "build"):
             args = ("diagram", "--input", f"examples/{diagram}.mmd", "--width", "80", "--format", "svg")
             ET.fromstring(self.both(*args))

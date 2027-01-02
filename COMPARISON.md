@@ -253,9 +253,11 @@ Glyphbolt supports [TrueType fonts and background alpha](docs/exports.md#raster-
 | Use relative cursor positioning | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Limit disruptive escape sequences in polite mode | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Clear the screen before each file | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Set viewport dimensions separately from image dimensions | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Set viewport dimensions separately from image dimensions | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Toggle image preprocessing | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Provide shell completion scripts | ✓ | ✓ | ✗ | ✓ | ✗ | ✗ |
+
+The [image viewport](docs/images.md#image-viewport) positions character output independently of its sampling size.
 
 Glyphbolt sends [one decoded raster](docs/images.md#terminal-graphics) at its original size. Passthrough supports one explicit multiplexer. Compression controls ANSI cell repeats, Kitty zlib and Sixel repeats. Automatic selection checks the environment and output size without sending queries. A separate [interactive probe](docs/images.md#interactive-probe) waits up to 150 ms for replies on a direct terminal.
 

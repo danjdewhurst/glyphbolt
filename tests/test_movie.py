@@ -127,6 +127,17 @@ class MovieTests(unittest.TestCase):
             maximum = self.movie(fmt, *dot, "--plays", str(limit))
             self.assertEqual(info(maximum), (8, 16, limit, [100]))
 
+    def test_viewport_offsets_in_frame_and_slide_exports(self):
+        for fmt, info in FORMATS.items():
+            for anchor, size in [("nw", (24, 16)), ("c", (40, 32)), ("se", (64, 64))]:
+                args = ("--width", "3", "--height", "1", "--stretch",
+                        "--viewport", "8x4", "--canvas-anchor", anchor)
+                frames = self.movie(fmt, "image", "--play", *args, data=gif(0))
+                self.assertEqual(info(frames), (*size, 1, [40, 40]))
+                slides = self.movie(fmt, "image", "examples/ridge.png", "examples/beacon.svg",
+                                    "--slideshow-ms", "170", *args)
+                self.assertEqual(info(slides), (*size, 1, [170, 170]))
+
     def test_playback_uses_source_delays_and_selected_passes(self):
         for fmt, info in FORMATS.items():
             cmd = ("image", "--play", "--width", "3", "--height", "1", "--stretch")
