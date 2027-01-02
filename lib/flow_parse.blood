@@ -4,7 +4,7 @@ priv struct FlowParser {
     chart: Flowchart
     ids: std.BTreeMap<str, u64> = std.BTreeMap.new()
     classes: std.BTreeMap<str, Colour> = std.BTreeMap.new()
-    groups: Vec<str> = []
+    groups: Vec<(str, u64)> = []
     group: u64 = 0
     depth: u64 = 0
     terms: u64 = 0
@@ -104,12 +104,18 @@ priv fn flow_id(mut parser: FlowParser, name: view str, line: u64) -> u64 fails 
     parser.terms += 1
     if parser.terms > 8192 { fail diagram_error(line, .Limit) }
     if parser.ids.get_cloned(name) is .Some(id) { return id }
-    if parser.ids.len() >= MAX_FLOW_NODES { fail diagram_error(line, .Limit) }
+    // A bare endpoint can still turn out to name a later subgraph.
+    if parser.ids.len() >= MAX_FLOW_NAMES { fail diagram_error(line, .Limit) }
     let id = parser.chart.items.len()
     let label = diagram_text(name, line, false)?
     parser.chart.items.push(FlowItem { parent: parser.group, line, label: move label })
     parser.ids.insert(name.to_owned(), id)
     id
+}
+
+// A standalone declaration, shape or class can only refer to a node.
+priv fn flow_require_node(mut parser: FlowParser, id: u64, line: u64) {
+    if parser.chart.items[id].node_line == 0 { parser.chart.items[id].node_line = line }
 }
 
 priv fn flow_node(mut parser: FlowParser, src: str, mut at: u64, line: u64)
@@ -136,6 +142,7 @@ priv fn flow_node(mut parser: FlowParser, src: str, mut at: u64, line: u64)
     while group != 0 && group != parent { group = parser.chart.items[group].parent }
     if group == parent { parser.chart.items[id].parent = parser.group }
     if open > 0 {
+        flow_require_node(mut parser, id, line)
         at += open
         let raw = flow_label_source(src, mut at, close, line)?
         if shape == .Box { shape = flow_slant(raw) }
@@ -144,6 +151,7 @@ priv fn flow_node(mut parser: FlowParser, src: str, mut at: u64, line: u64)
         parser.chart.items[id].shape = shape
     }
     if src[at..].starts_with(":::") {
+        flow_require_node(mut parser, id, line)
         at += 3
         parser.chart.items[id].class_name = flow_name(src, mut at, line) ?? fail diagram_error(line, .Class)
         parser.chart.items[id].class_line = line
@@ -157,7 +165,7 @@ priv fn flow_endpoints(mut parser: FlowParser, src: str, mut at: u64, line: u64)
     loop {
         if at >= src.len() { fail diagram_error(line, .Edge) }
         ids.push(flow_node(mut parser, src, mut at, line)?)
-        if ids.len() > MAX_FLOW_NODES { fail diagram_error(line, .Limit) }
+        if ids.len() > MAX_FLOW_NAMES { fail diagram_error(line, .Limit) }
         if at == src.len() || src.byte(at) != '&' { return ids }
         at += 1
         diagram_gap(src, mut at)
@@ -204,6 +212,10 @@ priv fn flow_arrow(src: str, mut at: u64, line: u64) -> (FlowArrow, str) fails {
 priv fn flow_chain(mut parser: FlowParser, src: str, line: u64) fails { DiagramError } {
     let at = 0u64
     let sources = flow_endpoints(mut parser, src, mut at, line)?
+    if at == src.len() {
+        for id in sources { flow_require_node(mut parser, id, line) }
+        return
+    }
     while at < src.len() {
         let (arrow, label) = flow_arrow(src, mut at, line)?
         let targets = flow_endpoints(mut parser, src, mut at, line)?
@@ -253,6 +265,7 @@ priv fn flow_class(mut parser: FlowParser, src: str, line: u64, definition: bool
     let style = flow_name(src, mut at, line) ?? fail invalid
     if at != src.len() { fail invalid }
     for id in ids {
+        flow_require_node(mut parser, id, line)
         parser.chart.items[id].class_name = style.clone()
         parser.chart.items[id].class_line = line
     }
@@ -274,11 +287,53 @@ priv fn flow_group(mut parser: FlowParser, src: str, line: u64) fails { DiagramE
     }
     let id = if open == src.len() { label.lines[0].clone() } else { src[..open].trim() }
     if id.is_empty() { fail diagram_error(line, .Subgraph) }
-    parser.groups.push(move id)
+    parser.groups.push((move id, parser.chart.items.len()))
     parser.chart.items.push(FlowItem { shape: .Group, parent: parser.group, line, label: move label })
     parser.chart.group_count += 1
     parser.depth += 1
     parser.group = parser.chart.items.len() - 1
+}
+
+// Resolve after the last declaration. A link never changes a frame's
+// parent or its order among siblings, even when it precedes the frame.
+priv fn flow_resolve_frames(mut parser: FlowParser) fails { DiagramError } {
+    if parser.groups.is_empty() && parser.ids.len() <= MAX_FLOW_NODES { return }
+    let frames = Vec.filled<u64>(parser.chart.items.len(), 0)
+    let linked = 0u64
+    for (name, group) in parser.groups {
+        let .Some(id) = parser.ids.get_cloned(name) else { continue }
+        let item = parser.chart.items[id]
+        if item.node_line != 0 { fail diagram_error(item.node_line, .FrameNode) }
+        if frames[id] != 0 { fail diagram_error(item.line, .FrameNode) }
+        frames[id] = group
+        linked += 1
+    }
+    if linked == 0 && parser.ids.len() <= MAX_FLOW_NODES { return }
+
+    // Discard the provisional nodes and translate every index once. A
+    // node's final parent may have been declared after the node itself.
+    let ids = Vec.filled<u64>(frames.len(), 0)
+    let kept = Vec.with_capacity<FlowItem>(frames.len() - linked)
+    let items = std.mem.replace<Vec<FlowItem>>(mut parser.chart.items, move kept)
+    let nodes = 0u64
+    let i = 0u64
+    for item in move items {
+        if frames[i] == 0 {
+            if item.shape != .Group { nodes += 1 }
+            if nodes > MAX_FLOW_NODES { fail diagram_error(item.line, .Limit) }
+            ids[i] = parser.chart.items.len()
+            parser.chart.items.push(move item)
+        }
+        i += 1
+    }
+    for k in 1..frames.len() {
+        if frames[k] != 0 { ids[k] = ids[frames[k]] }
+    }
+    for item in mut parser.chart.items { item.parent = ids[item.parent] }
+    for edge in mut parser.chart.edges {
+        edge.source = ids[edge.source]
+        edge.target = ids[edge.target]
+    }
 }
 
 priv fn flow_statement(mut parser: FlowParser, src: str, line: u64) fails { DiagramError } {
@@ -334,8 +389,9 @@ priv fn flow_statements(mut parser: FlowParser, raw: str, line: u64) fails { Dia
     if !src.is_empty() { flow_statement(mut parser, src, line)? }
 }
 
-/// Parse a local Mermaid graph or flowchart. Node labels can use quoted
-/// delimiters, literal backslash-n or HTML line breaks. No HTML is executed.
+/// Parse a local Mermaid graph or flowchart. A bare link endpoint can name
+/// a subgraph declared later. Node labels can use quoted delimiters, literal
+/// backslash-n or HTML line breaks. No HTML is executed.
 pub fn parse_flowchart(src: str) -> Flowchart fails { DiagramError } {
     let header = diagram_header(src)?
     if !(header.kind is .Flowchart) { fail diagram_error(header.line, .Unsupported) }
@@ -357,12 +413,7 @@ priv fn flow_body(src: str, header: DiagramHeader) -> Flowchart fails { DiagramE
     }
     if parser.group != 0 { fail diagram_error(parser.chart.items[parser.group].line, .Subgraph) }
     if parser.ids.is_empty() { fail diagram_error(header.line, .Empty) }
-    // A frame may be declared after a link. Never turn its ID into a node.
-    for name in parser.groups {
-        if parser.ids.get_cloned(name) is .Some(id) {
-            fail diagram_error(parser.chart.items[id].line, .FrameNode)
-        }
-    }
+    flow_resolve_frames(mut parser)?
     for item in mut parser.chart.items {
         if item.shape is .Group { continue }
         if item.class_name.is_empty() {

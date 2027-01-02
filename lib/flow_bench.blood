@@ -30,6 +30,28 @@ pub fn bench_flowchart(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Include forward references, inter-frame routing and a local direction.
+pub fn bench_frame_flowchart(mut b: std.perf.Bencher) -> u64 {
+    let source = "flowchart LR
+    Push --> ci ==>|pass| cd -.-> Live
+    subgraph ci [Checks]
+        direction TB
+        Lint --> Test
+    end
+    subgraph cd [Release]
+        Package
+    end
+    classDef ready color:#27c187
+    class Test,Live ready
+"
+    let total = 0u64
+    while b.step() {
+        let output = render_flowchart(source, .{ padding: 0 }) ?? return 0
+        total += output.grid.to_text(.Plain).len().black_box()
+    }
+    total
+}
+
 /// Include a two-row title, six compound outlines and two labelled branches.
 pub fn bench_compound_flowchart(mut b: std.perf.Bencher) -> u64 {
     let source = "---

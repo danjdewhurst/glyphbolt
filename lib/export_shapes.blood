@@ -22,13 +22,17 @@ priv fn diagram_mark(text: view str, paint: |u64, u64, u64, u64| -> ()) -> bool 
         "┈" => { paint(0, 7, 2, 2); paint(4, 7, 2, 2) },
         "┊" => { for y in [0u64, 4, 8, 12] { paint(3, y, 2, 2) } },
         "┆" => { for y in [0u64, 6, 12] { paint(3, y, 2, 4) } },
-        "═" | "╪" => {
+        "═" | "╪" | "╧" | "╤" => {
             for y in [6u64, 9] { paint(0, y, 8, 1) }
             if text == "╪" { paint(3, 0, 2, 16) }
+            if text == "╧" { paint(3, 0, 2, 6) }
+            if text == "╤" { paint(3, 10, 2, 6) }
         },
-        "║" | "╫" => {
+        "║" | "╫" | "╟" | "╢" => {
             for x in [2u64, 5] { paint(x, 0, 1, 16) }
             if text == "╫" { paint(0, 7, 8, 2) }
+            if text == "╢" { paint(0, 7, 2, 2) }
+            if text == "╟" { paint(6, 7, 2, 2) }
         },
         "╔" | "╗" | "╚" | "╝" => {
             let right = text is "╔" | "╚"

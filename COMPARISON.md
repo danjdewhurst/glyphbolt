@@ -416,7 +416,7 @@ Glyphbolt [simulates fire and a dripping BLOOD banner](docs/simulations.md) from
 
 Glyphbolt detects graph, flowchart, sequence and entity relationship headers. All four accept a [frontmatter title](docs/diagrams.md#diagram-titles) as a plain or quoted line or a literal or folded block. The reader supports a subset of YAML. It skips configuration and does not expand aliases or tags.
 
-The [local flowchart renderer](docs/diagrams.md#flowcharts) draws [eleven compound node shapes](docs/diagrams.md#compound-node-shapes) from their delimiters. The `@{ shape: ... }` syntax is unsupported. Edges connect individual nodes, including across subgraph frames. A blocked route reports the source line.
+The [local flowchart renderer](docs/diagrams.md#flowcharts) draws [eleven compound node shapes](docs/diagrams.md#compound-node-shapes) from their delimiters. Edges can connect nodes across frames or [link named subgraphs](docs/diagrams.md#links-to-named-subgraphs) by unique ID, including before their declaration. A blocked route reports the source line. The `@{ shape: ... }` syntax is unsupported.
 
 ### Sequence diagrams
 

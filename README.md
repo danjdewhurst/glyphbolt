@@ -171,6 +171,7 @@ Watch the badge take shape in 150 ms steps. The [radio mast](examples/radio.draw
 
 Try the [Publish flowchart](examples/publish.mmd) with `./gbolt diagram --input examples/publish.mmd --ascii`.
 The [order flowchart](examples/orders.mmd) uses a two-line title and [compound node shapes](docs/diagrams.md#compound-node-shapes). Run `./gbolt diagram --input examples/orders.mmd --padding 0`.
+The [release flowchart](examples/frames.mmd) links [named subgraphs](docs/diagrams.md#links-to-named-subgraphs). Run `./gbolt diagram --input examples/frames.mmd --padding 0`.
 
 ### Trace a build
 

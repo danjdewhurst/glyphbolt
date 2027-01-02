@@ -3,6 +3,7 @@ namespace glyphbolt
 pub const MAX_FLOW_NODES: u64 = 128
 pub const MAX_FLOW_EDGES: u64 = 256
 pub const MAX_FLOW_GROUPS: u64 = 32
+priv const MAX_FLOW_NAMES: u64 = MAX_FLOW_NODES + MAX_FLOW_GROUPS
 pub const MAX_FLOW_SPACING: u64 = 64
 pub const MAX_FLOW_PADDING: u64 = 16
 
@@ -40,6 +41,7 @@ priv enum FlowHead { Arrow, Open, Circle, Cross }
 priv struct FlowItem {
     parent: u64
     line: u64
+    node_line: u64 = 0
     label: DiagramText
     shape: FlowShape = .Box
     direction: Option<FlowDirection> = .None

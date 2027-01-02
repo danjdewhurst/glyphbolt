@@ -151,6 +151,8 @@ assert pair.grid.width() == 19 && pair.warnings.is_empty()
 
 `parse_flowchart` retains [compound node shapes](diagrams.md#compound-node-shapes) when you reuse a node ID. Each `render` call sizes the outlines for the requested padding and routes the edges to their visible sides. For example, `glyphbolt.render_flowchart("graph LR; A[[Go]]-->B[(DB)]", .{ padding: 0, width: 13 })?` produces a 13-column compact diagram in either encoding.
 
+Links to [named subgraphs](diagrams.md#links-to-named-subgraphs) resolve during parsing, including forward references. For `graph LR; In --> G --> Out; subgraph G [Jobs]; X; end`, `node_count()` returns 3, `subgraph_count()` returns 1 and `edge_count()` returns 2. Conflicting frame and node IDs produce `.FrameNode`.
+
 ## Exporting a grid
 
 Call [`Grid.export`](../lib/export.blood) with a finished grid. It returns an owned `Vec<u8>` and needs no host capabilities. See [formats and limits](exports.md). The method borrows the grid, so you can reuse it for several formats.

@@ -160,7 +160,7 @@ test "export preserves separate heat, spark and droplet sizes without a font" {
 }
 
 test "export draws diagram connectors, borders and arrowheads within their cells" {
-    let shapes = "─━│┃┆┈┊┌┏┐┓└┗┘┛├┠┣┤┨┫┬┳┴┻┼╂╋═║╔╗╚╝╪╫╭╮╯╰╱╲╳▲▶▷▼◀◁○●✕⟨⟩"
+    let shapes = "─━│┃┆┈┊┌┏┐┓└┗┘┛├┠┣┤┨┫┬┳┴┻┼╂╋═║╔╗╚╝╪╫╧╤╢╟╭╮╯╰╱╲╳▲▶▷▼◀◁○●✕⟨⟩"
     let at = 0u64
     while at < shapes.len() {
         let end = std.text.next_grapheme(shapes, at)
