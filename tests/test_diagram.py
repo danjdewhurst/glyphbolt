@@ -548,12 +548,62 @@ class DiagramCLI(unittest.TestCase):
         self.assertEqual(len(plain.splitlines()), len(text.splitlines()))
         self.assertIn(b"??", plain)
 
+    def test_late_box_skips_unrelated_lanes_without_moving_them(self):
+        statements = ["sequenceDiagram", "A->>B: queue", "B->>C: notify", "box #87bbef Edge",
+                      "participant C as Notify", "participant A as Client", "end",
+                      "participant B as Queue", "C-->>A: ready"]
+        flags = ("--padding", "0", "--spacing-x", "1")
+        source = "; ".join(statements)
+        plain = self.render(*flags, source, "--ascii", "--no-colour")
+        self.assertTrue(plain.isascii())
+        self.assertEqual(plain.count(b"Edge"), 2)
+        self.assertEqual(plain.count(b"Queue"), 2)
+        title = next(row for row in plain.splitlines() if b"Edge" in row)
+        lanes = next(row for row in plain.splitlines() if b"Queue" in row)
+        self.assertLess(lanes.index(b"Client"), lanes.index(b"Queue"))
+        self.assertLess(lanes.index(b"Queue"), lanes.index(b"Notify"))
+        self.assertLess(title.index(b"Edge"), lanes.index(b"Queue"))
+        self.assertLess(lanes.index(b"Queue"), title.rindex(b"Edge"))
+        width = str(max(map(len, plain.splitlines())))
+        self.assertEqual(self.render(*flags, "--width", width, "--ascii", data="\n".join(statements).encode()), plain)
+        colour = self.render(*flags, r"\n".join(statements), "--colour", "rgb")
+        self.assertGreaterEqual(colour.count(b"\x1b[38;2;135;187;239m"), 2)
+        self.assertEqual(re.sub(rb"\x1b\[[0-9;]*m", b"", colour), self.render(*flags, source, "--no-colour"))
+        self.assertNotIn(b" \n", plain)
+
+    def test_sequence_entities_match_literal_labels_without_adding_statements(self):
+        pairs = [("sequenceDiagram", "sequenceDiagram"), ("box #123", "box #123"),
+                 ("participant A as Agent #35;1", 'participant A as "Agent #1"'), ("end", "end"),
+                 ("actor B as #9829;", "actor B as ♥"), ("opt #infin; #amp; #8800;", "opt ∞ & ≠"),
+                 ("A->>B: One#59; #37;#37; B->>A#58; two", 'A->>B: "One; %% B->>A: two"'),
+                 ("Note over B: wrap: e#769; #30028;", "Note over B: wrap: é 界"),
+                 ('B-->>A: "#10003; #quot;ok#quot;"', r'B-->>A: "✓ \"ok\""'), ("end", "end")]
+        encoded, literal = zip(*pairs)
+        for mode in ("--no-colour", "--ascii"):
+            expected = self.render("; ".join(literal), "--padding", "0", mode)
+            for sep in ("\n", r"\n", "; "):
+                art = self.render(sep.join(encoded), "--padding", "0", mode)
+                self.assertEqual(art, expected)
+                self.assertIn(b"One; %% B->>A: two", art)
+                self.assertEqual(art.isascii(), mode == "--ascii")
+        # The other diagram families and quoted sequence IDs keep literal hashes.
+        self.assertIn(b"#59;", self.render('graph LR; A["#59;"]'))
+        self.assertIn(b"#59;", self.render('sequenceDiagram; participant "#59;"'))
+
+    def test_sequence_entities_cannot_insert_controls_or_invalid_scalars(self):
+        for label, kind in (("#27;[2J", "control"), ("#155;2J", "control"),
+                            ("#10;", "control"), ("#8238;", "control"), ("#lrm;", "control"),
+                            ("#55296;", "label"), ("#1114112;", "label")):
+            self.error("invalid_diagram", f"sequenceDiagram\nA->B: safe\nB->A: left{label}right",
+                       line=3, kind=kind)
+        self.error("invalid_diagram", "sequenceDiagram; A->B: a" + "#769;" * 128, line=1, kind="limit")
+
     def test_sequence_intervening_statements_and_escaped_errors_keep_source_lines(self):
         for body, line, kind in (
             ("create actor W\nNote over A: wait\nA->>B: wrong", 2, "lifetime"),
             ("A->>B: hi\ndestroy A\nactivate B\nB->>C: wrong", 3, "lifetime"),
             ("create actor W\nloop work\nNote over A: wait\nend", 2, "lifetime"),
-            ("A->>B: hi\nB->>C: go\nbox Team\nactor A\nparticipant C\nend", 7, "participant_box"),
+            ("A->>B: hi\nbox Team\nactor A\nB->>A: no\nend", 5, "participant_box"),
             ("Note over A,,B: missing", 2, "note"),
             ("Note over A:nowrap: \"unclosed", 2, "label"),
             ("A->>+()()B: invalid", 2, "participant"),

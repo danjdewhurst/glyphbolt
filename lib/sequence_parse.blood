@@ -10,8 +10,9 @@ priv struct SeqParser {
     chart: SequenceDiagram
     ids: std.BTreeMap<str, u64> = std.BTreeMap.new()
     active: Vec<u64> = []
-    box: Option<u64> = .None
-    members: u64 = 0
+    box: Option<SeqBox> = .None
+    // One bit per participant, up to MAX_SEQUENCE_PARTICIPANTS (64).
+    lanes: u64 = 0
     scopes: Vec<SeqScope> = []
     create: Option<SeqPending> = .None
     destroy: Option<SeqPending> = .None
@@ -52,7 +53,7 @@ priv fn seq_text(raw: view str, line: u64) -> DiagramText fails { DiagramError }
     // A quoted phrase inside a sentence keeps its punctuation. Strip
     // delimiters only when they surround the entire label.
     let literal = text.byte(0) == '"' && seq_quote_end(text, 0, line, .Label)? < text.len()
-    diagram_text(text, line, true, literal)?
+    diagram_text(text, line, true, literal, true)?
 }
 
 // Quoted participant IDs can contain arrow operators, "as", commas
@@ -137,13 +138,7 @@ priv fn seq_declare(mut parser: SeqParser, raw: str, line: u64, actor: bool, cre
     let id = seq_person(mut parser, raw[..end], line)?
     if create && (id != count || parser.create.is_some()) { fail diagram_error(line, .Lifetime) }
     if parser.chart.people[id].declared { fail diagram_error(line, .Participant) }
-    if parser.box is .Some(i) {
-        // A declaration can name a lane introduced by an earlier message.
-        // Keep its original position, even if more lanes have appeared since.
-        parser.chart.boxes[i].first = std.num.min(parser.chart.boxes[i].first, id)
-        parser.chart.boxes[i].last = std.num.max(parser.chart.boxes[i].last, id)
-        parser.members += 1
-    }
+    if parser.box.is_some() { parser.lanes |= 1u64 << id }
     if at < raw.len() { parser.chart.people[id].name = seq_text(raw[at..], line)? }
     parser.chart.people[id].declared = true
     parser.chart.people[id].actor = actor
@@ -385,14 +380,20 @@ priv fn seq_branch(mut parser: SeqParser, word: str, raw: str, line: u64) fails 
 }
 
 priv fn seq_end(mut parser: SeqParser, line: u64) fails { DiagramError } {
-    if parser.box is .Some(i) {
-        if parser.members == 0 { let _ = parser.chart.boxes.pop() ?? fail diagram_error(line, .ParticipantBox) }
-        else if parser.chart.boxes[i].last + 1 - parser.chart.boxes[i].first != parser.members {
-            // A frame cannot skip a previously introduced lane in the middle.
-            fail diagram_error(line, .ParticipantBox)
+    if parser.box is .Some(box) {
+        // Declarations may refer to implicit lanes in any order. Draw a
+        // separate frame around each run so outsiders keep their positions
+        // and never acquire a neighbouring group's title or colour.
+        let lane = 0u64
+        while lane < parser.chart.people.len() {
+            if parser.lanes & (1u64 << lane) == 0 { lane += 1; continue }
+            let first = lane
+            while lane < parser.chart.people.len() && parser.lanes & (1u64 << lane) != 0 { lane += 1 }
+            parser.chart.boxes.push(SeqBox { first, last: lane - 1, line: box.line,
+                                              label: box.label.clone(), colour: box.colour })
         }
         parser.box = .None
-        parser.members = 0
+        parser.lanes = 0
         return
     }
     let scope = parser.scopes.pop() ?? fail diagram_error(line, .Fragment)
@@ -440,8 +441,7 @@ priv fn seq_statement(mut parser: SeqParser, src: str, line: u64) fails { Diagra
             "box" => {
                 let (colour, skip) = seq_tint(rest)
                 let label = seq_box_title(rest[skip..], line)?
-                parser.box = .Some(parser.chart.boxes.len())
-                parser.chart.boxes.push(SeqBox { first: MAX_SEQUENCE_PARTICIPANTS, line, label: move label, colour })
+                parser.box = .Some(SeqBox { first: 0, line, label: move label, colour })
             },
             "create" => {
                 let kind = seq_keyword(src, mut at)
@@ -501,6 +501,20 @@ priv fn seq_label_start(parser: SeqParser, raw: str, start: u64, line: u64) -> u
     }
 }
 
+// A quote can start a phrase inside a longer label. An entity terminator
+// within the phrase is never a statement boundary.
+priv fn seq_quoted_boundary(phrase: view str) -> bool {
+    if phrase.contains("%%") { return true }
+    let at = 0u64
+    while at < phrase.len() {
+        if phrase.byte(at) == ';' { return true }
+        if phrase.byte(at) == '#' && seq_entity(phrase, at) is .Some((_, end)) {
+            at = end
+        } else { at += 1 }
+    }
+    false
+}
+
 priv fn seq_statements(mut parser: SeqParser, raw: str, line: u64) fails { DiagramError } {
     let at = 0u64
     let start = 0u64
@@ -529,7 +543,7 @@ priv fn seq_statements(mut parser: SeqParser, raw: str, line: u64) fails { Diagr
             let end = seq_quote_end(raw, at, line, kind)?
             // Do not consume a subsequent statement or comment when an
             // opening quote is only closed inside that later statement.
-            if at == label && (raw[at..end].contains(";") || raw[at..end].contains("%%")) {
+            if at == label && seq_quoted_boundary(raw[at..end]) {
                 let next = end
                 diagram_gap(raw, mut next)
                 if next < raw.len() && raw.byte(next) != ';' && !raw[next..].starts_with("%%") {
@@ -540,6 +554,10 @@ priv fn seq_statements(mut parser: SeqParser, raw: str, line: u64) fails { Diagr
             continue
         }
         if b == '%' && at + 1 < raw.len() && raw.byte(at + 1) == '%' { break }
+        if b == '#' && at >= label && seq_entity(raw, at) is .Some((_, end)) {
+            at = end
+            continue
+        }
         if b == ';' {
             seq_statement(mut parser, std.text.trim_view(raw[start..at]), line)?
             start = at + 1
@@ -586,7 +604,7 @@ priv fn seq_body(src: str, header: DiagramHeader) -> SequenceDiagram fails { Dia
     }
     if parser.create is .Some(p) { fail diagram_error(p.line, .Lifetime) }
     if parser.destroy is .Some(p) { fail diagram_error(p.line, .Lifetime) }
-    if parser.box is .Some(i) { fail diagram_error(parser.chart.boxes[i].line, .ParticipantBox) }
+    if parser.box is .Some(box) { fail diagram_error(box.line, .ParticipantBox) }
     if !parser.scopes.is_empty() { fail diagram_error(parser.scopes[parser.scopes.len() - 1].line, .Fragment) }
     if parser.chart.people.is_empty() { fail diagram_error(header.line, .Sequence) }
     move parser.chart

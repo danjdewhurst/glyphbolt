@@ -27,6 +27,8 @@ Use classDef for node label colours or box and rect for sequence frames.
 Start a sequence with sequenceDiagram\\n to separate statements with \\n.
 Use <br/> for a label break in this form. A create or destroy directive
 binds to the next message. Notes can use wrap: or nowrap: after the colon.
+Use #59; for a semicolon and #35; for a hash in sequence labels. A box
+around separate groups of lanes repeats its title over each group.
 
   --direction DIR    Flowcharts only. Override with LR, RL, TD, TB or BT.
   --spacing-x N      Horizontal gap, 1..64 cells (default 4).
