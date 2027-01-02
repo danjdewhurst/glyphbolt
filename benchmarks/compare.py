@@ -209,6 +209,8 @@ def main():
                   "--snapshot", "15", "--ascii", "--no-colour")),
         "image": ("PNG to ASCII (80 × 20)", ("examples/ridge.png",),
                   ("image", "examples/ridge.png", "--width", "80", "--ascii", "--no-colour")),
+        "watch": ("Watch the initial PNG (24 columns)", ("examples/ridge.png",),
+                  ("image", "examples/ridge.png", "--watch", "--frames", "1", "--width", "24", "--ascii", "--no-colour")),
         "viewport": ("PNG at the lower right (64 × 16 viewport)", ("examples/ridge.png",),
                      ("image", "examples/ridge.png", "--width", "32", "--viewport", "64x16",
                       "--canvas-anchor", "se", "--ascii", "--no-colour")),

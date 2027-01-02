@@ -3,6 +3,8 @@ namespace cli
 @derive(Copy)
 priv struct ImagePlayback {
     play: bool = false
+    watch: bool = false
+    duration_ms: u64 = 30_000
     slides_ms: u64 = 0
     speed: u64 = 100
     relative: bool = false
@@ -16,6 +18,22 @@ priv fn check_image_playback(mut req: Request, seen: Set<str>) fails { Usage } {
     let sheet = req.motion.slides_ms > 0
     let movie = req.motion.play
     let snapshot = req.playback.snapshot.is_some()
+    if req.motion.watch {
+        if movie || sheet || snapshot || req.batch.from_list || req.batch.files.len() != 1 || req.input.is_empty() {
+            fail Usage { message: "Use --watch with one local image path. Omit playback, snapshots and lists." }
+        }
+        if !req.output.is_empty() || req.format.is_some() || req.animation_format.is_some() ||
+           req.batch.links || seen.contains("--fps") || seen.contains("--speed") || seen.contains("--loops") ||
+           seen.contains("--hold-ms") || seen.contains("--no-newline") {
+            fail Usage { message: "Watch on stdout. Omit links, file exports, playback timing, loops and --no-newline." }
+        }
+        if req.playback.continuous && (seen.contains("--duration-ms") || seen.contains("--frames")) {
+            fail Usage { message: "Use --continuous without --duration-ms and --frames." }
+        }
+        if !seen.contains("--frames") { req.playback.frames = 0 }
+        return
+    }
+    if seen.contains("--duration-ms") { fail Usage { message: "Use --duration-ms with --watch." } }
     if (movie && sheet) || (snapshot && (movie || sheet)) {
         fail Usage { message: "Choose one of --play, --snapshot or --slideshow-ms." }
     }

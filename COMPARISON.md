@@ -141,12 +141,13 @@ TOIlet can crop all four margins and apply a border. The pyfiglet option strips 
 | JPEG XL input | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | X Window Dump input | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Apply JPEG EXIF orientation to local files | ✓ | ✓ | ✗ | ✓ | ✓ | ✗ |
-| Live refresh when input file changes | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Live refresh when input file changes | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | TGA input | ✓ | ◐ | ✗ | ✓ | ◐ | ◐ |
 | OpenEXR and Radiance HDR input | ◐ | ◐ | ✗ | ✓ | ✗ | ✗ |
 | Farbfeld input | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | DDS and ICO input | ◐ | ◐ | ✗ | ✓ | ✗ | ✗ |
 
+- Glyphbolt [watches a local file](docs/images.md#watch-a-file) for content changes, including replacements at the same path.
 - Glyphbolt combines the Blood 0.0.30 image and SVG packages with local decoders. The [static SVG profile](docs/images.md#static-svg) supports shapes, paths and linear gradients. Convert text to paths and flatten filters before use. See [formats and limits](docs/images.md#converting-images) and [supported image profiles](docs/images.md#supported-image-profiles).
 - Glyphbolt accepts [up to 64 local images](docs/images.md#image-batches-and-layout). Use paths or read a UTF-8 list from a regular file or stdin.
 - Chafa can use optional codecs. Its macOS ImageIO fallback accounts for the ◐ marks above. ImageIO decoded sample files for each of those formats on macOS 26.7.3, including 16-bit PGM. Other system versions may differ.

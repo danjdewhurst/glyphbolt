@@ -1,0 +1,95 @@
+namespace cli
+
+// Re-open the path after metadata changes. An editor can publish a new
+// inode with the same length and modification time as the old file.
+priv fn watch_updates(req: Request, options: glyphbolt.ImageOptions, mode: glyphbolt.ColourMode,
+                      mut writer: FrameWriter) -> PlaybackResult
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
+    fails { std.sys.IoError, glyphbolt.ImageError, glyphbolt.ImageRenderError } {
+    let path = std.path.OsPath.from_str(req.input)
+    let previous: Option<std.sys.Stat> = .None
+    let contents = std.bytes.Bytes.new()
+    let tick = std.time.Timer.start()
+    let limit = req.motion.duration_ms * 1_000_000
+    let count = 0u64
+    let width = 0u64
+    let height = 0u64
+    loop {
+        if count > 0 && !req.playback.continuous && tick.elapsed_ns() >= limit { return .Done }
+        // No normal event is requested. Poll still reports a hangup or
+        // error if a downstream reader has left an otherwise idle pipe.
+        if count > 0 && !writer.terminal && std.os.term_poll(1, 0, 0) > 0 { return .Closed }
+        let resumed = writer.active && std.os.term_exit_take_resumed() != 0
+        if resumed {
+            if std.os.term_exit_resume_err_for(1) != 0 { return .WriteFailed }
+            writer.reposition = true
+            writer.up = 0
+            width = 0
+            height = 0
+        }
+        let info = std.sys.Fs.stat_follow_os(path)?
+        if !(info.kind is .File) || info.len > glyphbolt.MAX_IMAGE_BYTES {
+            fail std.sys.io(.Invalid, req.input)
+        }
+        let changed = false
+        if previous != .Some(info) {
+            previous = .Some(info)
+            let next = std.sys.Fs.read_regular_bounded(req.input, glyphbolt.MAX_IMAGE_BYTES)?
+            if count == 0 || contents.view_of() != next.view_of() {
+                contents = move next
+                changed = true
+            }
+        }
+        if changed || resumed {
+            let sheet = glyphbolt.ImageSheet.new(1, options.clone(), req.batch.layout)?
+            let src = decode_input_image(req.input, contents.view_of(), req.auto_orient, mut sheet, .Characters)?
+            let label = if req.batch.layout.labels { std.path.file_name(req.input) ?? "" } else { "" }
+            sheet.add(src, label)?
+            let text = sheet.to_text(mode, req.quantisation, req.graphics_options.compress)?
+            let (cols, rows) = sheet.size()?
+            // Redraw the entire previous rectangle when a replacement
+            // shrinks. Pipes receive only the new artwork.
+            if writer.terminal && !writer.clear {
+                height = std.num.max(height, rows)
+                width = std.num.max(width, cols)
+                if height > rows { text.push(std.text.repeat("\n", height - rows)) }
+            } else {
+                width = cols
+                height = rows
+            }
+            let status = write_frame(mut writer, text, width, height, 0, 0, false)
+            if !(status is .Done) { return status }
+            if changed {
+                count += 1
+                if count == req.playback.frames { return .Done }
+            }
+        } else if writer.terminal && !fits_terminal(width, height) { return .TooSmall }
+        let elapsed = tick.elapsed_ns()
+        if !req.playback.continuous && elapsed >= limit { return .Done }
+        let wait = if req.playback.continuous { 250_000_000u64 } else { std.num.min(250_000_000, limit - elapsed) }
+        std.time.sleep(std.time.nanos(wait))
+    }
+}
+
+priv fn watch_image(req: Request, options: glyphbolt.ImageOptions, mode: glyphbolt.ColourMode,
+                    terminal: bool, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } {
+    let writer = frame_writer(req.playback, mode, terminal)
+    writer.clear = req.motion.clear
+    writer.relative = req.motion.relative
+    let (code, message, status) = try {
+        let result = watch_updates(req, options, mode, mut writer)?
+        return end_playback(writer, result, json)
+    } catch {
+        std.sys.IoError { kind: .Invalid, .. } => ("invalid_input", "Watch a regular file up to 16 MiB.", 2u8),
+        std.sys.IoError { .. } => ("input_error", "Cannot read the watched image. Check the path and permissions.", 1u8),
+        glyphbolt.ImageError.Unsupported => ("unsupported_image", glyphbolt.ImageError.Unsupported.message(), 2u8),
+        glyphbolt.ImageError.Invalid => ("invalid_image", glyphbolt.ImageError.Invalid.message(), 2u8),
+        glyphbolt.ImageError.Limit => ("image_limit", glyphbolt.ImageError.Limit.message(), 2u8),
+        e => ("image_layout", e.message(), 2u8),
+    }
+    let cleanup = end_playback(writer, .Done, json)
+    if cleanup != 0 { return cleanup }
+    report(json, code, message)
+    status
+}

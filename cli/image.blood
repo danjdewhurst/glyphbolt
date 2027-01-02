@@ -24,17 +24,22 @@ priv fn read_image(path: str, auto_orient: bool, mut bytes_left: u64, mut sheet:
     fails { Usage, std.sys.IoError, glyphbolt.ImageError } {
     if sheet.pixels_left() == 0 { fail glyphbolt.ImageError.Limit }
     let data = read_image_bytes(path, mut bytes_left)?
+    decode_input_image(path, data.view_of(), auto_orient, mut sheet, graphics)?
+}
+
+priv fn decode_input_image(path: str, data: [u8], auto_orient: bool, mut sheet: glyphbolt.ImageSheet,
+                           graphics: GraphicsMode) -> glyphbolt.PixelImage fails { glyphbolt.ImageError } {
     // An explicit protocol sends a single native-size raster. Keep the
     // normal SVG sampling and batch budgets for automatic fallback.
     let max_pixels = if graphics is .Explicit(_) { glyphbolt.MAX_GRAPHICS_PIXELS } else { sheet.pixels_left() }
     try {
         if graphics is .Explicit(_) {
-            glyphbolt.decode_image(data.view_of(), auto_orient, 0, max_pixels)?
-        } else { sheet.decode(data.view_of(), auto_orient)? }
+            glyphbolt.decode_image(data, auto_orient, 0, max_pixels)?
+        } else { sheet.decode(data, auto_orient)? }
     } catch {
         glyphbolt.ImageError.Unsupported => {
             if std.text.ascii_lower_str(path).ends_with(".tga") {
-                return glyphbolt.decode_tga(data.view_of(), max_pixels)?
+                return glyphbolt.decode_tga(data, max_pixels)?
             }
             fail glyphbolt.ImageError.Unsupported
         },
@@ -93,6 +98,7 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
             options.height = options.viewport_height
         }
     }
+    if req.motion.watch { return watch_image(req, options, opts.colour, terminal, json) }
     if req.motion.play || req.playback.snapshot.is_some() {
         return image_animation(req, options, opts.colour, terminal, raster, json)?
     }
@@ -219,6 +225,7 @@ priv fn publish_image(req: Request, move text: str, json: bool, paths: [str] = [
 priv fn image_help() -> str {
     "Usage: glyphbolt image [OPTIONS] [--] [FILE ...]
        gbolt image --files-from LIST [--null] [OPTIONS]
+       gbolt image FILE --watch [--duration-ms N] [--frames N]
        gbolt image FILE --play [--frames N] [--speed PERCENT | --fps N]
        gbolt image FILE --snapshot N [--output FILE]
        gbolt image FILE ... --slideshow-ms N [--loops N]
@@ -305,6 +312,11 @@ Character options:
                       Redirected and saved output never includes links.
 
 Playback
+  --watch             Show one local still and refresh it on change. Check
+                      every 250 ms. Stop after 30 s or use --duration-ms N
+                      (1-3600000), --frames N or terminal --continuous.
+                      The first image counts. Replace the file atomically.
+  --duration-ms N      Limit --watch in milliseconds. Output goes to stdout.
   --play              Play one GIF, APNG or animated WebP. Stdin works too.
   --snapshot N        Select a composited frame instead. Count from 0.
                       Omit grid, links, labels, border, margins and centring
@@ -398,6 +410,7 @@ Ctrl+C during the interactive probe exits with status 130.
 
 Examples:
   gbolt image examples/ridge.png --width 32 --viewport 64x16 --canvas-anchor c
+  gbolt image examples/ridge.png --watch --duration-ms 5000 --width 40
   gbolt image examples/ridge.png --relative on --width 24
   gbolt image examples/ridge.png examples/beacon.svg --slideshow-ms 900 --clear
   gbolt image examples/flight.png --play --frames 2 --polite on
