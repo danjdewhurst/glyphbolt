@@ -48,6 +48,8 @@ class DiagramCLI(unittest.TestCase):
         self.assertIn(b"@{ shape: cyl", help_text)
         self.assertIn(b"examples/order-shapes.mmd", help_text)
         self.assertIn(b"examples/labels.mmd", help_text)
+        self.assertIn(b"examples/handoff.mmd", help_text)
+        self.assertIn(rb"sequenceDiagram\n", help_text)
         # A crow's-foot operator like ||--o{ contains two hyphens.
         flags = set(re.findall(rb"(?<!\S)--[a-z][a-z-]*", help_text))
         for shell in ("bash", "zsh"):
@@ -491,6 +493,82 @@ class DiagramCLI(unittest.TestCase):
         self.assertIn(b'"Yes" she said', art)
         self.assertIn("◀".encode(), art)
         self.assertNotIn(b"private", art)
+
+    def test_sequence_handoff_matches_files_inline_escaped_and_multiline(self):
+        path = Path("examples/handoff.mmd")
+        source = path.read_text()
+        statements = [line.strip() for line in source.splitlines()]
+        for mode in (("--ascii",), ("--no-colour",), ("--colour", "rgb")):
+            flags = ("--width", "80", "--padding", "0", *mode)
+            art = self.render(*flags, "--input", path)
+            self.assertEqual(self.render(*flags, data=source.replace("\n", "\r\n").encode()), art)
+            self.assertEqual(self.render(*flags, "; ".join(statements)), art)
+            self.assertEqual(self.render(*flags, r"\n".join(statements)), art)
+            self.assertNotIn(b" \n", art)
+            self.assertNotIn(b"LightBlue", art)
+            self.assertNotIn(b"wrap:", art)
+            for label in (b"Jobs", b"Submit", b"Ready", b"to run", b"2. Start", b"opt Finished",
+                          b"3. Result", b"4. Done"):
+                self.assertIn(label, art)
+            self.assertEqual(art.count(b"Worker"), 1)
+            if mode == ("--ascii",):
+                self.assertTrue(art.isascii())
+                self.assertEqual(art, Path("benchmarks/handoff.txt").read_bytes())
+            elif mode == ("--no-colour",):
+                plain = art
+                self.assertIn("▶○".encode(), plain)
+                self.assertIn("╳".encode(), plain)
+                self.assertNotIn(b"\x1b", plain)
+            else:
+                self.assertIn(b"\x1b[38;2;173;216;230m", art)
+                self.assertEqual(re.sub(rb"\x1b\[[0-9;]*m", b"", art), plain)
+        flags = ("--input", path, "--padding", "0", "--ascii", "--json-errors")
+        exact = self.render(*flags, "--width", "33")
+        self.assertEqual(max(map(len, exact.splitlines())), 33)
+        for name in NAMES:
+            p = run(name, "diagram", *flags, "--width", "32")
+            self.assertEqual((p.returncode, p.stdout), (0, exact))
+            warning = json.loads(p.stderr)
+            self.assertEqual((warning["code"], warning["actual"], warning["target"]),
+                             ("diagram_width", 33, 32))
+
+    def test_sequence_annotations_and_directives_do_not_lose_messages(self):
+        src = (r'sequenceDiagram\nA->B: first %% hidden\ncreate actor C as 界\n'
+               r'destroy B\nNote over B,A:NoWrAp: "é; %% text"\nopt work\n'
+               r'B->> + () C: go\nend\nC-->> - () A: reply')
+        text = self.render(src, "--padding", "0", "--coordinates").decode()
+        self.assertIn("é; %% text", text)
+        self.assertIn("界", text)
+        self.assertNotIn("hidden", text)
+        self.assertLess(text.index("é; %% text"), text.index("界"))
+        self.assertLess(text.index("go"), text.index("╳"))
+        self.assertLess(text.index("╳"), text.index("reply"))
+        plain = self.render(src, "--padding", "0", "--coordinates", "--ascii")
+        self.assertTrue(plain.isascii())
+        self.assertEqual(len(plain.splitlines()), len(text.splitlines()))
+        self.assertIn(b"??", plain)
+
+    def test_sequence_intervening_statements_and_escaped_errors_keep_source_lines(self):
+        for body, line, kind in (
+            ("create actor W\nNote over A: wait\nA->>B: wrong", 2, "lifetime"),
+            ("A->>B: hi\ndestroy A\nactivate B\nB->>C: wrong", 3, "lifetime"),
+            ("create actor W\nloop work\nNote over A: wait\nend", 2, "lifetime"),
+            ("A->>B: hi\nB->>C: go\nbox Team\nactor A\nparticipant C\nend", 7, "participant_box"),
+            ("Note over A,,B: missing", 2, "note"),
+            ("Note over A:nowrap: \"unclosed", 2, "label"),
+            ("A->>+()()B: invalid", 2, "participant"),
+        ):
+            self.error("invalid_diagram", data=("sequenceDiagram\n" + body).encode(), line=line, kind=kind)
+        self.error("invalid_diagram", r"sequenceDiagram\nA->>B: hi\nB->>C", line=1, kind="message")
+        self.error("invalid_diagram", "sequenceDiagram\\nA->B: ok %% \x1b[2J\\nB->A: done",
+                   line=1, kind="control")
+
+    def test_sequence_header_comment_and_hyphenated_senders(self):
+        body = "opt-xml->>end-xfer: one\\ntwo\nend-xfer-->>opt-xml: reply"
+        plain = self.render("sequenceDiagram\n" + body)
+        self.assertEqual(self.render(data=("sequenceDiagram %% C:\\notes\r\n" + body).encode()), plain)
+        for token in (b"opt-xml", b"end-xfer", b"one", b"two", b"reply"):
+            self.assertIn(token, plain)
 
     def test_sequence_quoted_participants(self):
         src = 'sequenceDiagram; "Input->Output" ->> "Build: CI": Start; Note over "Build: CI": Ready'

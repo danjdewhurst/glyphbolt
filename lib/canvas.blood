@@ -193,6 +193,13 @@ priv fn draw_step(direction: Direction) -> (i64, i64) {
 /// Steps advance by the glyph width horizontally and one row vertically.
 pub fn Canvas.write(mut canvas: Canvas, at: Point, direction: Direction, text: str, style: Style)
     fails { CanvasError } {
+    draw_run(mut canvas, at, direction, text, style, false)?
+}
+
+// A validated diagram label may begin with zero-width marks. Keep them
+// with its first visible cell, clear of the neighbouring border or padding.
+priv fn draw_run(mut canvas: Canvas, at: Point, direction: Direction, text: str, style: Style, keep_leading: bool)
+    fails { CanvasError } {
     draw_validate(at.x, at.y)?
     let clean = draw_clean(mut canvas, text)?
     let (dx, dy) = draw_step(direction)
@@ -208,6 +215,7 @@ pub fn Canvas.write(mut canvas: Canvas, at: Point, direction: Direction, text: s
         let glyph: view str = clean[start..i]
         let width = std.text.grapheme_width(glyph)
         if width == 0 { continue }
+        if keep_leading && ink.is_empty() && start > 0 { glyph = clean[..i] }
         if glyph.len() > MAX_MARK_BYTES || width > 2 { fail .Limit }
         let x = if dx < 0 { cursor.x + 1 - width.to_i64() } else { cursor.x }
         area = draw_union(area, Rect { x, y: cursor.y, width, height: 1 })?

@@ -1,0 +1,230 @@
+namespace glyphbolt
+
+test "sequence single-argument sources keep comments, labels and physical line numbers separate" {
+    let escaped = "SeQuEnCeDiAgRaM\\n%% hidden\\nA->>B: one<br/>two %% inline\\nB-->>A: reply"
+    assert detect_diagram(escaped)? == .Sequence
+    let .Sequence(chart) = parse_diagram(escaped)? else { std.test.fail_msg("Expected sequence"); return }
+    assert chart.message_count() == 2 && chart.events[1].line == 1
+    assert chart.events[0].text.lines == ["one", "two"].to_vec()
+    assert parse_sequence("sequenceDiagram %% header\\nA->>B: hi\\nB->>A: ok")?.message_count() == 2
+    let path = parse_sequence("sequenceDiagram %% C:\\notes\r\nA->>B: one\\ntwo")?
+    assert path.events[0].line == 2 && path.events[0].text.lines == ["one", "two"].to_vec()
+    let label = "sequenceDiagram; A->>B: one\\ntwo; B-->>A: reply"
+    let lines = "sequenceDiagram\r\nA->>B: one<br>two\r\nB-->>A: reply"
+    for ascii in [true, false] {
+        let output = chart.render(.{ ascii, padding: 0 })?.grid.to_text(.Plain)
+        assert output == seq_example(label, ascii)? && output == seq_example(lines, ascii)?
+    }
+    let backslash = parse_sequence("sequenceDiagram\\nA->>B: \\\\n\\nB->>A: check")?
+    assert backslash.events[0].text.lines[0] == "\\n" && backslash.message_count() == 2
+    let bad = try parse_sequence("---\ntitle: Reply\n---\nsequenceDiagram\\nA->>B: ok\\nB->>A")
+    assert bad is .Err(e) && e.line == 4 && e.kind == .Message
+}
+
+test "sequence directives bind at the next message across declarations, notes and control frames" {
+    let src = "sequenceDiagram; A->>B: first; create actor C as Worker; participant D; destroy B"
+    let chart = parse_sequence("$src; activate B; loop work; Note over A: waiting; B-->>-C: retry; end; C->>D: done")?
+    assert chart.participant_count() == 4 && chart.message_count() == 3
+    assert chart.people[1].died == .Some(4) && chart.people[2].born == .Some(4)
+    assert chart.people[2].actor && chart.people[2].name.lines[0] == "Worker"
+    let scene = seq_scene(chart, .{ padding: 0 }, false)?
+    let grid = chart.render(.{ padding: 0 })?.grid
+    let worker = scene.layout.columns[2]
+    let old = scene.layout.columns[1]
+    let note = scene.layout.rows[3]
+    assert grid.cell(worker.x, note.y) is .Some(c) && c.text == " "
+    assert grid.cell(old.x, note.y) is .Some(c) && c.text == "┃"
+    assert grid.cell(old.x, old.stop) is .Some(c) && c.text == "╳"
+    assert grid.cell(old.x, scene.layout.rows[6].wire) is .Some(c) && c.text == " "
+    let once = parse_sequence("sequenceDiagram; create participant W; destroy W; A->>W: use")?
+    assert once.people[0].born == .Some(0) && once.people[0].died == .Some(0)
+    let text = once.render(.{})?.grid.to_text(.Plain)
+    assert text.split("W").len() == 2 && text.contains("╳")
+}
+
+test "late sequence declarations keep original lanes and drop empty boxes" {
+    let src = "sequenceDiagram; A->>B: call; B->>C: done; box Empty; end; opt view"
+    let chart = parse_sequence("$src; box LightBlue Service; actor B as Worker; end; B-->>A: reply; end")?
+    assert chart.boxes.len() == 1 && chart.boxes[0].first == 1 && chart.boxes[0].last == 1
+    assert chart.people[1].actor && chart.people[2].name.lines[0] == "C"
+    assert chart.boxes[0].colour == (Colour.Rgb { r: 173, g: 216, b: 230 })
+    let text = chart.render(.{})?.grid.to_text(.Plain)
+    assert text.contains("Service") && text.contains("Worker") && !text.contains("LightBlue") && !text.contains("Empty")
+    let reversed = parse_sequence("sequenceDiagram; A->>B: call; box Team; participant B; participant A; end")?
+    assert reversed.boxes[0].first == 0 && reversed.boxes[0].last == 1
+}
+
+test "sequence colour prefixes leave complete quoted captions and plain titles" {
+    for name in ["aQuA", "RGB (0, 255, 255)", "rGbA(0,255,255,0.4)", "#0ff6", "#00FFFF80"] {
+        let chart = parse_sequence("sequenceDiagram; box $name \"A; %% B\"; actor D; end; rect $name Run; D->>D: OK; end")?
+        assert chart.boxes[0].label.lines[0] == "A; %% B"
+        assert chart.boxes[0].colour == (Colour.Rgb { r: 0, g: 255, b: 255 })
+        assert chart.events[0].text.lines[0] == "rect Run"
+        let grid = chart.render(.{})?.grid
+        assert grid.to_text(.Truecolour).contains("\x1b[38;2;0;255;255m")
+        assert !grid.to_text(.Plain).contains(name)
+    }
+    for prefix in ["Transparent", "hsl(120, 100%, 50%)", "HSLA (120, 50%, 50%, 0.3)"] {
+        let chart = parse_sequence("sequenceDiagram; box $prefix Facade; participant A; end")?
+        assert chart.boxes[0].colour == .Default && chart.boxes[0].label.lines[0] == "Facade"
+    }
+    for title in ["Rose", "MyTeam", "rgb widgets", "#abcg", "redder", "\"Blue team\""] {
+        let chart = parse_sequence("sequenceDiagram; box $title; actor X; end")?
+        assert chart.boxes[0].colour == .Default && chart.boxes[0].label.width > 0
+    }
+    let box = parse_sequence("sequenceDiagram; box rgb(2, 3, 4) <br>API<br/>Queue<br>; participant A; end")?
+    assert box.boxes[0].label.lines == ["API", "Queue"].to_vec()
+    assert box.render(.{})?.grid.to_text(.Plain).split("\n")[0].contains("API")
+}
+
+test "sequence circles, spaced activation signs and keyword senders preserve the message" {
+    for arrow in ["->", "-->", "->>", "-->>", "-x", "--x", "-)", "--)", "<<->>", "<<-->>"] {
+        let src = "sequenceDiagram; A () $arrow + () B: call; B () $arrow - () A: reply"
+        let chart = parse_sequence(src)?
+        assert chart.message_count() == 2 && chart.participant_count() == 2
+        for i in 0..2 {
+            assert chart.events[i].action is .Message { arrow: spec, .. } && spec.circle_from && spec.circle_to &&
+                spec.change == (if i == 0 { SeqChange.Enter } else { SeqChange.Leave })
+        }
+        assert chart.render(.{})?.grid.to_text(.Plain).split("○").len() == 5
+        assert seq_example(src)? == seq_example(src.replace("+ ()", "() +").replace("- ()", "() -"))?
+    }
+    for sender in ["Note", "activate job", "deactivate job", "destroy cache", "create job", "autonumber",
+                   "end-user", "loop.service", "par=job", "alt_cache", "opt-in",
+                   "opt-xml", "end-xfer", "par-x1", "loop-xray"] {
+        let chart = parse_sequence("sequenceDiagram; $sender ->> build--svc: hi")?
+        assert chart.people[0].name.lines[0] == sender && chart.people[1].name.lines[0] == "build--svc"
+    }
+    let titles = parse_sequence("sequenceDiagram; alt cached; A->>B: x; else fall back -> retry: yes; B->>A: y; end")?
+    assert titles.message_count() == 2 && titles.events[2].text.lines[0] == "else fall back -> retry: yes"
+    let adjacent = parse_sequence("sequenceDiagram; create participant B; opt(ready): yes; \"loop\"->>B: go; end")?
+    assert adjacent.message_count() == 1 && adjacent.events[0].text.lines[0] == "opt (ready): yes"
+    assert (try parse_sequence("sequenceDiagram; loop->>B: hi")) is .Err(e) && e.kind == .Fragment
+}
+
+test "sequence autonumber uses message ordinals and keeps explicit starts" {
+    let reset = parse_sequence("sequenceDiagram; autonumber 10 5; A->>B: a; autonumber off; B->>A: b; autonumber; A->>B: c")?
+    assert reset.events[2].text.lines[0] == "3. c"
+    let src = "sequenceDiagram; A->>B: x; Note over A: wait; autonumber; B->>A: y; autonumber; A->B:"
+    let chart = parse_sequence("$src; autonumber 0 2; A->B: zero; B->A: two; autonumber off; A->B: last")?
+    for (i, label) in [(2u64, "2. y"), (3, "3."), (4, "0. zero"), (5, "2. two"), (6, "last")] {
+        assert chart.events[i].text.lines[0] == label
+    }
+}
+
+test "sequence note prefixes respect quoted punctuation, spanning lanes and width limits" {
+    let src = "sequenceDiagram; A->>B: first; B->>C: last; Note over B,C,A: NoWrap: \"one; %% two<br/>three\""
+    let chart = parse_sequence("$src; Note right of C:WrAp: check; Note over B: \"wrap: literal\"; A->>B: nowrap: msg")?
+    assert chart.events[2].action is .Note { first, last, nowrap, .. } && first == 0 && last == 2 && nowrap
+    assert chart.events[2].text.lines == ["one; %% two", "three"].to_vec()
+    assert chart.events[3].text.lines[0] == "check" && chart.events[4].text.lines[0] == "wrap: literal"
+    assert chart.events[5].text.lines[0] == "nowrap: msg"
+    let base = "sequenceDiagram; Note over A: "
+    let words = "alpha beta gamma delta"
+    let kept = render_sequence("$base nowrap: $words", .{ padding: 0, width: 12 })?
+    let wrap = render_sequence("$base wrap: $words", .{ padding: 0, width: 12 })?
+    assert kept.grid.to_text(.Plain).contains(words) && kept.warnings.len() == 1
+    assert !wrap.grid.to_text(.Plain).contains(words) && wrap.warnings.is_empty()
+    assert seq_example("sequenceDiagram; Note over A:")?.contains("╭┴╮")
+}
+
+test "partial sequence frames leave unrelated activations intact across every row" {
+    let src = "sequenceDiagram; A->>+B: start; alt first; C->>D: one; else second; C->>D: two; end; B-->>-A: done"
+    let chart = parse_sequence(src)?
+    let scene = seq_scene(chart, .{}, false)?
+    let frame = scene.layout.rows[1]
+    let x = scene.layout.columns[1].x
+    assert x < frame.left && frame.left < scene.layout.columns[2].x && frame.right > scene.layout.columns[3].x
+    for ascii in [true, false] {
+        let grid = chart.render(.{ ascii })?.grid
+        let active = if ascii { "!" } else { "┃" }
+        for y in frame.y..scene.layout.rows[5].y + 1 {
+            assert grid.cell(x, y) is .Some(c) && c.text == active
+        }
+        let corner = if ascii { "+" } else { "├" }
+        assert grid.cell(frame.left, scene.layout.rows[3].y) is .Some(c) && c.text == corner
+        assert grid.width() == scene.view.width
+    }
+}
+
+test "nested sequence frames clear notes, self loops, created actors and long dividers" {
+    let src = "sequenceDiagram; loop outer; opt inner; Note left of A: 前へ; A->>A: retry; end"
+    let chart = parse_sequence("$src; alt next; create actor B as 界; A->>B: hi; else long fallback caption; B->>B: finish; end; end")?
+    let scene = seq_scene(chart, .{ padding: 0 }, false)?
+    let rows = scene.layout.rows
+    assert rows[0].left < rows[1].left && rows[0].right > rows[1].right
+    assert rows[0].left < rows[5].left && rows[0].right > rows[5].right
+    assert rows[5].right + 1 - rows[5].left >= rows[7].text.width + 6
+    let text = chart.render(.{ padding: 0 })?.grid.to_text(.Plain)
+    for label in ["loop outer", "opt inner", "前へ", "retry", "alt next", "else long fallback caption", "finish", "界"] {
+        assert text.contains(label)
+    }
+    let dead = "sequenceDiagram; loop run; create actor W; destroy W; A->>W: invoke; end"
+    assert render_sequence(dead, .{ padding: 16 })?.grid.to_text(.Plain).contains("╳")
+}
+
+test "empty sequence fragments fit their headings inside a parent on two middle lanes" {
+    let lanes = "sequenceDiagram; participant Outside; participant Left; participant Right; participant Other"
+    for body in ["opt y; end; Left->>Right: hi", "Left->>Right: hi; opt y; end"] {
+        let chart = parse_sequence("$lanes; alt x; $body; end")?
+        let scene = seq_scene(chart, .{ padding: 0 }, false)?
+        let outer = scene.layout.rows[0]
+        let inner = scene.layout.rows[if chart.events[1].action is .Start { .. } { 1u64 } else { 2u64 }]
+        assert scene.layout.columns[0].x < outer.left && outer.right < scene.layout.columns[3].x
+        assert outer.left < inner.left && inner.right < outer.right
+        assert inner.right - inner.left + 1 >= inner.text.width + 6
+    }
+}
+
+test "sequence handoff has deterministic edges at compact, exact and wide widths" {
+    let chart = parse_sequence(SEQUENCE_HANDOFF)?
+    assert chart.participant_count() == 3 && chart.message_count() == 4
+    for ascii in [false, true] {
+        let wide = chart.render(.{ padding: 0, ascii })?
+        assert !wide.compacted && wide.grid.width() == 37
+        let exact = chart.render(.{ padding: 0, ascii, width: 33 })?
+        assert exact.compacted && exact.grid.width() == 33 && exact.warnings.is_empty()
+        let small = chart.render(.{ padding: 0, ascii, width: 32 })?
+        assert small.warnings[0] == (DiagramWarning.Width { actual: 33, target: 32 })
+        assert small.grid.to_text(.Plain) == exact.grid.to_text(.Plain)
+        let plain = wide.grid.to_text(.Plain)
+        assert chart.render(.{ padding: 0, ascii })?.grid.to_text(.Plain) == plain
+        assert !plain.contains(" \n") && !plain.contains("LightBlue")
+        assert plain.contains("2. Start") && plain.contains("3. Result") && plain.contains("4. Done")
+        assert wide.grid.to_text(.Truecolour).contains("\x1b[38;2;173;216;230m")
+    }
+}
+
+test "sequence leading marks stay with labels and cannot grow an unbounded cell" {
+    let src = "sequenceDiagram; participant A as \u{301}Alpha; participant B as \u{301}用́; Note over B: \u{301}note; A->>B: é"
+    let chart = parse_sequence(src)?
+    let grid = chart.render(.{ padding: 0 })?.grid
+    let plain = grid.to_text(.Plain)
+    assert plain.contains("\u{301}Alpha") && plain.contains("\u{301}用́") && plain.contains("\u{301}note")
+    assert grid.width() == chart.render(.{ padding: 0, ascii: true })?.grid.width()
+    let marks = std.text.repeat("\u{301}", MAX_MARK_BYTES / 2)
+    let too_many = try render_sequence("sequenceDiagram; participant A as ${marks}X", .{})
+    assert too_many is .Err(e) && e.kind == .Limit
+}
+
+test "sequence failures identify the responsible directive or physical input line" {
+    let cases: Vec<(str, u64, DiagramProblem)> = [
+        ("A->B: first\ncreate actor W\nNote over B: wait\nB->A: wrong", 3, .Lifetime),
+        ("A->B: first\ndestroy A\nopt next\nB->C: wrong\nend", 3, .Lifetime),
+        ("create actor A\nNote over B: wait", 2, .Lifetime),
+        ("create actor A\ncreate actor B\nX->>A: wrong", 3, .Lifetime),
+        ("A->>B: hi\ndestroy B\ndestroy A\nA->>B: wrong", 4, .Lifetime),
+        ("A->B: call\nB->C: ok\nbox Team\nparticipant C\nparticipant A\nend", 7, .ParticipantBox),
+        ("box X\nbox Y\nend\nend", 3, .ParticipantBox),
+        ("A->>B: hi\nbox X\nactor B\nend\nparticipant B", 6, .Participant),
+        ("Note over A,,B: wrong", 2, .Note), ("Note left of A,B: wrong", 2, .Note),
+        ("A->>+()()B: wrong", 2, .Participant), ("A->>-()B: early", 2, .Activation),
+        ("Note over A: wrap: \"hidden; B->A: missing", 2, .Label),
+        ("create actor A\n%% \x1b[2J\nB->A: hi", 3, .Control),
+    ]
+    for (body, line, kind) in cases {
+        assert (try parse_sequence("sequenceDiagram\n$body")) is .Err(e) && e.kind == kind && e.line == line
+    }
+    let statements = std.text.repeat("autonumber\n", 8192)
+    assert (try parse_sequence("sequenceDiagram\n${statements}participant A")) is .Err(e) && e.kind == .Limit
+}

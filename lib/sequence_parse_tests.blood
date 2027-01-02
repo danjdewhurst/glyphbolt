@@ -9,7 +9,7 @@ test "sequence aliases, boxes and spaced names share a stable participant order"
     assert chart.boxes.len() == 1 && chart.boxes[0].first == 0 && chart.boxes[0].last == 1
     assert chart.boxes[0].label.lines[0] == "Input"
     assert chart.boxes[0].colour == (Colour.Rgb { r: 30, g: 50, b: 70 })
-    assert chart.events[2].action is .Note { first, last, side } && first == 0 && last == 1 && side == .Over
+    assert chart.events[2].action is .Note { first, last, side, .. } && first == 0 && last == 1 && side == .Over
 }
 
 test "sequence parsing keeps arrow directions, circles and activation shorthands" {

@@ -204,10 +204,11 @@ The [release flowchart](examples/frames.mmd) links [named subgraphs](docs/diagra
 
 ### Trace a build
 
-The [Build report](examples/build.mmd) uses actors, a labelled group, numbered messages and nested branches. See the [diagram guide](docs/diagrams.md#sequence-diagrams) for the supported syntax.
+The [Build report](examples/build.mmd) uses actors, a labelled group, numbered messages and nested branches. The [worker handoff](examples/handoff.mmd) shows when a worker joins the sequence and leaves it. See the [diagram guide](docs/diagrams.md#sequence-diagrams) for the supported syntax.
 
 ```sh
 ./gbolt diagram --input examples/build.mmd --width 80
+./gbolt diagram --input examples/handoff.mmd --width 40 --padding 0
 ```
 
 ### Read a database schema
