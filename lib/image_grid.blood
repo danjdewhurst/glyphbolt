@@ -10,6 +10,11 @@ pub enum ImageSymbols {
     Custom { text: str }, Repeat { text: str }, Match { set: ImageShapes },
 }
 
+/// Exact box filtering is the default. For previews, take up to four
+/// evenly spaced samples per axis (Balanced), or one at the centre (Fast).
+@derive(Copy)
+pub enum ImageEffort { Exact, Balanced, Fast }
+
 pub struct ImageOptions {
     pub width: u64 = 0
     pub height: u64 = 0
@@ -32,6 +37,8 @@ pub struct ImageOptions {
     pub brightness: i32 = 0
     pub contrast: u64 = 100
     pub auto_contrast: bool = false
+    pub preprocess: bool = false
+    pub effort: ImageEffort = .Exact
     pub outline: ImageOutline = .None
     pub dither: ImageDither = .None
     pub grain: u8 = 1
@@ -281,7 +288,7 @@ priv fn image_grid(src: PixelView, opts: ImageOptions, palette: ImagePalette, sh
     }
     let plan = image_sampler(src, sampling, opts)
     let width = shape.columns * shape.across
-    let tones = if opts.auto_contrast { image_tones(src, opts, mut plan) } else { [] }
+    let tones = if opts.auto_contrast || opts.preprocess { image_tones(src, opts, mut plan) } else { [] }
     let edges = outline_mask(src, opts, mut plan, tones)
     let dither = use_dither(opts)
     let levels = if opts.symbols is .Repeat(_) { 0u64 } else { ramp.len() }

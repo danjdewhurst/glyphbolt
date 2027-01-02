@@ -190,7 +190,7 @@ Glyphbolt skips the query for pipes on either side, pending input, missing pixel
 
 - **Sampled colour.** The default `--palette rgb` keeps the source colours. Choose `greyscale`, `green`, `amber` or `sepia` to map brightness to a tint. This colours both halves of a half block.
 - **Fixed ink.** Use `--fg` with a [colour name or hex value](cli.md#cli-behaviour) for one foreground and no painted background. This selects the ASCII ramp by default. It also works with monochrome half blocks, shading and dithering. Omit `--palette` and `--cell-colour`. To keep colour when redirecting, specify a colour mode too.
-- **Sampling.** Use `--cell-colour median` to reduce the influence of outliers. Each channel uses the median weighted by pixel overlap and opacity. An even split averages the two middle values. Dots and matched shapes take a second median over their selected samples, weighted by opacity. Brightness for symbol selection still uses the average. The default `--cell-colour average` is faster.
+- **Sampling.** Use `--cell-colour median` to reduce the influence of outliers. With exact sampling, each channel uses the median weighted by pixel overlap and opacity. An even split averages the two middle values. Dots and matched shapes take a second median over their selected samples, weighted by opacity. Brightness for symbol selection still uses the average. The default `--cell-colour average` is faster.
 - **Terminal palette.** With explicit `--colour 16` or `--colour 256`, use `--quantise rgb` (default) for RGB distance or `--quantise din99d` for [perceptual distance](https://doi.org/10.1002/col.10066). DIN99d compares more candidates and costs more time. The 16-colour mode uses standard and bright ANSI codes. Their appearance depends on the terminal theme. The 256-colour mode maps RGB to the fixed xterm cube and grey ramp. Named colours keep their slots.
 
 ## Shape matching and repeated text
@@ -207,6 +207,21 @@ Try the [small test font](../tests/images/shapes.ttf) or substitute a local mono
 ```sh
 ./gbolt image examples/ridge.png --width 64 --font tests/images/shapes.ttf --glyphs ' .AILORT' --colour 256
 ```
+
+## Preview quality
+
+```sh
+./gbolt image examples/ridge.png --effort balanced --width 24 --ascii --no-colour
+./gbolt image examples/ridge.png --preprocess on --width 48 --colour 16 --symbols half
+```
+
+Use `--effort exact` (the default) for a final render. Each source pixel contributes in proportion to its overlap with a sample. A symbol can use several samples, for example two for a half block or eight for a Braille cell.
+
+For a quick preview, `--effort balanced` reads up to four evenly spaced points per axis per sample. `--effort fast` reads just the centre. Glyphbolt keeps the exact filter if the reduction fits the selected budget on **both** axes. Otherwise it uses the preview grid on both axes, with equal point weights before applying opacity. A median uses the same points as the mean. Preview modes can miss highlights, thin lines and small areas of transparency. They still decode the full input and enforce the same size limits.
+
+Use `--preprocess on` for low-contrast pictures, especially with a small terminal palette. This applies the same tone stretch as `--auto-contrast` once, then increases each RGB channel's distance from the adjusted brightness by a quarter, clamped to 0–255. Greys stay neutral. In plain or greyscale output only the stretch matters. The default is `off`. An explicit `--auto-contrast` still works when preprocessing is off.
+
+The defaults `--preprocess off` and `--effort exact` also work with terminal graphics. Other values require character output. Automatic graphics selection then uses characters.
 
 ## Image contrast, outlines and dithering
 

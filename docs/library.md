@@ -62,6 +62,7 @@ let tinted = pixels.to_grid(width: 64, symbols: .Half, palette: .Sepia, cell_col
 let indexed = tinted.to_text(.Indexed, .Din99d)
 let fixed = pixels.to_grid(width: 64, palette: .Fixed(.Indexed(14)))?.to_text(.Ansi)
 let edges = pixels.to_grid(width: 72, symbols: .Braille, outline: .Hysteresis { low: 12, high: 32 })?.to_text(.Plain)
+let preview = pixels.to_grid(width: 40, palette: .Rgb, effort: .Balanced, preprocess: true)?.to_text(.Truecolour)
 let dots = pixels.to_grid(width: 80, dither: .Noise(42), auto_contrast: true)?.to_text(.Plain)
 let shapes = glyphbolt.ImageShapes.from_classes([.Ascii, .Lines], [.Digits])?
 shapes.fill = " .#"
@@ -70,6 +71,8 @@ let words = pixels.to_grid(width: 72, symbols: .Repeat("Glyphbolt"), threshold: 
 ```
 
 For animated input, [open an animation](image-animation.md) and use `select` or `next` to borrow a composited frame. For repeated renders prepare an `ImageRenderer` once to reuse the validated ramp. Pass a `PixelView` to `renderer.render`. Use `image.pixels()` to borrow the pixels of a `PixelImage`.
+
+For [preview quality](images.md#preview-quality), set `ImageOptions.effort` to `.Fast` or `.Balanced`. The defaults are `.Exact` and `preprocess: false`.
 
 To [position an image](images.md#image-viewport) after sampling, set `viewport_width`, `viewport_height` and `canvas_anchor` on `ImageOptions`. These fields position a sheet as one unit. Set `width` and `height` separately to control sampling. `grid.width()` and `grid.height()` describe the canvas. `grid.display_size()`, `renderer.size` and `sheet.slide_size()` include leading space.
 

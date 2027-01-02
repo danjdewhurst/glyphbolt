@@ -250,15 +250,17 @@ Glyphbolt supports [TrueType fonts and background alpha](docs/exports.md#raster-
 | Probe terminal capabilities interactively | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Control escape sequence compression | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Set CPU thread limit | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Set conversion effort or quality budget | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Set conversion effort or quality budget | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Use relative cursor positioning | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Limit disruptive escape sequences in polite mode | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Clear the screen before each file | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Set viewport dimensions separately from image dimensions | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Toggle image preprocessing | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Toggle image preprocessing | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Provide shell completion scripts | ✓ | ✓ | ✗ | ✓ | ✗ | ✗ |
 
 Glyphbolt can [align rows at the cursor, clear the screen or stream finite frames quietly](docs/images.md#screen-controls). Cursor and screen changes require a terminal and character output.
+
+Glyphbolt uses exact area sampling by default. [Preview quality](docs/images.md#preview-quality) limits samples per point and can stretch tones and boost saturation.
 
 The [image viewport](docs/images.md#image-viewport) positions character output independently of its sampling size.
 

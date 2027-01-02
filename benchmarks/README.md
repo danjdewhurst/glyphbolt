@@ -125,6 +125,16 @@ with identical PNG files. The second PNG workload uses the same input and
 dimensions with `--auto-contrast --ramp ' @' --dither diffusion` and checks
 the [two-symbol result](diffusion.txt). Both workloads are informational.
 
+The [preview workload](preview.txt) samples the ridge at 24 columns with
+`--effort balanced --preprocess on --ascii --no-colour`. It measures both options together.
+A base revision without the fixture has no time for this workload.
+
+Compare `bench_image_ascii`, `bench_image_preview` and `bench_image_fast`
+to isolate exact, balanced and fast sampling. They use the same 640 × 360
+source and 80-column plain output with no decoding or preprocessing.
+`bench_image_preview_median` uses balanced sampling, RGB median ink and
+tone preprocessing at the same dimensions.
+
 The [watch workload](watch.txt) measures the first picture only. Run
 `glyphbolt image examples/ridge.png --watch --frames 1 --width 24 --ascii --no-colour`.
 The frame limit exits before the first polling delay. The output matches

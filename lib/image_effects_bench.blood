@@ -22,3 +22,29 @@ pub fn bench_image_outline(mut b: std.perf.Bencher) -> u64 {
     }
     total
 }
+
+priv fn bench_preview(mut b: std.perf.Bencher, effort: ImageEffort, median: bool) -> u64 {
+    let src = bench_image_source()
+    let total = 0u64
+    let opts = ImageOptions { width: 80, effort, preprocess: median,
+                              palette: if median { .Rgb } else { .Plain },
+                              cell_colour: if median { .Median } else { .Average } }
+    let mode: ColourMode = if median { .Truecolour } else { .Plain }
+    while b.step() {
+        let grid = src.to_grid(opts) ?? return 0
+        total += grid.to_text(mode).len().black_box()
+    }
+    total
+}
+
+pub fn bench_image_preview(mut b: std.perf.Bencher) -> u64 {
+    bench_preview(mut b, .Balanced, false)
+}
+
+pub fn bench_image_fast(mut b: std.perf.Bencher) -> u64 {
+    bench_preview(mut b, .Fast, false)
+}
+
+pub fn bench_image_preview_median(mut b: std.perf.Bencher) -> u64 {
+    bench_preview(mut b, .Balanced, true)
+}

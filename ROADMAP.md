@@ -90,7 +90,8 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 - [x] [Query the terminal](docs/images.md#interactive-probe) for Kitty, iTerm2 and Sixel support on request. Bound both the time and the input size. [134]
 - [x] Set [image viewport dimensions and canvas position](docs/images.md#image-viewport) independently of the sampling size. [141]
 - [x] Control [cursor movement, polite mode and clearing](docs/images.md#screen-controls) for character output. [138–140]
-- [ ] Control CPU threads, effort and preprocessing. [136, 137, 142]
+- [x] Set [conversion effort and preprocessing](docs/images.md#preview-quality). [137, 142]
+- [ ] Control CPU threads. [136]
 - [x] Ship completion scripts for image options using milestone 1’s generator. [143]
 - [x] List export formats. Add HTML, IRC colours, banner SVG and TGA, PostScript, troff and BBCode. Reuse SVG output for images. Add PNG and configurable raster fonts and backgrounds. [39–42, 127–129]
 
