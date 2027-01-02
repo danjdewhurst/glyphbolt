@@ -1,0 +1,174 @@
+namespace cli
+
+// Put a ceiling on finite runs before the first write. Snapshots cost
+// one frame, regardless of the length of the animation they sample.
+priv const MAX_PLAYBACK_WORK: u64 = 128 * glyphbolt.MAX_CELLS
+// One deadline covers the entire frame, including partial writes. The
+// runtime still checks for signals while a terminal is flow-controlled.
+priv const FRAME_WRITE_MS: u64 = 60_000
+
+priv fn playback_terminal(play: Playback) -> bool needs { std.sys.Stdio, std.sys.Env } fails { Usage } {
+    if play.snapshot.is_some() { return false }
+    let terminal = std.sys.Stdio.is_tty(1) && std.sys.Env.var("TERM") != .Some("dumb")
+    if !terminal && (play.continuous || play.alternate || play.hold_ms.is_some()) {
+        fail Usage { message: "Use --continuous, --alternate-screen and --hold-ms only on an ANSI terminal." }
+    }
+    terminal
+}
+
+@derive(Copy)
+priv enum PlaybackResult { Done, Closed, TooSmall, WriteFailed }
+
+priv fn frame_text(grid: glyphbolt.Grid, mode: glyphbolt.ColourMode, newline: bool,
+                    quantisation: glyphbolt.Quantisation = .Rgb) -> str {
+    let text = grid.to_text(mode, quantisation)
+    if !newline && text.ends_with("\n") { return text[..text.len() - 1].clone() }
+    move text
+}
+
+priv fn fits_terminal(columns: u64, rows: u64) -> bool needs { std.os.Libc } {
+    let size: Option<std.sys.Winsize> = try std.os.term_winsize(1)
+    let .Some(dims) = size else { return true }
+    (dims.cols == 0 || columns <= dims.cols.to_u64()) && (dims.rows == 0 || rows <= dims.rows.to_u64())
+}
+
+// Clear each row before writing. Erasing after a full row can erase
+// its last glyph on terminals with a pending wrap at the right margin.
+priv fn redraw(text: str, up: u64) -> str {
+    let out = if up == 0 { "\r" } else { "\r\x1b[${up}A" }
+    let next = 0u64
+    while next < text.len() {
+        let start = next
+        let end = std.bytes.next_line(text, mut next)
+        if start > 0 { out.push("\n\r") }
+        out.push("\x1b[2K")
+        out.push(text[start..end])
+    }
+    move out
+}
+
+// Wait for an absolute deadline so rendering time and sleep overshoot do
+// not accumulate. Check long waits periodically. After a job-control pause
+// return the time before the interrupted sleep so we can repaint and resume.
+priv fn wait_until(clock: std.time.Timer, due_us: u64) -> Option<u64> needs { std.sys.Clock, std.os.Libc } {
+    let due = due_us * 1000
+    let elapsed = clock.elapsed_ns()
+    while elapsed < due {
+        std.time.sleep(std.time.nanos(std.num.min(due - elapsed, 50_000_000)))
+        if std.os.term_exit_take_resumed() != 0 { return .Some(elapsed / 1000) }
+        elapsed = clock.elapsed_ns()
+    }
+    .None
+}
+
+// Accept complete frames with a trailing newline. Sources own their
+// clocks and supplies of frames. Only this writer controls the terminal.
+@derive(Copy)
+priv struct FrameWriter {
+    terminal: bool
+    alternate: bool
+    newline: bool
+    colour: bool
+    hold_us: u64
+    clock: std.time.Timer
+    active: bool = false
+    epoch_us: u64 = 0
+    up: u64 = 0
+}
+
+priv fn frame_writer(play: Playback, mode: glyphbolt.ColourMode, terminal: bool)
+    -> FrameWriter needs { std.sys.Clock } {
+    FrameWriter {
+        terminal, alternate: play.alternate, newline: play.newline,
+        colour: !(mode is .Plain), hold_us: (play.hold_ms ?? 0) * 1000, clock: std.time.Timer.start(),
+    }
+}
+
+priv fn begin_screen(mut writer: FrameWriter) -> bool needs { std.os.ExitCleanup } {
+    // Arm inverse bytes before writing the matching mode change. The
+    // runtime also runs them on interruption. Leave stdin untouched.
+    let _ = std.os.ExitCleanup.register(1, "", -1, 1) ?? return false
+    writer.active = true
+    let on = if writer.alternate { "\x1b[?1049h\x1b[H\x1b[?25l" } else { "\x1b[?25l" }
+    let off = if writer.colour { "\x1b[0m\x1b[?25h" } else { "\x1b[?25h" }
+    if writer.alternate { off.push("\x1b[?1049l") }
+    else if writer.newline { off.push("\n") }
+    std.os.ExitCleanup.step(on, off) == 0
+}
+
+priv fn write_frame(mut writer: FrameWriter, text: str, cols: u64, rows: u64,
+                    time_us: u64, duration_us: u64, last: bool)
+    -> PlaybackResult needs { std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } {
+    if !writer.terminal {
+        let end = if last && !writer.newline && text.ends_with("\n") { text.len() - 1 } else { text.len() }
+        std.sys.Stdio.write_out_no_sigpipe(text[..end]) catch {
+            std.sys.IoError { kind: .BrokenPipe, .. } => return .Closed,
+            std.sys.IoError { .. } => return .WriteFailed,
+        }
+        return .Done
+    }
+    if !writer.active {
+        if !fits_terminal(cols, rows) { return .TooSmall }
+        if !begin_screen(mut writer) { return .WriteFailed }
+        writer.clock = std.time.Timer.start()
+    }
+    let start_us = time_us
+    let due_us = start_us + duration_us
+    let hold_us = if last { writer.hold_us } else { 0u64 }
+    let bytes = redraw(text, writer.up)
+    let resumed = std.os.term_exit_take_resumed() != 0
+    while true {
+        if resumed {
+            // The shell may have written a prompt. Resume below it and
+            // exclude the time spent suspended from playback.
+            if std.os.term_exit_resume_err_for(1) != 0 { return .WriteFailed }
+            if writer.up > 0 { bytes = redraw(text, 0) }
+            writer.clock = std.time.Timer.start()
+            writer.epoch_us = start_us
+        }
+        // Stop before a smaller terminal can wrap a line and make
+        // relative cursor movement overwrite unrelated rows.
+        if !fits_terminal(cols, rows) { return .TooSmall }
+        let write_start = writer.clock.elapsed_ns()
+        if std.os.term_exit_write_bounded(1, bytes, FRAME_WRITE_MS) != 0 { return .WriteFailed }
+        // Reset after a long write stall. Keep absolute deadlines
+        // when rendering alone cannot sustain the requested rate.
+        if writer.clock.elapsed_ns() - write_start >= std.num.max(250_000, duration_us) * 1000 {
+            writer.clock = std.time.Timer.start()
+            writer.epoch_us = start_us
+        }
+        if hold_us > 0 {
+            due_us = std.num.max(due_us, writer.epoch_us + writer.clock.elapsed_ns() / 1000) + hold_us
+            hold_us = 0
+        }
+        let .Some(paused) = wait_until(writer.clock, due_us - writer.epoch_us) else { break }
+        start_us = writer.epoch_us + paused
+        resumed = true
+    }
+    writer.up = rows - 1
+    .Done
+}
+
+priv fn end_playback(writer: FrameWriter, result: PlaybackResult, json: bool)
+    -> u8 needs { std.sys.Stdio, std.os.Libc, std.os.ExitCleanup } {
+    let status = result
+    if writer.active {
+        // A pause during the final hold can outlast finish's one-second
+        // write budget. Wait for space while inverse bytes are still armed.
+        if !(result is .WriteFailed) {
+            let _ = std.os.term_poll(1, std.os.POLLOUT, FRAME_WRITE_MS.to_i32())
+        }
+        if std.os.ExitCleanup.finish() != 0 { status = .WriteFailed }
+    }
+    match status {
+        .Done | .Closed => 0,
+        .TooSmall => {
+            report(json, "layout_error", "Animation does not fit the terminal. Reduce the dimensions.")
+            2
+        },
+        .WriteFailed => {
+            report(json, "output_error", "Could not write animation or restore terminal output.")
+            1
+        },
+    }
+}

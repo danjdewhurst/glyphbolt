@@ -139,3 +139,19 @@ test "image sheet bounds dimensions, count, labels and aggregate work before ren
     assert sheet.pixels_left() == before - 1
     assert sheet.to_text(.Plain)?.len() == 257 * 256 + 1
 }
+
+test "slides use a shared extent with labels, margins and different image heights" {
+    let opts = ImageOptions { width: 6 }
+    let sheet = ImageSheet.new(2, opts, margin_x: 1, margin_y: 1, centre_y: true, labels: true)?
+    sheet.add(still(2, 1, [255, 255]), "wide")?
+    assert (try sheet.slide_size()) is .Err(.InvalidLayout)
+    sheet.add(still(1, 2, [255, 255]), "tall")?
+    let (cols, rows) = sheet.slide_size()?
+    assert cols == 6 && rows == 7
+    assert sheet.slide(0, .Plain)? == "\n\n @@@@\n wide\n\n\n\n"
+    assert sheet.slide(1, .Plain)? == "\n @@@@\n @@@@\n @@@@\n @@@@\n tall\n\n"
+    assert (try sheet.slide(2, .Plain)) is .Err(.InvalidLayout)
+    let grid = ImageSheet.new(1, ImageOptions {}, columns: 1)?
+    grid.add(still(1, 1, [255]))?
+    assert (try grid.slide_size()) is .Err(.InvalidLayout)
+}

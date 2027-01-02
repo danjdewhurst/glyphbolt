@@ -16,6 +16,7 @@ priv struct Request {
     quantisation: glyphbolt.Quantisation = .Rgb
     auto_orient: bool = true
     batch: ImageBatch = ImageBatch {}
+    motion: ImagePlayback = ImagePlayback {}
     shapes: ShapeOptions = ShapeOptions {}
     seed: u64 = 0
     playback: Playback = Playback {}
@@ -167,6 +168,12 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
             if req.command is .Animate { return set_animation_value(mut req.playback, key, value)? }
             if !(req.command is .Image) { fail Usage { message: "Unknown render option." } }
             match key {
+                "--fps" | "--frames" | "--snapshot" | "--hold-ms" => {
+                    set_animation_value(mut req.playback, key, value)?
+                },
+                "--loops" => { req.motion.passes = animation_number(key, value, 1, 1_000_000)? },
+                "--speed" => { req.motion.speed = animation_number(key, value, 1, 10_000)? },
+                "--slideshow-ms" => { req.motion.slides_ms = animation_number(key, value, 1, 60_000)? },
                 "--files-from" => {
                     req.batch.from_list = true
                     req.input = value.clone()
@@ -249,19 +256,22 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
                 "--show-hardblank" => { req.fig.show_hardblank = true },
                 "--overwrite" => { req.overwrite = true },
                 "--continuous" | "--alternate-screen" | "--no-newline" => {
-                    if !(req.command is .Animate) { fail Usage { message: "Use this option with animate." } }
+                    if !(req.command is .Animate | .Image) {
+                        fail Usage { message: "Use this option with animate or image playback." }
+                    }
                     match arg {
                         "--continuous" => { req.playback.continuous = true },
                         "--alternate-screen" => { req.playback.alternate = true },
                         _ => { req.playback.newline = false },
                     }
                 },
-                "--formats" | "--no-orient" | "--auto-contrast" | "--null" |
+                "--play" | "--formats" | "--no-orient" | "--auto-contrast" | "--null" |
                 "--centre-x" | "--centre-y" | "--frame" | "--labels" | "--links" |
                 "--stretch" | "--invert" | "--flip-x" | "--flip-y" => {
                     if !(req.command is .Image) { fail Usage { message: "Use this option with image." } }
                     match arg {
                         "--formats" => { req.formats = true },
+                        "--play" => { req.motion.play = true },
                         "--null" => { req.batch.nul = true },
                         "--centre-x" => { req.batch.layout.centre_x = true },
                         "--centre-y" => { req.batch.layout.centre_y = true },

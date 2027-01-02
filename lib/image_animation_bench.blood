@@ -1,0 +1,67 @@
+namespace glyphbolt
+
+// Generate one 320×180 gradient followed by 23 translucent 32×32
+// rectangles. Every third update clears its area before the next frame.
+priv fn bench_image_animation_data() -> Vec<u8> fails { image.Error } {
+    let data = webp_test_header(320, 180, 0)
+    let pixels = Vec.with_capacity_u8(320 * 180 * 4)
+    for y in 0u32..180 {
+        for x in 0u32..320 { pixels.push_u32_le(0xff32_0000 | (y << 8) | (x & 255)) }
+    }
+    let base = image.webp_encode(image.Image { w: 320, h: 180, pixels })?
+    webp_test_frame(mut data, 0, 0, 320, 180, 40, 2, base[12..])
+    let tile = Vec.with_capacity_u8(32 * 32 * 4)
+    for _ in 0..32 * 32 { tile.push_u32_le(0x80b4_32ff) }
+    let patch = image.webp_encode(image.Image { w: 32, h: 32, pixels: tile })?
+    for i in 0u32..23 {
+        webp_test_frame(mut data, i * 12, i * 6, 32, 32, 40, if i % 3 == 2 { 1 } else { 0 }, patch[12..])
+    }
+    move data
+}
+
+pub fn bench_image_animation_still(mut b: std.perf.Bencher) -> u64 {
+    let data = bench_image_animation_data() ?? return 0
+    let total = 0u64
+    while b.step() {
+        let pixels = decode_image(data) ?? return 0
+        total += pixels.rgba.len().black_box()
+    }
+    total
+}
+
+pub fn bench_image_animation_first(mut b: std.perf.Bencher) -> u64 {
+    let data = bench_image_animation_data() ?? return 0
+    let total = 0u64
+    while b.step() {
+        let reader = open_animation(data) ?? return 0
+        let .Some(frame) = reader.next() ?? return 0 else { return 0 }
+        total += frame.pixels.rgba.len().black_box()
+    }
+    total
+}
+
+pub fn bench_image_animation_pass(mut b: std.perf.Bencher) -> u64 {
+    let data = bench_image_animation_data() ?? return 0
+    let reader = open_animation(data) ?? return 0
+    let total = 0u64
+    while b.step() {
+        reader.rewind() ?? return 0
+        while (reader.next() ?? return 0) is .Some(frame) {
+            total += frame.pixels.rgba.len().black_box()
+        }
+    }
+    total
+}
+
+test "animation benchmark compares identical first frames and reaches the last rectangle" {
+    let data = bench_image_animation_data()?
+    let reader = open_animation(data)?
+    assert reader.info().frame_count == 24
+    let .Some(first) = reader.next()? else { assert false; return }
+    assert first.pixels.rgba.eq(decode_image(data)?.rgba.view_of())
+    let at = (162u64 * 320 + 294) * 4
+    assert first.pixels.rgba[at..at + 4].eq(b"\x26\xa2\x32\xff")
+    let .Some(last) = reader.select(23)? else { assert false; return }
+    assert last.pixels.rgba[at..at + 4].eq(b"\x92\x69\x73\xff")
+    assert reader.next()? is .None
+}

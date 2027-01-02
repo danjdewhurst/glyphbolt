@@ -1,0 +1,203 @@
+namespace glyphbolt
+
+// Bound the work of selecting the last frame as well as each allocation.
+// Charge the compressed rectangles, so a small update on a large canvas
+// need not consume the budget of a full frame.
+pub const MAX_ANIMATION_PIXELS: u64 = 536_870_912
+
+@derive(Copy, Eq)
+pub enum AnimationFormat { Gif, Apng, Webp }
+
+/// Metadata for one pass. GIF stores repetitions after the first pass,
+/// while APNG and WebP count total plays.
+/// A missing loop extension means play once. Zero means repeat forever.
+@derive(Copy, Eq)
+pub struct AnimationInfo {
+    pub format: AnimationFormat
+    pub width: u64
+    pub height: u64
+    pub frame_count: u64 = 0
+    pub loop_count: Option<u32> = .None
+    priv largest_gif_frame: u64 = 0
+}
+
+/// Upper bound on decoded or sampled pixels per displayed frame.
+/// GIF can contain a rectangle larger than its logical screen.
+pub fn AnimationInfo.pixels_per_frame(info: AnimationInfo) -> u64 {
+    std.num.max(info.width * info.height, info.largest_gif_frame)
+}
+
+/// Total plays including the first, or zero for an infinite animation.
+pub fn AnimationInfo.plays(info: AnimationInfo) -> u64 {
+    let .Some(count) = info.loop_count else { return 1 }
+    if count == 0 { return 0 }
+    if info.format is .Gif { count.to_u64() + 1 } else { count.to_u64() }
+}
+
+/// The complete straight RGBA8 canvas, borrowed until the next mutation
+/// of the reader. Delays are not clamped to a playback minimum.
+@derive(Copy)
+pub struct ImageAnimationFrame {
+    pub index: u64
+    pub delay_ms: u64
+    pub delay_ns: u64
+    pub pixels: PixelView
+}
+
+/// Borrows one immutable source. Never stores a decoded frame sequence.
+pub struct ImageAnimation {
+    priv data: [u8]
+    priv info: AnimationInfo
+    priv gif: Option<image.GifReader> = .None
+    priv patches: AnimationPatches = AnimationPatches {}
+    priv canvas: PixelImage
+    priv cursor: u64 = 0
+    priv delay_ns: u64 = 0
+    priv error: Option<ImageError> = .None
+}
+
+priv fn animation_caps() -> image.Caps {
+    image.Caps { max_pixels: MAX_IMAGE_PIXELS, max_chunks: MAX_IMAGE_CHUNKS }
+}
+
+priv fn check_animation_rect(info: AnimationInfo, x: u64, y: u64, w: u64, h: u64, mut work: u64)
+    fails { ImageError } {
+    check_image_size(w, h)?
+    // GIF clips to the logical screen. Charge the full decoded rectangle,
+    // including pixels beyond the right or bottom edge.
+    if info.format != .Gif && (x + w > info.width || y + h > info.height) { fail .Invalid }
+    work += w * h
+    if work > MAX_ANIMATION_PIXELS { fail .Limit }
+}
+
+// Count frames and read loop metadata even when the extension appears
+// after the first image. Leave LZW and GIF disposal to the image package.
+priv fn gif_animation_info(data: [u8], header: image.Header) -> AnimationInfo fails { ImageError } {
+    let info = AnimationInfo { format: .Gif, width: header.w.to_u64(), height: header.h.to_u64() }
+    let at = gif_first_block(data)?
+    let work = 0u64
+    for _ in 0..MAX_IMAGE_CHUNKS {
+        if at >= data.len() { fail .Invalid }
+        if data[at] == 0x3b {
+            if info.frame_count == 0 { fail .Invalid }
+            return info
+        }
+        let end = gif_block_end(data, at)?
+        let block = data[at..end]
+        if block[0] == 0x2c {
+            let x = std.bytes.load_u16_le(block, 1).to_u64()
+            let y = std.bytes.load_u16_le(block, 3).to_u64()
+            let w = std.bytes.load_u16_le(block, 5).to_u64()
+            let h = std.bytes.load_u16_le(block, 7).to_u64()
+            check_animation_rect(info, x, y, w, h, mut work)?
+            info.largest_gif_frame = std.num.max(info.largest_gif_frame, w * h)
+            info.frame_count += 1
+        } else if block[1] == 0xf9 {
+            // Pass disposal and reserved bits to the pinned GIF decoder.
+            if block.len() != 8 || block[2] != 4 { fail .Invalid }
+        } else if block[1] == 0xff && (block[2..].starts_with(b"\x0bNETSCAPE2.0") ||
+                                     block[2..].starts_with(b"\x0bANIMEXTS1.0")) {
+            // gif_block_end checked every sub-block and the terminator.
+            // Ignore buffering hints. The last loop count wins, as in gif_next.
+            let pos = 14u64
+            while block[pos] != 0 {
+                let size = block[pos].to_u64()
+                if size >= 3 && block[pos + 1] == 1 {
+                    info.loop_count = .Some(std.bytes.load_u16_le(block, pos + 2).to_u32())
+                }
+                pos += size + 1
+            }
+        }
+        at = end
+    }
+    fail .Limit
+}
+
+/// Inspect the container and frame bounds now. Decode pixels on demand.
+pub fn open_animation(data: [u8]) -> ImageAnimation from { data } fails { ImageError } {
+    check_image_input(data)?
+    if !data.starts_with(b"GIF") && !data.starts_with(b"\x89PNG") &&
+       !data.starts_with(b"RIFF") { fail .Unsupported }
+    let header = image.inspect(data, animation_caps()) catch { e => fail image_error(e) }
+    let width = header.w.to_u64()
+    let height = header.h.to_u64()
+    check_image_size(width, height)?
+    let canvas = PixelImage { width, height, rgba: [] }
+    if header.format is .Gif {
+        let info = gif_animation_info(data, header)?
+        let gif = image.gif_open(data, animation_caps()) catch { e => fail image_error(e) }
+        return ImageAnimation { data, info, gif: .Some(move gif), canvas }
+    }
+    let (info, patches) = if header.format is .Png {
+        read_apng(data, header)?
+    } else { read_webp_animation(data, header)? }
+    ImageAnimation { data, info, patches, canvas }
+}
+
+pub fn ImageAnimation.info(reader: ImageAnimation) -> AnimationInfo { reader.info }
+
+/// Restart with a fresh canvas. Playback and looping belong to the caller.
+pub fn ImageAnimation.rewind(mut reader: ImageAnimation) fails { ImageError } {
+    if reader.info.format is .Gif {
+        reader.gif = .None
+        let gif = image.gif_open(reader.data, animation_caps()) catch { e => fail image_error(e) }
+        reader.gif = .Some(move gif)
+    }
+    reader.canvas.rgba.clear()
+    reader.cursor = 0
+    reader.error = .None
+}
+
+priv fn advance_gif(data: [u8], mut gif: image.GifReader, count: u64) -> u64 fails { ImageError } {
+    let delay = 0u64
+    for _ in 0..count {
+        let frame = image.gif_next(data, mut gif) catch { e => fail image_error(e) }
+        let .Some(timing) = frame else { fail .Invalid }
+        delay = timing.delay_ms.to_u64() * 1_000_000
+    }
+    delay
+}
+
+priv fn advance_animation(mut reader: ImageAnimation, index: u64) -> u64 fails { ImageError } {
+    if reader.info.format is .Gif {
+        let count = index + 1 - reader.cursor
+        let .Some(gif) = std.mem.replace<Option<image.GifReader>>(mut reader.gif, .None) else { fail .Invalid }
+        let delay = advance_gif(reader.data, mut gif, count)?
+        reader.gif = .Some(move gif)
+        return delay
+    }
+    for i in reader.cursor..=index {
+        draw_animation_patch(reader.data, reader.info.format, mut reader.patches, i, mut reader.canvas)?
+    }
+    reader.patches.frames[index].delay_ns
+}
+
+/// Select a zero-based frame in one pass. Going backwards replays from
+/// the start. An out-of-range index returns None without moving the cursor.
+/// After a decode failure call rewind() before reading again.
+pub fn ImageAnimation.select(mut reader: ImageAnimation, index: u64)
+    -> Option<ImageAnimationFrame> from { reader } fails { ImageError } {
+    if reader.error is .Some(error) { fail error }
+    if index >= reader.info.frame_count { return .None }
+    if index + 1 < reader.cursor { reader.rewind()? }
+    if index >= reader.cursor {
+        reader.delay_ns = advance_animation(mut reader, index) catch { e => {
+            reader.error = .Some(e)
+            fail e
+        } }
+        reader.cursor = index + 1
+    }
+    let pixels = if reader.gif.view_of() is .Some(gif) {
+        PixelView { width: reader.info.width, height: reader.info.height, rgba: gif.frame().pixels.view_of() }
+    } else { reader.canvas.pixels() }
+    .Some(ImageAnimationFrame {
+        index, delay_ms: (reader.delay_ns + 500_000) / 1_000_000,
+        delay_ns: reader.delay_ns, pixels,
+    })
+}
+
+/// Advance once. End of input stays at None until rewind() or select().
+pub fn ImageAnimation.next(mut reader: ImageAnimation)
+    -> Option<ImageAnimationFrame> from { reader } fails { ImageError } {
+    reader.select(reader.cursor)?
+}

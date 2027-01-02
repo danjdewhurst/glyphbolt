@@ -1,0 +1,150 @@
+namespace glyphbolt
+
+// Original 2×1 red, blue and green sequence. Each one-pixel image has
+// three 3-bit LZW codes (clear, index, end). Palette entry 0 is transparent.
+priv fn animation_gif(loops: Option<u16> = .Some(2)) -> Vec<u8> {
+    let data: Vec<u8> = []
+    data.push_bytes(b"GIF89a\x02\x00\x01\x00\x81\x00\x00")
+    data.push_bytes(b"\x00\x00\x00\xff\x00\x00\x00\x00\xff\x00\xff\x00")
+    if loops is .Some(count) {
+        data.push_bytes(b"\x21\xff\x0bNETSCAPE2.0\x03\x01")
+        data.push_u16_le(count)
+        data.push(0)
+    }
+    for (x, flags, delay, index) in [(0u8, 5u8, 2u8, 1u8), (0, 13, 3, 2), (1, 9, 7, 3), (0, 5, 0, 0)] {
+        data.push_bytes(b"\x21\xf9\x04")
+        data.push(flags)
+        data.push(delay)
+        data.push_bytes(b"\x00\x00\x00\x2c")
+        data.push(x)
+        data.push_bytes(b"\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02")
+        data.push(0x44 | (index << 3))
+        data.push_bytes(b"\x01\x00")
+    }
+    data.push(0x3b)
+    move data
+}
+
+test "GIF animation reads timing, partial images, previous and background disposal" {
+    let data = animation_gif()
+    let reader = open_animation(data)?
+    let info = reader.info()
+    assert info.format is .Gif && info.width == 2 && info.height == 1
+    assert info.frame_count == 4 && info.loop_count == .Some(2) && info.plays() == 3
+    let expected = [
+        b"\xff\x00\x00\xff\x00\x00\x00\x00",
+        b"\x00\x00\xff\xff\x00\x00\x00\x00",
+        b"\xff\x00\x00\xff\x00\xff\x00\xff",
+        b"\xff\x00\x00\xff\x00\x00\x00\x00",
+    ]
+    let delays = [20u64, 30, 70, 0]
+    for i in 0u64..4 {
+        let .Some(frame) = reader.next()? else { assert false; return }
+        assert frame.index == i && frame.delay_ms == delays[i]
+        assert frame.delay_ns == delays[i] * 1_000_000
+        assert frame.pixels.rgba.eq(expected[i])
+        frame.pixels.validate()?
+    }
+    assert reader.next()? is .None && reader.next()? is .None
+    reader.rewind()?
+    let .Some(first) = reader.next()? else { assert false; return }
+    assert first.index == 0 && first.pixels.rgba.eq(decode_image(data)?.rgba.view_of())
+    let grid = first.pixels.to_grid(ImageOptions { width: 2, symbols: .Blocks, palette: .Rgb })?
+    assert grid.width() == 2 && grid.height() == 1
+    assert grid.cell(0, 0) is .Some(c) && c.style.fg is .Rgb { r: 255, g: 0, b: 0 }
+}
+
+test "GIF animation seeks in either direction and leaves the next frame ready" {
+    let data = animation_gif(.None)
+    let reader = open_animation(data)?
+    assert reader.info().loop_count is .None && reader.info().plays() == 1
+    assert reader.select(std.u64.MAX)? is .None
+    let .Some(third) = reader.select(2)? else { assert false; return }
+    let copy = third.pixels.to_owned()
+    assert third.index == 2 && third.delay_ms == 70
+    assert reader.select(4)? is .None
+    assert reader.next()? is .Some(last) && last.index == 3
+    assert reader.select(1)? is .Some(blue) && blue.pixels.rgba[2] == 255
+    assert reader.select(1)? is .Some(same) && same.delay_ms == 30
+    let .Some(again) = reader.next()? else { assert false; return }
+    assert again.pixels.rgba.eq(copy.rgba.view_of())
+    let forever = animation_gif(.Some(0))
+    assert open_animation(forever)?.info().plays() == 0
+}
+
+test "GIF animation bounds its input, canvas and every later rectangle before decoding" {
+    let data = animation_gif()
+    for cut in 0..data.len() { assert (try open_animation(data[..cut])) is .Err(_) }
+    data.put_u16_le(6, 16_385)
+    assert (try open_animation(data)) is .Err(.Limit)
+    data.put_u16_le(6, 4097)
+    data.put_u16_le(8, 4096)
+    assert (try open_animation(data)) is .Err(.Limit)
+    let invalid = animation_gif()
+    invalid.put_u16_le(76, 2)
+    invalid.put_u16_le(80, 1024)
+    invalid.put_u16_le(82, 2048)
+    assert open_animation(invalid)?.info().pixels_per_frame() == 2_097_152
+    invalid.put_u16_le(80, 16_385) // An offscreen rectangle still has a size limit.
+    assert (try open_animation(invalid)) is .Err(.Limit)
+    // The still reader deliberately does not decode later frames.
+    assert decode_image(invalid)?.width == 2
+    assert (try open_animation("unknown")) is .Err(.Unsupported)
+    assert (try open_animation("")) is .Err(.Invalid)
+}
+
+test "GIF animation clips offscreen updates and skips unrelated extension sub-blocks" {
+    let src = animation_gif()
+    src.put_u16_le(76, 2) // Second frame starts just outside the canvas.
+    src[70] = 0xf1 // Unspecified disposal and reserved flags.
+    let data: Vec<u8> = []
+    data.push_bytes(src[..43])
+    data.push_bytes(b"\x05\x02\x00\x00\x00\x00\x00")
+    data.push_bytes(b"\x21\xff\x0bANIMEXTS1.0\x05\x02\x00\x00\x00\x00\x03\x01\x04\x00\x00")
+    data.push_bytes(src[44..])
+    let reader = open_animation(data)?
+    assert reader.info().plays() == 5
+    let .Some(frame) = reader.select(1)? else { assert false; return }
+    assert frame.pixels.rgba.eq(b"\xff\x00\x00\xff\x00\x00\x00\x00")
+    assert reader.next()? is .Some(third) && third.pixels.rgba[5] == 255
+    let hints = animation_gif()
+    hints[40] = 2
+    assert open_animation(hints)?.info().loop_count is .None
+}
+
+test "GIF background disposal on an opaque canvas restores palette colour" {
+    for flags in [8u8, 9u8] {
+        let src = animation_gif()
+        src[47] = 4 // The first frame does not declare transparency.
+        src[93] = flags // Clear the third rectangle, with and without a transparent index.
+        let reader = open_animation(src)?
+        let .Some(last) = reader.select(3)? else { assert false; return }
+        assert last.pixels.rgba[4..8].eq(b"\x00\x00\x00\xff")
+    }
+}
+
+test "GIF animation reports a late raster error until rewound" {
+    let data = animation_gif()
+    data[85] = 0 // Invalid second LZW code size.
+    let reader = open_animation(data)?
+    assert reader.next()? is .Some(_)
+    assert (try reader.next()) is .Err(.Invalid)
+    assert (try reader.next()) is .Err(.Invalid)
+    reader.rewind()?
+    assert reader.next()? is .Some(first) && first.index == 0 && first.pixels.rgba[0] == 255
+}
+
+@tag("stress")
+test "image animation rejects oversized encoded input and excessive cumulative decode work" {
+    let large = Vec.filled<u8>(MAX_IMAGE_BYTES + 1, 0)
+    assert (try open_animation(large)) is .Err(.Limit)
+    let data = animation_gif()
+    data.truncate(25)
+    data.put_u16_le(6, 4096)
+    data.put_u16_le(8, 4096)
+    for _ in 0..33 {
+        data.push_bytes(b"\x2c\x00\x00\x00\x00\x00\x10\x00\x10\x00\x02\x02\x44\x01\x00")
+    }
+    data.push(0x3b)
+    assert (try open_animation(data)) is .Err(.Limit)
+}

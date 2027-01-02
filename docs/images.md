@@ -23,13 +23,39 @@ cmp "$tmp/ridge.txt" benchmarks/image.txt
 ./gbolt image examples/ridge.png --width 80 --colour 256 --output "$tmp/ridge.ansi"
 ```
 
-- **Formats.** Read BMP, DDS, OpenEXR, Farbfeld, GIF, Radiance HDR, ICO, JPEG, PGM, PNG, PPM, QOI, static SVG, TGA, TIFF, WebP and XWD. The decoder uses file signatures. Footerless TGA 1.0 requires a `.tga` filename. Take the first frame of a GIF or WebP and the first page of a TIFF. Later frames and pages are not decoded.
+- **Formats.** Read BMP, DDS, OpenEXR, Farbfeld, GIF, Radiance HDR, ICO, JPEG, PGM, PNG, PPM, QOI, static SVG, TGA, TIFF, WebP and XWD. The decoder uses file signatures. Footerless TGA 1.0 requires a `.tga` filename. By default, take the first frame of a GIF or WebP, the default PNG image and the first page of a TIFF. Use [playback or a snapshot](#playback-and-snapshots) to decode later animation frames.
 - **Orientation.** JPEG input uses the primary EXIF orientation before sizing or flipping. Use `--no-orient` for the stored pixels. Missing or malformed orientation metadata leaves the pixels unchanged. Colour profiles are ignored.
 - **Size.** Without dimensions, fit the output terminal and leave a row for the prompt. Multi-row grids use the terminal width and can scroll. Redirected, saved and `--ignore-terminal` output defaults to 80 columns. Set `--width` or `--height` to derive the other dimension. Set both to fit inside a box. Add `--stretch` to fill it exactly. `--cell-aspect 1:2` means a cell twice as tall as it is wide. Trailing blanks are omitted.
 - **Symbols.** Plain output defaults to the `ascii` ramp. Use `--symbols dense` for more levels, `blocks` for shades, `half` for two samples per row or `braille` for eight dots per cell. `--threshold` sets the inclusive dot or monochrome half-block threshold (0–255, default 128). A custom `--ramp` has 2–64 printable single-column glyphs from least to most ink. Each can contain up to 16 bytes, including combining accents. `--ascii` rejects non-ASCII symbol choices.
 - **Colour.** With sampled colour enabled, the default `half` uses two colours per cell. `blocks` uses a solid block per sample. Force `--colour rgb`, `--colour 256` or `--colour 16` to save ANSI. `--invert` reverses brightness for character and dot selection. It preserves RGB colours. Use `--flip-x` and `--flip-y` to mirror the image.
 - **Sampling.** By default, each sample averages its source area with alpha weighting, using the encoded channel values. Fully transparent pixels contribute no colour. `--alpha-threshold` skips samples below a specified opacity (0–255, default 1). Zero opacity always stays blank. `--matte '#RRGGBB'` sets the background for partial opacity. It defaults to black or white with `--invert`. Set `--contrast` from 0 to 400 percent around mid-grey (default 100), then add `--brightness` from −255 to 255 (default 0).
 - **Limits.** Each image can contain up to 16 MiB of encoded data, 16,384 pixels per side and 16,777,216 pixels in total. Off-spec, truncated and excessively complex files can fail. The [grid limits](cli.md) apply to the output. Use a smaller bounding box for an extreme aspect ratio. Run `gbolt image --help` for the full command.
+
+## Playback and snapshots
+
+Use `--play` for a single GIF, APNG or animated WebP. The default is still output. Use `--snapshot N` to save or print a composited frame. Frame numbers start at zero and cover one pass. An APNG can have a separate poster, so the default image can differ from snapshot zero.
+
+```sh
+./gbolt image examples/flight.png --play --width 64 --loops 1
+./gbolt image --play --frames 12 --speed 150 < examples/flight.png
+./gbolt image tests/images/two.webp --play --fps 2 --loops 3
+./glyphbolt image examples/flight.png --snapshot 7 --width 36 --colour 256
+./gbolt image examples/ridge.png examples/beacon.svg --slideshow-ms 900 --frame --labels --width 40
+```
+
+The original [Flight example](../examples/flight.png) uses 32 frames of 64 × 28 pixels at 12 frames per second. The [MIT licence](../LICENSE) applies to the artwork.
+
+### Timing and limits
+
+- **File timing.** Use the stored delays or change the speed with `--speed N` (1–10000 percent, default 100). For example, 200 halves the time per frame. A zero delay means 100 ms. Scaled delays stay between 1 and 60000 ms. Alternatively, set a fixed `--fps N` (1–1000).
+- **Passes.** The default honours finite play counts. An infinite file or a slideshow plays once. Use `--loops N` for a fixed number of complete passes, including the first. Use `--frames N` to cap the total. An infinite file with only `--frames N` plays exactly N frames. Both options accept 1–1000000. If the requested number of passes exceeds the playback limit, use `--loops 1` or a smaller `--frames` value.
+- **Slides.** Use `--slideshow-ms N` (1–60000) to show one still per file. Supply paths or a [file list](#input-and-output). Each slide uses the widest and tallest tile in the stack. Use labels, borders, margins and centring with slides or ordinary stills. Grids and linked labels require ordinary still output.
+- **Terminal.** Play inline or use `--alternate-screen`. Add `--hold-ms N` (0–60000) to pause on the last frame. For a continuous loop use `--continuous` alone with a playback mode, omitting passes, frame limits and holds. These three controls require an ANSI terminal. If a resize makes the frame too large, playback restores the screen and reports `layout_error`. See [terminal behaviour](animation.md#terminal-playback) for interruption and flow control.
+- **Pipes and files.** A pipe or `TERM=dumb` receives consecutive frames without delays or cursor motion. The last line of each frame ends with a newline. Use `--no-newline` to omit the final newline of the stream or snapshot. Use `--output` for a still or snapshot. Playback streams as it decodes. A damaged later frame can fail after valid frames have reached stdout. Check the exit status and use `--json-errors` for [diagnostics](cli.md#cli-behaviour).
+- **File limits.** Even for a snapshot or a short run, the file must fit within 4,096 chunks or GIF blocks and 536,870,912 decoded frame pixels in one pass. When decoding GIF, Blood also counts extension sub-blocks against the 4,096 limit. Very long comments or application data can cause an `invalid_image` error during playback. The first frame must fit the logical screen. Later updates are clipped. If the first frame is opaque, clearing a rectangle can restore a palette colour where Chrome shows transparency. See [GIF disposal](image-animation.md).
+- **Playback limits.** A finite run can show at most 1,000,000 frames and 134,217,728 cells. Animated files can sample 536,870,912 full-canvas pixels and read up to 512 MiB across passes. For GIF, charge the largest frame rectangle per frame if it exceeds the canvas area. Count the full file for each pass started. A single-frame file decodes once. Continuous playback applies these limits per pass. Slides use the batch limits below.
+
+Blood callers can [read GIF, APNG and WebP animations](image-animation.md) one composited frame at a time.
 
 ## Image batches and layout
 

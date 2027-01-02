@@ -259,7 +259,7 @@ def resize(fd, rows, columns):
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
 
 
-class TerminalAnimationTests(unittest.TestCase):
+class PlaybackTerminal:
     def setUp(self):
         self.master, self.slave = pty.openpty()
         self.addCleanup(os.close, self.master)
@@ -269,12 +269,13 @@ class TerminalAnimationTests(unittest.TestCase):
         self.original = termios.tcgetattr(self.slave)
         self.flags = fcntl.fcntl(self.slave, fcntl.F_GETFL)
 
-    def terminal(self, name, *args, data=None, term="xterm-256color", action=None, after=1, stall=0):
+    def terminal(self, name, *args, data=None, term="xterm-256color", action=None, after=1, stall=0,
+                 command="animate"):
         env = dict(os.environ, TERM=term, NO_COLOR="", COLORTERM="truecolor")
         output = bytearray()
         started = time.monotonic()
         with subprocess.Popen(
-            [name, "animate", "--json-errors", *args], env=env, stdout=self.slave,
+            [name, command, "--json-errors", *args], env=env, stdout=self.slave,
             stdin=self.slave if data is None else subprocess.PIPE, stderr=subprocess.PIPE,
             preexec_fn=os.setpgrp if action == "suspend" else None,
         ) as proc:
@@ -331,6 +332,8 @@ class TerminalAnimationTests(unittest.TestCase):
                 if proc.poll() is None:
                     proc.kill()
 
+
+class TerminalAnimationTests(PlaybackTerminal, unittest.TestCase):
     def test_inline_output_uses_stdout_size_and_preserves_other_rows(self):
         for name in NAMES:
             status, out, err = self.terminal(name, "--frames", "2", "--fps", "100", data=b"abcdefghij")

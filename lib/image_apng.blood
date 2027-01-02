@@ -1,0 +1,112 @@
+namespace glyphbolt
+
+priv fn apng_control(body: [u8], info: AnimationInfo, default_frame: bool, mut work: u64)
+    -> AnimationPatch fails { ImageError } {
+    let w = std.bytes.load_u32_be(body, 4).to_u64()
+    let h = std.bytes.load_u32_be(body, 8).to_u64()
+    let x = std.bytes.load_u32_be(body, 12).to_u64()
+    let y = std.bytes.load_u32_be(body, 16).to_u64()
+    check_animation_rect(info, x, y, w, h, mut work)?
+    if default_frame && (w != info.width || h != info.height) { fail .Invalid }
+    let numerator = std.bytes.load_u16_be(body, 20).to_u64()
+    let denominator = std.bytes.load_u16_be(body, 22).to_u64()
+    if denominator == 0 { denominator = 100 }
+    let delay_ns = (numerator * 1_000_000_000 + denominator / 2) / denominator
+    let disposal: FrameDisposal = match body[24] {
+        0 => .Keep,
+        1 => .Background,
+        // Before the first frame the entire canvas is transparent.
+        2 if std.bytes.load_u32_be(body, 0) == 0 => .Background,
+        2 => .Previous,
+        _ => fail .Invalid,
+    }
+    if body[25] > 1 { fail .Invalid }
+    AnimationPatch { x, y, w, h, delay_ns, disposal, over: body[25] == 1 }
+}
+
+// image.inspect has checked IHDR, colour layout and palette constraints.
+// Validate every remaining chunk once, including animation CRCs, order
+// and sequence numbers. Without an earlier fcTL the default IDAT image
+// is a separate poster and never seeds the animation canvas.
+priv fn read_apng(data: [u8], header: image.Header) -> (AnimationInfo, AnimationPatches)
+    fails { ImageError } {
+    let info = AnimationInfo { format: .Apng, width: header.w.to_u64(), height: header.h.to_u64() }
+    let patches = AnimationPatches {}
+    let at = 33u64
+    let sequence = 0u32
+    let work = 0u64
+    let idat_end = 0u64
+    let default_frame = false
+    for _ in 1..MAX_IMAGE_CHUNKS {
+        let chunk = image.png_chunk(data, at) catch { e => fail image_error(e) }
+        chunk.check_crc(data) catch { e => fail image_error(e) }
+        let size = std.bytes.load_u32_be(data, at).to_u64()
+        let end = at + 12 + size
+        let tag = data[at + 4..at + 8]
+        let body = data[at + 8..end - 4]
+        let n = patches.frames.len()
+        if tag.eq(b"acTL") {
+            if size != 8 || info.frame_count != 0 || idat_end != 0 { fail .Invalid }
+            info.frame_count = std.bytes.load_u32_be(body, 0).to_u64()
+            if info.frame_count == 0 { fail .Invalid }
+            if info.frame_count > MAX_IMAGE_CHUNKS { fail .Limit }
+            info.loop_count = .Some(std.bytes.load_u32_be(body, 4))
+        } else if tag.eq(b"fcTL") {
+            if size != 26 || n >= info.frame_count || (n > 0 && patches.frames[n - 1].end == 0) ||
+               std.bytes.load_u32_be(body, 0) != sequence { fail .Invalid }
+            sequence += 1
+            if idat_end == 0 { default_frame = true }
+            patches.frames.push(apng_control(body, info, idat_end == 0, mut work)?)
+        } else if tag.eq(b"IDAT") {
+            if idat_end != 0 && at != idat_end { fail .Invalid }
+            idat_end = end
+            if default_frame {
+                if patches.frames[0].start == 0 { patches.frames[0].start = at }
+                patches.frames[0].end = end
+            }
+        } else if tag.eq(b"fdAT") {
+            if size < 4 || idat_end == 0 || n == 0 || (default_frame && n == 1) ||
+               std.bytes.load_u32_be(body, 0) != sequence { fail .Invalid }
+            sequence += 1
+            if patches.frames[n - 1].start == 0 { patches.frames[n - 1].start = at }
+            patches.frames[n - 1].end = end
+        } else if tag.eq(b"PLTE") || tag.eq(b"tRNS") {
+            if idat_end != 0 { fail .Invalid }
+            patches.palette.push_bytes(data[at..end])
+        } else if tag.eq(b"IEND") {
+            if size != 0 || end != data.len() || idat_end == 0 { fail .Invalid }
+            if info.frame_count == 0 { fail .Unsupported }
+            if n != info.frame_count || patches.frames[n - 1].end == 0 { fail .Invalid }
+            return (info, move patches)
+        } else if tag.eq(b"IHDR") { fail .Invalid }
+        else if tag[0] & 0x20 == 0 { fail .Unsupported }
+        at = end
+    }
+    fail .Limit
+}
+
+// Supply the still PNG decoder with this rectangle's dimensions, the
+// shared palette and one IDAT stream. Drop fdAT sequence words and any
+// ancillary chunks between them. All ranges were checked in read_apng.
+priv fn write_png_frame(data: [u8], palette: [u8], patch: AnimationPatch, mut out: Vec<u8>) {
+    out.push_bytes(data[..16])
+    out.push_u32_be(patch.w.to_u32())
+    out.push_u32_be(patch.h.to_u32())
+    out.push_bytes(data[24..29])
+    out.push_u32_be(std.hash.crc32(out[12..29]))
+    out.push_bytes(palette)
+    let length = out.len()
+    out.push_u32_be(0)
+    out.push_bytes(b"IDAT")
+    let at = patch.start
+    while at < patch.end {
+        let end = at + 8 + std.bytes.load_u32_be(data, at).to_u64()
+        let tag = data[at + 4..at + 8]
+        if tag.eq(b"IDAT") { out.push_bytes(data[at + 8..end]) }
+        else if tag.eq(b"fdAT") { out.push_bytes(data[at + 12..end]) }
+        at = end + 4
+    }
+    out.put_u32_be(length, (out.len() - length - 8).to_u32())
+    out.push_u32_be(std.hash.crc32(out[length + 4..]))
+    out.push_bytes(b"\x00\x00\x00\x00IEND\xae\x42\x60\x82")
+}

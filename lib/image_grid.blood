@@ -59,8 +59,12 @@ pub fn ImageRenderError.message(error: ImageRenderError) -> str {
 @derive(Copy)
 priv struct ImageShape { columns: u64, rows: u64, across: u64, down: u64 }
 
-priv fn image_shape(src: view PixelImage, opts: ImageOptions) -> ImageShape fails { ImageRenderError } {
+priv fn image_shape(src: PixelView, opts: ImageOptions) -> ImageShape fails { ImageRenderError } {
     if (try src.validate()).is_err() { fail .InvalidImage }
+    fit_image(src.width, src.height, opts)?
+}
+
+priv fn fit_image(width: u64, height: u64, opts: ImageOptions) -> ImageShape fails { ImageRenderError } {
     if opts.width > MAX_WIDTH || opts.height > MAX_HEIGHT { fail .Limit }
     if opts.cell_width == 0 || opts.cell_width > 1024 || opts.cell_height == 0 || opts.cell_height > 1024 ||
        (opts.stretch && (opts.width == 0 || opts.height == 0)) { fail .InvalidSize }
@@ -71,8 +75,8 @@ priv fn image_shape(src: view PixelImage, opts: ImageOptions) -> ImageShape fail
     let rows = opts.height
     if columns == 0 && rows == 0 { columns = 80 }
     if !opts.stretch {
-        let w = src.width * opts.cell_height
-        let h = src.height * opts.cell_width
+        let w = width * opts.cell_height
+        let h = height * opts.cell_width
         if rows == 0 || (columns > 0 && columns * h <= rows * w) {
             rows = std.num.max(1, (columns * h + w / 2) / w)
         } else {
@@ -199,19 +203,50 @@ priv fn image_mark(band: [ImageSample], x: u64, y: u64, width: u64, ramp: [str],
 /// keeps average brightness for glyphs. Fixed ink uses monochrome shapes.
 pub fn PixelImage.to_grid(src: view PixelImage, opts: ImageOptions = ImageOptions {})
     -> Grid fails { ImageRenderError } {
+    src.pixels().to_grid(opts)?
+}
+
+pub fn PixelView.to_grid(src: PixelView, opts: ImageOptions = ImageOptions {})
+    -> Grid fails { ImageRenderError } {
     let shape = image_shape(src, opts)?
     check_effects(opts)?
     render_image_grid(src, opts, shape, image_ramp(opts.symbols)?)
 }
 
-priv fn render_image_grid(src: view PixelImage, opts: ImageOptions, shape: ImageShape, ramp: [str]) -> Grid {
+/// Prepare the symbols once for a sequence of images. Each call to
+/// render borrows its own pixels. No previous frame is retained.
+pub struct ImageRenderer {
+    priv options: ImageOptions
+    priv ramp: Vec<str>
+}
+
+pub fn ImageRenderer.new(move options: ImageOptions) -> ImageRenderer fails { ImageRenderError } {
+    check_effects(options)?
+    let ramp = image_ramp(options.symbols)?
+    ImageRenderer { options, ramp }
+}
+
+/// Fit pixel dimensions before decoding or allocating an output grid.
+pub fn ImageRenderer.size(renderer: ImageRenderer, width: u64, height: u64)
+    -> (u64, u64) fails { ImageRenderError } {
+    if (try check_image_size(width, height)).is_err() { fail .InvalidImage }
+    let shape = fit_image(width, height, renderer.options)?
+    (shape.columns, shape.rows)
+}
+
+pub fn ImageRenderer.render(renderer: ImageRenderer, src: PixelView) -> Grid fails { ImageRenderError } {
+    let shape = image_shape(src, renderer.options)?
+    render_image_grid(src, renderer.options, shape, renderer.ramp)
+}
+
+priv fn render_image_grid(src: PixelView, opts: ImageOptions, shape: ImageShape, ramp: [str]) -> Grid {
     if opts.palette is .Plain | .Rgb | .Greyscale { return image_grid(src, opts, opts.palette, shape, ramp) }
     let base = opts.clone()
     base.palette = if opts.palette is .Fixed(_) { .Plain } else { .Greyscale }
     image_grid(src, base, opts.palette, shape, ramp)
 }
 
-priv fn image_grid(src: view PixelImage, opts: ImageOptions, palette: ImagePalette, shape: ImageShape,
+priv fn image_grid(src: PixelView, opts: ImageOptions, palette: ImagePalette, shape: ImageShape,
                    ramp: [str]) -> Grid {
     let grid = Grid { columns: shape.columns, lines: shape.rows }
     let sampling = shape

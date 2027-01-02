@@ -1,0 +1,174 @@
+namespace glyphbolt
+
+// Original scanlines and PNG chunks. The IDAT/fdAT streams use filter 0.
+priv fn test_png_chunk(mut data: Vec<u8>, tag: [u8], body: [u8]) {
+    data.push_u32_be(body.len().to_u32())
+    let start = data.len()
+    data.push_bytes(tag)
+    data.push_bytes(body)
+    data.push_u32_be(std.hash.crc32(data[start..]))
+}
+
+priv fn test_apng_header(w: u32, frames: u32, plays: u32, colour: u8 = 6) -> Vec<u8> {
+    let data: Vec<u8> = []
+    data.push_bytes(b"\x89PNG\r\n\x1a\n")
+    let header: Vec<u8> = []
+    header.push_u32_be(w)
+    header.push_u32_be(1)
+    header.push_bytes([8, colour, 0, 0, 0])
+    test_png_chunk(mut data, b"IHDR", header)
+    let control: Vec<u8> = []
+    control.push_u32_be(frames)
+    control.push_u32_be(plays)
+    test_png_chunk(mut data, b"acTL", control)
+    move data
+}
+
+priv fn test_apng_control(mut data: Vec<u8>, seq: u32, x: u32, w: u32, num: u16, den: u16,
+                         dispose: u8, blend: u8) {
+    let body: Vec<u8> = []
+    for n in [seq, w, 1, x, 0] { body.push_u32_be(n) }
+    body.push_u16_be(num)
+    body.push_u16_be(den)
+    body.push(dispose)
+    body.push(blend)
+    test_png_chunk(mut data, b"fcTL", body)
+}
+
+priv fn test_apng_data(mut data: Vec<u8>, seq: u32, compressed: [u8]) {
+    let body: Vec<u8> = []
+    body.push_u32_be(seq)
+    body.push_bytes(compressed)
+    test_png_chunk(mut data, b"fdAT", body)
+}
+
+priv fn animation_png() -> Vec<u8> {
+    let data = test_apng_header(3, 4, 3)
+    test_apng_control(mut data, 0, 0, 3, 1, 60, 0, 0)
+    let first = std.compress.deflate.deflate_zlib(b"\x00\xff\x00\x00\xff\x00\x00\xff\x80\x00\xff\x00\xff")
+    test_png_chunk(mut data, b"IDAT", first[..4])
+    test_png_chunk(mut data, b"IDAT", first[4..])
+    test_apng_control(mut data, 1, 0, 2, 3, 0, 2, 1)
+    let second = std.compress.deflate.deflate_zlib(b"\x00\x00\x00\xff\x80\x00\xff\x00\x80")
+    test_apng_data(mut data, 2, second[..3])
+    test_png_chunk(mut data, b"tEXt", b"Note\x00Test")
+    test_apng_data(mut data, 3, second[3..])
+    test_apng_control(mut data, 4, 1, 1, 1, 1000, 1, 0)
+    let transparent = std.compress.deflate.deflate_zlib(b"\x00\x0a\x0b\x0c\x00")
+    test_apng_data(mut data, 5, transparent)
+    test_apng_control(mut data, 6, 2, 1, 0, 1, 0, 1)
+    test_apng_data(mut data, 7, transparent)
+    test_png_chunk(mut data, b"IEND", [])
+    move data
+}
+
+test "APNG animation composites straight alpha, restores previous, replaces and clears" {
+    let data = animation_png()
+    let reader = open_animation(data)?
+    let info = reader.info()
+    assert info.format is .Apng && info.width == 3 && info.height == 1
+    assert info.frame_count == 4 && info.loop_count == .Some(3) && info.plays() == 3
+    let .Some(first) = reader.next()? else { assert false; return }
+    assert first.delay_ns == 16_666_667 && first.delay_ms == 17
+    assert first.pixels.rgba.eq(decode_image(data)?.rgba.view_of())
+    let .Some(second) = reader.next()? else { assert false; return }
+    assert second.delay_ms == 30
+    assert second.pixels.rgba.eq(b"\x7f\x00\x80\xff\x00\xaa\x55\xc0\x00\xff\x00\xff")
+    let .Some(third) = reader.next()? else { assert false; return }
+    assert third.delay_ms == 1
+    assert third.pixels.rgba.eq(b"\xff\x00\x00\xff\x0a\x0b\x0c\x00\x00\xff\x00\xff")
+    let .Some(last) = reader.next()? else { assert false; return }
+    assert last.delay_ns == 0
+    assert last.pixels.rgba.eq(b"\xff\x00\x00\xff\x00\x00\x00\x00\x00\xff\x00\xff")
+    assert reader.next()? is .None
+    assert reader.select(1)? is .Some(blended) && blended.pixels.rgba[7] == 192
+    assert reader.select(3)? is .Some(cleared) && cleared.pixels.rgba[4] == 0
+}
+
+test "APNG animation excludes the default poster, shares palette and starts transparent on rewind" {
+    let data = test_apng_header(2, 2, 0, 3)
+    test_png_chunk(mut data, b"PLTE", b"\xff\xff\x00\xff\x00\x00")
+    test_png_chunk(mut data, b"tRNS", b"\xff\x80")
+    test_png_chunk(mut data, b"IDAT", std.compress.deflate.deflate_zlib(b"\x00\x00\x00"))
+    test_apng_control(mut data, 0, 1, 1, 1, 100, 2, 0)
+    test_apng_data(mut data, 1, std.compress.deflate.deflate_zlib(b"\x00\x01"))
+    test_apng_control(mut data, 2, 0, 1, 1, 100, 0, 0)
+    test_apng_data(mut data, 3, std.compress.deflate.deflate_zlib(b"\x00\x00"))
+    test_png_chunk(mut data, b"IEND", [])
+    assert decode_image(data)?.rgba.view_of().eq(b"\xff\xff\x00\xff\xff\xff\x00\xff")
+    let reader = open_animation(data)?
+    assert reader.info().frame_count == 2 && reader.info().plays() == 0
+    for _ in 0..2 {
+        let .Some(first) = reader.next()? else { assert false; return }
+        assert first.pixels.rgba.eq(b"\x00\x00\x00\x00\xff\x00\x00\x80")
+        let .Some(last) = reader.next()? else { assert false; return }
+        assert last.pixels.rgba.eq(b"\xff\xff\x00\xff\x00\x00\x00\x00")
+        reader.rewind()?
+    }
+}
+
+test "APNG animation rejects truncation, invalid CRCs, counts, ordering, bounds and operations" {
+    let data = animation_png()
+    for cut in 0..data.len() { assert (try open_animation(data[..cut])) is .Err(_) }
+    let crc = data.clone()
+    crc[85] = 1
+    assert (try open_animation(crc)) is .Err(.Invalid)
+    for count in [0u32, 1, 5, 4097] {
+        let bad = data.clone()
+        bad.put_u32_be(41, count)
+        bad.put_u32_be(49, std.hash.crc32(bad[37..49]))
+        if count == 4097 { assert (try open_animation(bad)) is .Err(.Limit) }
+        else { assert (try open_animation(bad)) is .Err(.Invalid) }
+    }
+    // Mutate the first fcTL and repair its CRC to exercise the actual checks.
+    for (offset, value) in [(64u64, 1u8), (68, 2), (76, 2), (85, 3), (86, 2)] {
+        let bad = data.clone()
+        bad[offset] = value
+        bad.put_u32_be(87, std.hash.crc32(bad[57..87]))
+        assert (try open_animation(bad)) is .Err(.Invalid)
+    }
+    let still = image.png_encode(image.Image { w: 1, h: 1, pixels: [1, 2, 3, 4] })?
+    assert (try open_animation(still)) is .Err(.Unsupported)
+}
+
+test "APNG animation checks later frame order and dimensions before inflating on demand" {
+    let data = test_apng_header(1, 2, 1)
+    test_apng_control(mut data, 0, 0, 1, 1, 25, 0, 0)
+    let bytes = std.compress.deflate.deflate_zlib(b"\x00\x05\x06\x07\xff")
+    test_png_chunk(mut data, b"IDAT", bytes)
+    let huge = data.clone()
+    test_apng_control(mut huge, 1, 0, 0xffff_ffff, 1, 10, 0, 0)
+    test_apng_data(mut huge, 2, bytes)
+    test_png_chunk(mut huge, b"IEND", [])
+    assert (try open_animation(huge)) is .Err(.Limit)
+    test_apng_control(mut data, 1, 0, 1, 1, 10, 0, 0)
+    let missing = data.clone()
+    test_png_chunk(mut missing, b"IEND", [])
+    assert (try open_animation(missing)) is .Err(.Invalid)
+    let skipped = data.clone()
+    test_apng_data(mut skipped, 3, bytes)
+    test_png_chunk(mut skipped, b"IEND", [])
+    assert (try open_animation(skipped)) is .Err(.Invalid)
+    test_apng_data(mut data, 2, bytes[..3])
+    test_png_chunk(mut data, b"IEND", [])
+    let reader = open_animation(data)?
+    assert reader.next()? is .Some(first) && first.pixels.rgba[1] == 6
+    assert (try reader.next()) is .Err(.Invalid)
+    assert decode_image(data)?.rgba[1] == 6
+}
+
+test "APNG animation restores the right pixels across consecutive full replacements" {
+    let data = test_apng_header(1, 4, 1)
+    test_apng_control(mut data, 0, 0, 1, 1, 10, 0, 0)
+    test_png_chunk(mut data, b"IDAT", std.compress.deflate.deflate_zlib(b"\x00\xff\x00\x00\xff"))
+    for seq in [1u32, 3] {
+        test_apng_control(mut data, seq, 0, 1, 1, 10, 2, 0)
+        test_apng_data(mut data, seq + 1, std.compress.deflate.deflate_zlib(b"\x00\x00\x00\xff\xff"))
+    }
+    test_apng_control(mut data, 5, 0, 1, 1, 10, 0, 1)
+    test_apng_data(mut data, 6, std.compress.deflate.deflate_zlib(b"\x00\x00\x00\x00\x00"))
+    test_png_chunk(mut data, b"IEND", [])
+    let reader = open_animation(data)?
+    assert reader.select(2)? is .Some(blue) && blue.pixels.rgba[2] == 255
+    assert reader.next()? is .Some(red) && red.pixels.rgba[0] == 255
+}

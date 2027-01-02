@@ -1,6 +1,6 @@
 ---
 name: glyphbolt
-description: Use Glyphbolt to turn text, logos and images into ASCII banners, Braille line art or colour block artwork for READMEs and terminals. Also use it to render Mermaid flowcharts, sequence diagrams and entity relationships, animate text, draw text badges and refine terminal art for a specific width.
+description: Use Glyphbolt to turn text, logos and images into ASCII banners, Braille line art or colour block artwork for READMEs and terminals. Also use it to render Mermaid flowcharts, sequence diagrams and entity relationships, animate text, play GIF, APNG and WebP, draw text badges and refine terminal art for a specific width.
 ---
 
 # Glyphbolt
@@ -39,6 +39,12 @@ glyphbolt image ridge.png --width 80 --symbols half --colour rgb
 
 ```sh
 glyphbolt image ridge.png beacon.svg --grid 2 --width 79 --frame --labels --centre-x --ascii --no-colour
+```
+
+**Animated images.** Start with a zero-based `--snapshot` of one GIF, APNG or animated WebP. For a bounded stream, replace it with `--play --frames 12`. The CLI honours stored timing only on a terminal. Use `--slideshow-ms 900` for a list of stills.
+
+```sh
+glyphbolt image flight.png --snapshot 7 --width 32 --ascii --no-colour
 ```
 
 **Mermaid diagrams.** Pipe the source or pass a local file. Check stderr even on success. If a `diagram_width` warning reports more columns than the target, try `--padding 0` and inspect the labels and arrows again. Flowcharts also accept `--direction`.

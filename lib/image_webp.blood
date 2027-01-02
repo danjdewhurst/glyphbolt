@@ -1,0 +1,139 @@
+namespace glyphbolt
+
+// RIFF lengths exclude both the eight-byte header and the odd-byte pad.
+// The pad must fit inside the containing chunk as well as the file.
+priv fn webp_chunk_end(data: [u8], at: u64, limit: u64, mut chunks: u64) -> u64 fails { ImageError } {
+    chunks += 1
+    if chunks > MAX_IMAGE_CHUNKS { fail .Limit }
+    if at + 8 > limit { fail .Invalid }
+    let size = std.bytes.load_u32_le(data, at + 4).to_u64()
+    let end = at + 8 + size
+    if end + (size & 1) > limit { fail .Invalid }
+    end
+}
+
+// Validate every child boundary and compare the encoded dimensions with
+// ANMF before passing a rectangle to the still decoder. Optional unknown
+// chunks can follow the bitstream. An ALPH plane only accompanies VP8.
+priv fn webp_frame_data(data: [u8], patch: AnimationPatch, alpha: bool, mut chunks: u64) fails { ImageError } {
+    let at = patch.start
+    let plane = false
+    let found = false
+    while at < patch.end {
+        let end = webp_chunk_end(data, at, patch.end, mut chunks)?
+        let tag = data[at..at + 4]
+        let body = data[at + 8..end]
+        if tag.eq(b"ALPH") {
+            if !alpha || plane || found || body.is_empty() { fail .Invalid }
+            plane = true
+        } else if tag.eq(b"VP8 ") {
+            if found || body.len() < 10 ||
+               (std.bytes.load_u16_le(body, 6) & 0x3fff).to_u64() != patch.w ||
+               (std.bytes.load_u16_le(body, 8) & 0x3fff).to_u64() != patch.h { fail .Invalid }
+            found = true
+        } else if tag.eq(b"VP8L") {
+            if found || plane || body.len() < 5 || body[0] != 0x2f { fail .Invalid }
+            let bits = std.bytes.load_u32_le(body, 1)
+            if (bits & 0x3fff).to_u64() + 1 != patch.w ||
+               ((bits >> 14) & 0x3fff).to_u64() + 1 != patch.h ||
+               (!alpha && bits & 0x1000_0000 != 0) { fail .Invalid }
+            found = true
+        } else if tag.eq(b"VP8X") || tag.eq(b"ANIM") || tag.eq(b"ANMF") { fail .Invalid }
+        else if !found { fail .Unsupported }
+        at = end + (end & 1)
+    }
+    if !found { fail .Invalid }
+}
+
+priv fn read_webp_animation(data: [u8], header: image.Header) -> (AnimationInfo, AnimationPatches)
+    fails { ImageError } {
+    // image.inspect checked the VP8X header and the first frame.
+    if data.len() < 30 || !data[12..16].eq(b"VP8X") || data[20] & 2 == 0 { fail .Unsupported }
+    if std.bytes.load_u32_le(data, 4).to_u64() + 8 != data.len() { fail .Invalid }
+    let info = AnimationInfo { format: .Webp, width: header.w.to_u64(), height: header.h.to_u64() }
+    let patches = AnimationPatches {}
+    let chunks = 1u64
+    let at = 30u64
+    let work = 0u64
+    let empty = true
+    while at < data.len() {
+        let end = webp_chunk_end(data, at, data.len(), mut chunks)?
+        let tag = data[at..at + 4]
+        let body = data[at + 8..end]
+        if tag.eq(b"ANIM") {
+            if body.len() != 6 || info.loop_count is .Some(_) { fail .Invalid }
+            info.loop_count = .Some(std.bytes.load_u16_le(body, 4).to_u32())
+        } else if tag.eq(b"ANMF") {
+            if info.loop_count is .None || body.len() <= 16 || body[15] & 0xfc != 0 { fail .Invalid }
+            let x = 2 * std.bytes.load_u24_le(body, 0).to_u64()
+            let y = 2 * std.bytes.load_u24_le(body, 3).to_u64()
+            let w = 1 + std.bytes.load_u24_le(body, 6).to_u64()
+            let h = 1 + std.bytes.load_u24_le(body, 9).to_u64()
+            check_animation_rect(info, x, y, w, h, mut work)?
+            let patch = AnimationPatch {
+                x, y, w, h, start: at + 24, end,
+                delay_ns: std.bytes.load_u24_le(body, 12).to_u64() * 1_000_000,
+                disposal: if body[15] & 1 == 0 { .Keep } else { .Background },
+                over: !empty && body[15] & 2 == 0,
+            }
+            webp_frame_data(data, patch, header.has_alpha, mut chunks)?
+            patches.frames.push(patch)
+            // A frame on an empty canvas needs no blending. Clearing
+            // its own rectangle restores an empty canvas for the next.
+            empty = patch.disposal is .Background && (empty || (w == info.width && h == info.height))
+        } else if tag.eq(b"VP8X") || tag.eq(b"VP8 ") || tag.eq(b"VP8L") || tag.eq(b"ALPH") {
+            fail .Invalid
+        }
+        at = end + (end & 1)
+    }
+    info.frame_count = patches.frames.len()
+    if info.frame_count == 0 { fail .Invalid }
+    (info, move patches)
+}
+
+// Reuse the VP8/VP8L decoder with a still RIFF wrapper around the frame
+// data. A separate alpha plane requires an extended still header.
+priv fn write_webp_frame(data: [u8], patch: AnimationPatch, mut out: Vec<u8>) {
+    let body = data[patch.start..patch.end]
+    let plane = body.starts_with(b"ALPH")
+    let extra = if plane { 18u64 } else { 0u64 }
+    out.push_bytes(b"RIFF")
+    out.push_u32_le((body.len() + 4 + extra).to_u32())
+    out.push_bytes(b"WEBP")
+    if plane {
+        out.push_bytes(b"VP8X\x0a\x00\x00\x00\x10\x00\x00\x00")
+        out.push_u24_le((patch.w - 1).to_u32())
+        out.push_u24_le((patch.h - 1).to_u32())
+    }
+    out.push_bytes(body)
+}
+
+// Match libwebp's straight-alpha integer compositor. It copies pixels
+// in a freshly disposed area and uses an eight-bit destination weight
+// and a truncated 24-bit reciprocal everywhere else.
+priv fn blend_webp_row(mut dst: [u8], src: [u8], x: u64, y: u64, previous: Option<AnimationPatch>) {
+    let left = 0u64
+    let right = 0u64
+    if previous is .Some(rect) && rect.disposal is .Background && y >= rect.y && y < rect.y + rect.h {
+        left = rect.x
+        right = rect.x + rect.w
+    }
+    for i in 0..src.len() / 4 {
+        let at = i * 4
+        let alpha = src[at + 3].to_u32()
+        if alpha == 255 || (x + i >= left && x + i < right) {
+            std.bytes.store_u32_le_slice(mut dst, at, std.bytes.load_u32_le(src, at))
+            continue
+        }
+        if alpha == 0 { continue }
+        let back = (dst[at + 3].to_u32() * (256 - alpha)) >> 8
+        let total = alpha + back
+        let scale = (1u32 << 24) / total
+        for channel in at..at + 3 {
+            let weighted = src[channel].to_u32() * alpha + dst[channel].to_u32() * back
+            // weighted <= 255 * total, so the product fits in u32.
+            dst[channel] = ((weighted * scale) >> 24).to_u8()
+        }
+        dst[at + 3] = total.to_u8()
+    }
+}

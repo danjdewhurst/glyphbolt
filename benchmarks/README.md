@@ -208,3 +208,30 @@ To check steady memory on Linux, vary `--frames` from 60 to 60,000 and
 ```sh
 /usr/bin/time -f '%M' ./gbolt animate Glyphbolt --width 9 --frames 60000 --fps 60 --seed 7 --effect slide --gradient '#00ccff,#ff3300' --colour rgb > /dev/null
 ```
+
+## Animated image playback v1
+
+Render the first eight frames of the original [Flight APNG](../examples/flight.png)
+at 32 columns. Each frame has seven rows. The comparison checks every byte
+against [the plain frame stream](flight.txt). The measurement includes startup,
+input, animation parsing, compositing, resampling and writing to a file.
+There are no terminal delays.
+
+```sh
+./gbolt image examples/flight.png --play --frames 8 --width 32 --ascii --no-colour | cmp - benchmarks/flight.txt
+```
+
+## Animated image reader
+
+Run `blood bench -k bench_image_animation --samples 31` for the
+[reader](../docs/image-animation.md). The [workload](../lib/image_animation_bench.blood)
+generates one lossless WebP before timing. A 320×180 gradient is followed
+by 23 translucent 32×32 updates. Every third update clears its rectangle
+before the next frame.
+
+- `bench_image_animation_still` decodes the first image with `decode_image`.
+- `bench_image_animation_first` opens the animation and reads the first frame.
+- `bench_image_animation_pass` rewinds an open reader and decodes all 24 frames.
+
+The first two cases must give identical pixels. The pass includes blending
+and disposal. All three exclude file I/O, grid conversion and display time.

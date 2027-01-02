@@ -24,6 +24,24 @@ pub struct PixelImage {
     pub rgba: Vec<u8>
 }
 
+/// A read-only RGBA8 canvas with the same row order as PixelImage.
+/// Borrowing the decoder's canvas avoids a second copy of each GIF frame.
+@derive(Copy)
+pub struct PixelView {
+    pub width: u64
+    pub height: u64
+    pub rgba: [u8]
+}
+
+pub fn PixelImage.pixels(src: view PixelImage) -> PixelView from { src } {
+    PixelView { width: src.width, height: src.height, rgba: src.rgba.view_of() }
+}
+
+/// Copy the pixels when the result must outlive its source.
+pub fn PixelView.to_owned(src: PixelView) -> PixelImage {
+    PixelImage { width: src.width, height: src.height, rgba: src.rgba.to_vec() }
+}
+
 priv fn check_image_size(width: u64, height: u64, max_pixels: u64 = MAX_IMAGE_PIXELS) fails { ImageError } {
     if width == 0 || height == 0 { fail .Invalid }
     if width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE || width * height > max_pixels {
@@ -33,6 +51,10 @@ priv fn check_image_size(width: u64, height: u64, max_pixels: u64 = MAX_IMAGE_PI
 
 /// Validate caller-supplied pixels before indexing or allocating by size.
 pub fn PixelImage.validate(src: view PixelImage) fails { ImageError } {
+    src.pixels().validate()?
+}
+
+pub fn PixelView.validate(src: PixelView) fails { ImageError } {
     check_image_size(src.width, src.height)?
     if src.rgba.len() != src.width * src.height * 4 { fail .Invalid }
 }
@@ -45,33 +67,43 @@ priv fn image_error(error: image.Error) -> ImageError {
     }
 }
 
-// The first frame decoder stops before the trailer. Walk the framing only,
-// skipping colour tables and compressed bytes, so a 0x3b inside a payload
-// cannot hide a truncation and trailing padding does not hide the trailer.
-priv fn check_gif_blocks(data: [u8], max_blocks: u64) fails { ImageError } {
+priv fn gif_first_block(data: [u8]) -> u64 fails { ImageError } {
     if data.len() < 13 { fail .Invalid }
     let at = 13u64
     if data[10] & 0x80 != 0 { at += 6u64 << (data[10] & 7) }
+    at
+}
+
+// Skip the colour table and sub-blocks without decompressing the image.
+// Both still and animation readers need a real trailer, not a byte that
+// looks like one inside a payload. Ignore padding after the trailer.
+priv fn gif_block_end(data: [u8], start: u64) -> u64 fails { ImageError } {
+    let at = start
+    match data[at] {
+        0x21 => { at += 2 }, // extension and label
+        0x2c => {
+            if at + 10 > data.len() { fail .Invalid }
+            let packed = data[at + 9]
+            at += 10
+            if packed & 0x80 != 0 { at += 6u64 << (packed & 7) }
+            at += 1 // LZW minimum code size
+        },
+        _ => fail .Invalid,
+    }
+    while at < data.len() {
+        let size = data[at].to_u64()
+        at += size + 1
+        if size == 0 { return at }
+    }
+    fail .Invalid
+}
+
+priv fn check_gif_blocks(data: [u8], max_blocks: u64) fails { ImageError } {
+    let at = gif_first_block(data)?
     for _ in 0..max_blocks {
         if at >= data.len() { fail .Invalid }
-        match data[at] {
-            0x3b => return,
-            0x21 => { at += 2 }, // extension and label
-            0x2c => {
-                if at + 10 > data.len() { fail .Invalid }
-                let packed = data[at + 9]
-                at += 10
-                if packed & 0x80 != 0 { at += 6u64 << (packed & 7) }
-                at += 1 // LZW minimum code size
-            },
-            _ => fail .Invalid,
-        }
-        while true {
-            if at >= data.len() { fail .Invalid }
-            let size = data[at].to_u64()
-            at += size + 1
-            if size == 0 { break }
-        }
+        if data[at] == 0x3b { return }
+        at = gif_block_end(data, at)?
     }
     fail .Invalid
 }
