@@ -315,6 +315,10 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
                     if !(req.command is .Simulate) { fail Usage { message: "Use --interactive with simulate fire." } }
                     req.simulation.interactive = true
                 },
+                "--picker" => {
+                    if !(req.command is .Animate) { fail Usage { message: "Use --picker with animate." } }
+                    req.playback.picker = true
+                },
                 "--continuous" | "--alternate-screen" | "--no-newline" => {
                     if !(req.command is .Animate | .Simulate | .Image | .Draw) {
                         fail Usage { message: "Use this option with animation playback." }

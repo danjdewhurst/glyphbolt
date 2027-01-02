@@ -45,7 +45,9 @@ priv fn resolve_options(req: Request, tty: bool) -> glyphbolt.Options
         let size: Option<std.sys.Winsize> = try std.os.term_winsize(1)
         if size is .Some(dims) {
             o.viewport_width = std.num.min(dims.cols.to_u64(), glyphbolt.MAX_WIDTH)
-            o.viewport_height = std.num.min(dims.rows.to_u64(), glyphbolt.MAX_HEIGHT)
+            let rows = dims.rows.to_u64()
+            let spare = if req.playback.picker && rows >= PICKER_ROWS { PICKER_ROWS } else { 0 }
+            o.viewport_height = std.num.min(rows - spare, glyphbolt.MAX_HEIGHT)
         }
     }
     if o.width == 0 {
@@ -227,18 +229,31 @@ priv fn render_request(req: Request, json: bool) -> u8
     if req.draw_timing is .Some(timing) { return draw_playback(req, input, opts, timing, raster, terminal, json)? }
     // A border, crop or rotation can change both dimensions. Defer the
     // viewport offset and its area check until the final canvas is known.
-    let anchor = opts.canvas_anchor
-    if !req.filters.is_empty() { opts.canvas_anchor = .NW }
+    let layout = opts
+    if !req.filters.is_empty() { layout.canvas_anchor = .NW }
     let grid = if req.command is .Draw {
         draw_script(input, opts.ascii)?
     } else if font is .Some(selected) {
-        glyphbolt.layout_figfont(input, selected, opts, req.fig)?
+        glyphbolt.layout_figfont(input, selected, layout, req.fig)?
     } else {
-        glyphbolt.layout(input, opts)?
+        glyphbolt.layout(input, layout)?
     }
+    if !req.filters.is_empty() { grid = filter_text(req, opts, move grid)? }
+    if req.playback.picker { return pick_text(req, opts, input, move grid, json) }
+    if req.command is .Animate { return animate_command(req, grid, opts.colour, input.len(), terminal, raster, json) }
+    // Automatic text width is a wrapping limit. Keep an explicitly sized
+    // or anchored canvas intact, including the bounds of a drawing.
+    if req.format is .Some(.Html | .Svg | .PostScript | .Png | .Tga) && req.command is .Text | .Banner &&
+       req.options.width == 0 && opts.viewport_width == 0 && opts.text_anchor is .NW && opts.canvas_anchor is .NW {
+        grid = grid.fit_width()
+    }
+    publish_grid(req, grid, opts.colour, raster, json)
+}
+
+priv fn filter_text(req: Request, opts: glyphbolt.Options, move grid: glyphbolt.Grid)
+    -> glyphbolt.Grid fails { glyphbolt.RenderError } {
     // Unused columns must not turn into dozens of blank rows on rotation.
-    if !req.filters.is_empty() && req.options.width == 0 &&
-       opts.text_anchor is .NW && anchor is .NW {
+    if req.options.width == 0 && opts.text_anchor is .NW && opts.canvas_anchor is .NW {
         for filter in req.filters {
             if filter is .Crop { break }
             if filter is .Mirror | .Rotate(_) | .Border(_) {
@@ -247,24 +262,14 @@ priv fn render_request(req: Request, json: bool) -> u8
             }
         }
     }
-    if !req.filters.is_empty() {
-        // A redirected plain banner needs no per-cell colour runs.
-        if opts.colour is .Plain {
-            let geometry = req.filters.filter { f => !(f is .Rainbow | .Metallic) }
-            grid = grid.filtered(geometry)?
-        } else {
-            grid = grid.filtered(req.filters)?
-        }
-        grid = grid.in_viewport(opts.viewport_width, opts.viewport_height, anchor)?
+    // A redirected plain banner needs no per-cell colour runs.
+    if opts.colour is .Plain {
+        let geometry = req.filters.filter { f => !(f is .Rainbow | .Metallic) }
+        grid = grid.filtered(geometry)?
+    } else {
+        grid = grid.filtered(req.filters)?
     }
-    if req.command is .Animate { return animate_command(req, grid, opts.colour, input.len(), terminal, raster, json) }
-    // Automatic text width is a wrapping limit. Keep an explicitly sized
-    // or anchored canvas intact, including the bounds of a drawing.
-    if req.format is .Some(.Html | .Svg | .PostScript | .Png | .Tga) && req.command is .Text | .Banner &&
-       req.options.width == 0 && opts.viewport_width == 0 && opts.text_anchor is .NW && anchor is .NW {
-        grid = grid.fit_width()
-    }
-    publish_grid(req, grid, opts.colour, raster, json)
+    grid.in_viewport(opts.viewport_width, opts.viewport_height, opts.canvas_anchor)?
 }
 
 priv fn publish(req: Request, output: [u8], json: bool, images: [str] = []) -> u8 needs { std.sys.Stdio, std.sys.Fs } {

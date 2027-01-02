@@ -25,7 +25,7 @@ Use [diagram](diagrams.md) to render local Mermaid flowcharts, sequences and ent
 
 For [timed drawings](drawing.md#timed-drawing), use `draw --play` to show explicit refreshes or `draw --step-ms 150` to show each drawing operation. `--loops` sets a finite pass count and `--frames` caps the whole run. The script runs once before any artwork appears. An `invalid_drawing` error includes the one-based source `line`.
 
-For [text animation](animation.md), use `gbolt animate --help`. Run `gbolt animate --list-effects` for one effect name per line. Use `--effect slide,rain --frames 30 --loops 2` for two passes of 60 frames each. For [animated images and slides](images.md#playback-and-snapshots), use `gbolt image --help`. Pipes get a finite stream of frames. Use `--snapshot` for one frame and `--output` to save it. Continuous playback, alternate screen and timed holds require an ANSI terminal.
+For [text animation](animation.md), use `gbolt animate --help`. Run `gbolt animate --list-effects` for one effect name per line. For the [interactive picker](animation.md#interactive-picker), add `--picker` with an ANSI terminal on stdin and stdout. Use `--effect slide,rain --frames 30 --loops 2` for two passes of 60 frames each. For [animated images and slides](images.md#playback-and-snapshots), use `gbolt image --help`. Pipes get a finite stream of frames. Use `--snapshot` for one frame and `--output` to save it. Continuous playback, alternate screen and timed holds require an ANSI terminal.
 
 Use `--format gif` or `--format webp` to [save a finite animation](animation-encoding.md). Omit `--snapshot`. Choose a new `--output FILE` or redirect stdout. The default is one play. Use `--plays 0` to repeat the file forever.
 

@@ -103,6 +103,8 @@ Pipe a banner into a seeded slide. The 36 frames take 1.5 seconds at 24 fps on a
 ./gbolt banner Glyphbolt --width 39 | ./glyphbolt animate --effect slide --frames 36 --fps 24 --seed 7
 ```
 
+Try `./gbolt animate Glyphbolt --picker` on an ANSI terminal. In the [interactive picker](docs/animation.md#interactive-picker), use Up and Down to change effects, Left and Right to step through frames and E to edit the text. Enter prints the selected frame. Q cancels.
+
 Run `./gbolt animate --list-effects` to see the names. Try `--effect rain --height 9 --text-anchor s` in place of `--effect slide` to see drops turn into letters. Use `--effect rain,pour --loops 2` to play both effects twice.
 
 Use `--effect colorshift,highlight` for a moving rainbow followed by a gold glint. Add `--colour rgb` to capture the colours in a pipe.

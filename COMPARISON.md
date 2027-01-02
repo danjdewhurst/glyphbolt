@@ -312,8 +312,8 @@ Glyphbolt supports layout and input colours for static text, banners and [text a
 | Reuse the canvas for successive effects | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Hold the final frame | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Suppress the final newline | ✓ | ✓ | ✗ | ✗ | ✗ |
-| Use an interactive effect picker | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Edit text and step through frames interactively | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Use an interactive effect picker | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Edit text and step through frames interactively | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Generate shell completions | ✓ | ✓ | ✓ | ✗ | ✗ |
 | Load custom effect plugins | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Configure effects through generated CLI flags | ✗ | ✓ | ✗ | ✗ | ✗ |
@@ -330,6 +330,8 @@ Glyphbolt supports layout and input colours for static text, banners and [text a
 Glyphbolt plays [thirty-seven text effects](docs/animation.md#choosing-an-effect) inline or on the alternate screen. Use `animate --list-effects` to list them. Use `--effect random` with optional `--include` and `--exclude` lists to select one by seed. Use `--effect slide,rain --loops 2` for two complete passes on one canvas. Continuous playback and timed holds require an ANSI terminal. Redirected frames are finite and unpaced. The [Blood API](docs/animation.md#blood-library) exposes custom motion, scene keys and callbacks.
 
 Glyphbolt [exports finite playback](docs/animation-encoding.md) as GIF or lossless WebP. Each file can contain up to 2,046 frames. GIF stores delays in 10 ms ticks and WebP in 1 ms ticks. The encoder rounds cumulative frame times.
+
+Glyphbolt’s [interactive picker](docs/animation.md#interactive-picker) browses the catalogue, previews playback and steps through individual frames. It needs ANSI terminal input and output. The editor accepts one plain UTF-8 line up to 1024 bytes. Use `--effect` and `--snapshot` for scripts.
 
 Drip renders inline only for a single snapshot. Its banner text is fixed. Bloodflame seeds its simulation internally.
 
