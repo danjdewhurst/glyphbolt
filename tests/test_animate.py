@@ -421,7 +421,10 @@ class PlaybackTerminal:
                                     if pid:
                                         self.assertTrue(os.WIFSTOPPED(status))
                                         break
-                                    time.sleep(0.005)
+                                    # Make room for cleanup bytes if a partial
+                                    # frame filled the terminal's output queue.
+                                    if select.select([self.master], [], [], 0.005)[0]:
+                                        output.extend(os.read(self.master, 65536))
                                 else:
                                     self.fail("player did not suspend")
                                 os.write(self.slave, b"$ fg\n")
