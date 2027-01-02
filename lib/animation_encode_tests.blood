@@ -197,8 +197,10 @@ test "animation encoder fits the final frame within both readers' block limits" 
 test "animation encoder checks the cumulative work budget before compression" {
     let frame = PixelImage { width: 1024, height: 1024, rgba: Vec.filled<u8>(4 * 1024 * 1024, 255) }
     let writer = AnimationEncoder.new(.Webp)?
-    writer.add(frame.pixels(), 10_000_000)?
-    // Simulate the rest of a 512-frame prefix without encoding 2 GiB.
+    // Simulate a 512-frame prefix. The budget check needs the dimensions
+    // and count only. Even one 4 MiB compression exceeds the VM heap budget.
+    writer.width = frame.width
+    writer.height = frame.height
     writer.count = MAX_ANIMATION_PIXELS / (frame.width * frame.height)
     assert (try writer.add(frame.pixels(), 10_000_000)) is .Err(.PixelLimit)
 }
