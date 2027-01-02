@@ -49,7 +49,7 @@ test "animation thunderstorm forks through the gaps and lights either column of 
 }
 
 test "animation rain crosses unrevealed wide glyphs and painted spaces without exposing them" {
-    for text in ["界", "　", "👩‍💻"] {
+    for text in ["界", "　", "👩‍💻", "AA"] {
         let src = layout(text, width: 2, style: .{ bg: .Indexed(5) })?
         let movie = src.animate_effect(.Thunderstorm, 1, frames: 31)?
         let early = movie.frame(1)?.grid

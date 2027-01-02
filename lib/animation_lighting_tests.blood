@@ -48,7 +48,11 @@ test "animation lights preserve wide glyphs and painted spaces through every acc
             for x in 1u64..8 {
                 let .Some(cell) = grid.cell(x, 0) else { assert false; return }
                 if cell.style.bg is .Default {
-                    assert cell.text == " "
+                    // Only uncovered rain can cross these unrevealed columns.
+                    if effect is .Thunderstorm && cell.text != " " {
+                        assert cell.width == 1
+                        assert cell.text == "." || cell.text == "/" || cell.text == "\\" || cell.text == ","
+                    } else { assert cell.text == " " }
                     continue
                 }
                 let .Some(before) = src.cell(x, 0) else { assert false; return }

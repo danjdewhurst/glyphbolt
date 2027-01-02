@@ -161,7 +161,9 @@ to see the two halves of `slice` before they meet.
 Give `fireworks`, `smoke` and `thunderstorm` room above the text.
 On a single row, rockets and smoke move sideways and lightning appears
 as a plus sign. The storm draws rain through gaps near the letters.
-It makes three brief flashes and thins the rain over very large areas.
+Rain can cross an unrevealed column without exposing its text or background.
+A lightning flash can light the text ahead of its reveal. There are three
+brief flashes. The rain thins over very large areas.
 `burn` colours and marks the letters themselves. On one line it burns
 like a fuse.
 

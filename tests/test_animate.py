@@ -175,7 +175,7 @@ class AnimationTests(unittest.TestCase):
                  "--seed", "1", "--preserve-colour", "--colour", "rgb")
         drop = self.both(*flags, "AA")
         self.assertIn(b".", drop)
-        for text in ("界", "👩‍💻", "\x1b[45m\u3000\x1b[0m"):
+        for text in ("界", "👩‍💻", "\x1b[45m\u3000\x1b[0m", "\x1b[45mAA\x1b[0m"):
             with self.subTest(text=text):
                 self.assertEqual(self.both(*flags, text), drop)
 

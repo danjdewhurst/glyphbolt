@@ -59,13 +59,16 @@ priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, mov
             if light_stroke(sample, ink.x + 1, ink.y) is .Some(next) { hit = .Some(next) }
         }
         if hit is .Some(stroke) {
-            // Rain can replace a letter with a drop. A wide glyph or a
-            // painted space keeps its own shape and follows storm_ink.
-            if !stroke.rain || (ink.width == 1 && !animation_space(movie.actors[ink.actor.to_u64()].sprite.text)) {
-                ink.style.fg = stroke.fg
-                ink.accent = stroke.symbol
-                return true
+            if stroke.rain {
+                // Until the reveal, let the projection draw the rain alone.
+                // A drop must not expose the glyph or its painted background.
+                let original = animation_rgb(ink.style.fg, opts.foreground)
+                if !storm_ink(mut ink, sample, original) { return false }
+                if ink.width == 2 || animation_space(movie.actors[ink.actor.to_u64()].sprite.text) { return true }
             }
+            ink.style.fg = stroke.fg
+            ink.accent = stroke.symbol
+            return true
         }
     }
     let t = sample.progress / 1000
