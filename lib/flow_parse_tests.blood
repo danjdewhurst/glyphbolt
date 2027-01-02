@@ -131,6 +131,12 @@ test "flowchart compound delimiters choose distinct shapes without changing quot
     assert graph.node_count() == 5
     let plain = parse_flowchart("graph LR; A[\\\"quoted\\\"]-->B")?
     assert plain.items[1].shape == .Box && plain.items[1].label.lines[0] == "\"quoted\""
+    for separator in ["; ", " --> ", " & "] {
+        let split = parse_flowchart("graph; A[\\\"open]${separator}B[\\\"slant\"\\] --> C")?
+        assert split.node_count() == 3
+        assert split.items[1].shape == .Box && split.items[1].label.lines[0] == "\"open"
+        assert split.items[2].shape == .SlantLeft && split.items[2].label.lines[0] == "slant"
+    }
     let comparison = parse_flowchart("graph; A -- 5>2 --> B; subgraph A > B; C; end")?
     assert comparison.edges[0].label == "5>2" && comparison.items[3].label.lines[0] == "A > B"
     for bad in ["[(bad]", "[[bad]", "([bad]", "(((bad))", "{{bad}", ">bad", "[//]", "[/bad/"] {

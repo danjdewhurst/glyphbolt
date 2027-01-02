@@ -40,7 +40,12 @@ priv fn flow_slant_quote(src: str, start: u64) -> bool {
     // A long row of ordinary escaped-quote boxes must not rescan the
     // rest of the statement for each opening bracket.
     let limit = std.num.min(src.len(), start + 1 + MAX_DIAGRAM_LABEL)
+    let closed = false
     while i < limit {
+        // A[\"open] --> B[\"slant"\] has two labels. Do not borrow the
+        // closing quote from the next field or rescan a chain of boxes.
+        if src.byte(i) == ']' { closed = true }
+        if closed && src.byte(i) == '[' && src[i + 1..].starts_with("\\\"") { return false }
         if src.byte(i) == '\\' && i + 1 < src.len() && (src.byte(i + 1) is '"' | '\\') {
             if src[i..].starts_with("\\\"]") { return false }
             i += 2

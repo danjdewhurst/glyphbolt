@@ -111,6 +111,14 @@ class DiagramCLI(unittest.TestCase):
         self.error("invalid_diagram", data=b"---\ntitle: >-\n  a\n  b\n---\nerDiagram\nA ||--|| B",
                    line=7, kind="relationship")
 
+    def test_escaped_quote_does_not_absorb_a_later_slanted_node(self):
+        src = r'graph LR; A[\"open] --> B[\"slant"\] --> C[End]'
+        out = self.render("--padding", "0", src)
+        self.assertEqual(out.count("▶".encode()), 2)
+        self.assertIn(b'"open', out)
+        self.assertIn(b"slant", out)
+        self.assertNotIn(b"-->", out)
+
     def test_compound_example_keeps_visible_ports_and_width_in_both_modes(self):
         source = Path("examples/orders.mmd")
         flags = ("--padding", "0", "--width", "80")
