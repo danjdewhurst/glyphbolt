@@ -84,6 +84,8 @@ Links can precede the declaration. They can also use grouped endpoints such as `
 
 Use a unique ID for each linked frame. Reusing it as a standalone node, adding a node shape or class to it, or linking to an ID shared by two frames reports `frame_node`. Different IDs can have the same title. A bare endpoint with no matching frame remains a node.
 
+If a crowded graph reports `route`, check the link on the reported line. Try `--padding 3` to give links more room on the border. For many parallel links in a left-to-right graph, try `--spacing-x 32`. Increase the width target if the diagram still needs more room.
+
 ### Compound node shapes
 
 The [order example](../examples/orders.mmd) uses a slanted input, a subroutine, a hexagon, a cylinder, a stadium and a flag. Try `--direction TD` to fit it into a narrow column.
