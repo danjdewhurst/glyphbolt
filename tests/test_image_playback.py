@@ -267,10 +267,13 @@ class TerminalImages(PlaybackTerminal, unittest.TestCase):
     def test_resume_repaints_below_the_shell_without_clearing_again(self):
         clear = b"\x1b[2J\x1b[H"
         for flags in (("--clear",), ("--relative", "on")):
+            # The cursor can hide before the first frame arrives. Wait
+            # for the erase-line marker only in the mode that emits it.
+            clears = int("--clear" in flags)
             status, out, err = self.terminal("./gbolt", "--play", *PLAIN, "--fps", "6", *flags,
-                                             command="image", data=gif(), action="suspend", after=0)
+                                             command="image", data=gif(), action="suspend", after=clears)
             self.assertEqual((status, err), (0, b""))
-            self.assertEqual(out.count(clear), int("--clear" in flags))
+            self.assertEqual(out.count(clear), clears)
             self.assertEqual(out.count(HIDE), 2)
             self.assertIn(b"$ fg\r\n" + HIDE, out)
             self.assertIn(b"# #", out.split(b"$ fg")[-1])
