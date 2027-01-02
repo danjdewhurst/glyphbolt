@@ -56,7 +56,7 @@ pub fn ImageRenderError.message(error: ImageRenderError) -> str {
         .InvalidShapes => "Select a shape class or 1 to 64 single-column font characters with visible ink.",
         .InvalidShapeMode => "Turn off dithering and outlines to match glyph shapes.",
         .InvalidLayout => "Leave room for each image. Increase the dimensions, change the column count or reduce margins or decorations.",
-        .Limit => "Fit the image within 4096 columns, 16384 rows and 1048576 cells.",
+        .Limit => "Fit the image and leading space within 4096 columns, 16384 rows and 1048576 cells. Reduce the image or viewport size or change the anchor.",
     }
 }
 

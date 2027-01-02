@@ -44,16 +44,22 @@ priv fn tile_size(size: u64, margin: u64, slots: u64, trim: u64) -> u64 fails { 
     (size - used) / slots - trim
 }
 
-priv fn check_sheet_size(columns: u64, margin: u64, tile_width: u64, height: u64) fails { ImageRenderError } {
-    let width = 2 * margin + columns * tile_width + columns - 1
+priv fn check_sheet_size(opts: ImageOptions, layout: ImageLayout, columns: u64, tile_width: u64,
+                         height: u64, tallest: u64) fails { ImageRenderError } {
+    let width = 2 * layout.margin_x + columns * tile_width + columns - 1
     if width > MAX_WIDTH || height > MAX_HEIGHT || width * height > MAX_CELLS { fail .Limit }
+    // A stack can still be played as a slideshow. Charge at least one
+    // common slide now and check the full stack when requested.
+    let rows = if layout.columns == 0 {
+        tallest + 2 * layout.margin_y + if layout.labels { 1u64 } else { 0u64 }
+    } else { height }
+    let _ = image_offset(opts, width, rows)?
 }
 
 pub fn ImageSheet.new(count: u64, move options: ImageOptions, layout: ImageLayout = ImageLayout {})
     -> ImageSheet fails { ImageRenderError } {
     if count == 0 || count > MAX_SHEET_IMAGES || layout.columns > MAX_SHEET_IMAGES ||
        options.width > MAX_WIDTH || options.height > MAX_HEIGHT ||
-       options.viewport_width > MAX_WIDTH || options.viewport_height > MAX_HEIGHT ||
        layout.margin_x > MAX_WIDTH || layout.margin_y > MAX_HEIGHT { fail .Limit }
     if options.stretch && (options.width == 0 || options.height == 0) { fail .InvalidSize }
     if options.width == 0 && options.height == 0 { options.width = 80 }
@@ -73,7 +79,7 @@ pub fn ImageSheet.new(count: u64, move options: ImageOptions, layout: ImageLayou
     let row = border + if fixed_height { std.num.max(1, options.height) } else { 1 }
     let margins = 2 * layout.margin_y * (if stack { rows } else { 1 })
     let height = margins + rows * (row + label) + rows - 1
-    check_sheet_size(columns, layout.margin_x, width, height)?
+    check_sheet_size(options, layout, columns, width, height, row)?
     let renderer = ImageRenderer.new(options)?
     ImageSheet { renderer, layout, count, columns, width, height, heights: Vec.filled<u64>(rows, row) }
 }
@@ -106,7 +112,12 @@ pub fn ImageSheet.add(mut sheet: ImageSheet, src: view PixelImage, label: str = 
     let width = std.num.max(sheet.width, shape.columns + border)
     let row = std.num.max(sheet.heights[index], shape.rows + border)
     let height = sheet.height + row - sheet.heights[index]
-    check_sheet_size(sheet.columns, sheet.layout.margin_x, width, height)?
+    let tallest = row
+    if sheet.layout.columns == 0 && width > sheet.width {
+        // A wider slide widens earlier slides too.
+        for h in sheet.heights { tallest = std.num.max(tallest, h) }
+    }
+    check_sheet_size(sheet.renderer.options, sheet.layout, sheet.columns, width, height, tallest)?
     let grid = render_image_grid(src.pixels(), sheet.renderer.options, shape, sheet.renderer.ramp.view_of())
     if sheet.layout.frame {
         grid = grid.filtered([.Border(sheet.layout.ascii)]) ?? fail .Limit

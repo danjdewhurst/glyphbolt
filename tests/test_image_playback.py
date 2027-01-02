@@ -59,6 +59,9 @@ class ImagePlayback(ImageCommands, unittest.TestCase):
         self.assertEqual(self.render(*args, "--snapshot", "1", data=gif()), last)
         self.assertEqual(self.render(*args, "--snapshot", "1", "--format", "plain", data=gif()), last)
 
+        self.error("image_limit", *PLAIN, "--play", "--frames", "129", "--viewport", "4096x256",
+                   "--canvas-anchor", "se", data=gif(0))
+
     def test_file_limits_apply_before_frame_selection(self):
         header = gif()[:19]
         pair = gif()[19:-1]
@@ -228,6 +231,12 @@ class TerminalImages(PlaybackTerminal, unittest.TestCase):
         self.assertEqual((status, err), (0, b""))
         self.assertIn(b"     #\r\x1b[2A", out)
         self.assertTrue(out.endswith(b"     # #\x1b[?25h\r\n"))
+
+        status, out, err = self.terminal("./gbolt", "--play", *PLAIN, "--viewport", "8x3",
+                                         "--canvas-anchor", "se", "--continuous", "--alternate-screen",
+                                         action="shrink", command="image", data=gif())
+        self.assertEqual((status, json.loads(err)["code"]), (2, "layout_error"))
+        self.assertTrue(out.endswith(LEAVE))
 
     def test_continuous_pass_budget_fails_before_entering_the_screen(self):
         data = gif()[:19] + gif()[19:-1] * 65 + b";"

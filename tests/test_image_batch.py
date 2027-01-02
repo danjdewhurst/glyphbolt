@@ -26,6 +26,9 @@ class ImageBatchCLI(ImageCommands, unittest.TestCase):
 
     def test_viewport_places_whole_sheets_and_individual_slides(self):
         pair = (self.white, self.white, "--no-colour", "--viewport", "10x5", "--canvas-anchor", "se")
+        self.assertEqual(self.render(*pair), b"\n".join([b"@@@@@@@@@@\n" * 5] * 2))
+        single = b"      @@@@\n" * 2
+        self.assertEqual(self.render(*pair, "--grid", "1"), single + b"\n" + single)
         cell = ("--width", "2", "--height", "1", "--stretch")
         sheet = (*pair, "--width", "5", "--height", "1", "--stretch", "--grid", "2")
         expected = b"\n" * 4 + b"     @@ @@\n"

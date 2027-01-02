@@ -254,9 +254,28 @@ test "image viewport accounts for offsets before allocating an oversized display
     assert (try source.to_grid(opts)) is .Err(.Limit)
     let renderer = ImageRenderer.new(opts.clone())?
     assert (try renderer.size(1, 1)) is .Err(.Limit)
-    let sheet = ImageSheet.new(1, opts)?
+    assert (try ImageSheet.new(1, opts)) is .Err(.Limit)
+    // The tile width is only known after measuring the image.
+    let growing = ImageSheet.new(1, ImageOptions { width: 1024, viewport_height: 2048, canvas_anchor: .S })?
+    assert (try growing.add(source)) is .Err(.Limit)
+    assert growing.pixels_left() == MAX_SHEET_PIXELS
+    // A wider second slide also moves the previous tall slide.
+    let pair = ImageOptions { width: 256, height: 64, viewport_width: 3500,
+                              viewport_height: 1060, canvas_anchor: .Centre }
+    let mixed = ImageSheet.new(2, pair)?
+    let tall = still(1, 8, [255, 255, 255, 255, 255, 255, 255, 255])
+    let wide = still(8, 1, [255, 255, 255, 255, 255, 255, 255, 255])
+    mixed.add(tall)?
+    assert (try mixed.add(wide)) is .Err(.Limit)
+    assert mixed.pixels_left() == MAX_SHEET_PIXELS - 8
+    // Two 128-row slides are safe. The combined stack needs 257 rows.
+    let slides = ImageOptions { width: 2, height: 128, stretch: true,
+                                viewport_width: MAX_WIDTH, viewport_height: 256, canvas_anchor: .SE }
+    let sheet = ImageSheet.new(2, slides)?
     sheet.add(source)?
-    assert (try sheet.slide_size()) is .Err(.Limit)
+    sheet.add(source)?
+    let (width, height) = sheet.slide_size()?
+    assert width == MAX_WIDTH && height == 256
     assert (try sheet.to_text(.Plain)) is .Err(.Limit)
     assert (try sheet.into_grid()) is .Err(.Limit)
     assert (try source.to_grid(width: 1, viewport_width: std.u64.MAX)) is .Err(.Limit)

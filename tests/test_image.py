@@ -64,7 +64,13 @@ class ImageCLI(ImageCommands, unittest.TestCase):
         self.assertEqual(self.render(*art, "--viewport", "1x1", "--canvas-anchor", "se", data=WHITE), b"@@\n")
         self.assertEqual(self.render("--viewport", "7x4", data=WHITE), b"@@@@@@@\n" * 4)
         self.assertEqual(self.render(*art, "--viewport", "4096x16384", data=WHITE), b"@@\n")
-        self.error("image_layout", *art, "--viewport", "4096x16384", "--canvas-anchor", "se", data=WHITE)
+        oversized = (*art, "--viewport", "4096x16384", "--canvas-anchor", "se")
+        self.error("image_layout", *oversized, data=WHITE)
+        # Reject an impossible display before reading or decoding the file.
+        p = run("./gbolt", "image", *oversized, "--json-errors", data=b"not an image")
+        self.assertEqual((p.returncode, p.stdout), (2, b""))
+        self.assertEqual(json.loads(p.stderr)["code"], "image_layout")
+        self.assertIn("viewport", json.loads(p.stderr)["message"])
         for flag, value in [("--viewport", "0x3"), ("--viewport", "5"), ("--canvas-anchor", "south")]:
             self.error("invalid_arguments", flag, value, data=WHITE)
 
