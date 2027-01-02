@@ -154,7 +154,10 @@ priv fn font_command(req: Request, opts: glyphbolt.Options) -> str
     }
     let .Some(path) = req.operand else {
         let builtin = "glyphbolt\n"
-        if action is .Inspect { builtin.push("  Built-in ASCII  height 5  glyphs 95  MIT\n") }
+        if action is .Inspect {
+            builtin.push("  Built-in ASCII  height 5  glyphs 95  MIT\n")
+            builtin.push("  Outlined keycaps for other visible graphemes\n")
+        }
         if action is .Preview {
             let banner = opts
             banner.font = .Banner

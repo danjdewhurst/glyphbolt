@@ -21,6 +21,8 @@ pub enum Font { Text, Banner }
 @derive(Copy)
 pub struct Options {
     pub font: Font = .Text
+    /// Reverse whole letters on each wrapped line of the built-in banner.
+    pub banner_rtl: bool = false
     pub width: u64 = 80
     pub height: u64 = 0
     pub viewport_width: u64 = 0
@@ -164,7 +166,17 @@ priv fn write_row(mut out: str, row: Row, left: u64, mode: ColourMode, quantisat
     let active = Style {}
     let (count, end) = visible_end(row, mode)
     if count == 0 { return }
-    std.text.push_pad_start(mut out, "", left + row.left, std.text.Char(32))
+    let padding = left + row.left
+    std.text.push_pad_start(mut out, "", padding, std.text.Char(32))
+    // Stored rows omit indentation. A leading modifier in a short font
+    // must not attach to its final space when we materialise the padding.
+    if padding > 0 {
+        let first: view str = row.runs[0].text
+        if !first.is_empty() && first.byte(0) >= 128 &&
+           joins_glyphs(" ", first[..std.text.next_grapheme(first, 0)]) {
+            out.push("\u{200b}")
+        }
+    }
     for i in 0..count {
         let run: view Run = row.runs[i]
         let next = terminal_style(run.style, mode, quantisation)

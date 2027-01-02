@@ -13,6 +13,8 @@ assert grid.width() == 2
 assert grid.cell(2, 0).is_none()
 ```
 
+Use `font: .Banner` for five-row lettering with [Unicode keycaps](banners.md#unicode-banners). Set `banner_rtl: true` to reverse whole letters on each wrapped line of the built-in banner. External fonts use `FigOptions.rtl`. Set `ascii: true` for ASCII-only artwork.
+
 [Animate a grid](animation.md#blood-library) with `grid.animate_effect(.Wipe, 7, frames: 30)?`. Use `effect.setting()` and `effect.configure` to [tune a built-in effect](animation.md#blood-library). Iterate or sample owned frames without a terminal. For custom motion, set waypoints and scene keys on a sprite. Use [`Recorder` and `Recording`](recordings.md#blood-library) to save and replay completed frames with their timing.
 
 [Save GIF or lossless WebP](animation-encoding.md#blood-library) with `glyphbolt.AnimationEncoder`. It accepts borrowed RGBA pixels. Use `glyphbolt.Rasterizer` to paint a series of grids with a shared font cache.

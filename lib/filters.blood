@@ -222,15 +222,7 @@ priv fn put_filtered(mut row: Row, mut cursor: RowCursor, x: u64, text: str, wid
         append_run(mut row, std.text.repeat(" ", x - cursor.end), .{})
         cursor.previous = 1
     }
-    if cursor.previous > 0 && (cursor.previous > 1 || text.len() > 1) {
-        let last = row.runs.len() - 1
-        let run: view str = row.runs[last].text
-        if joins_glyphs(run[run.len() - cursor.previous..], text) {
-            row.runs[last].text.push("\u{200b}")
-        }
-    }
-    append_run(mut row, text, style)
-    cursor.previous = text.len()
+    append_glyph(mut row, mut cursor.previous, text, style)
     cursor.end = x + width
 }
 

@@ -24,7 +24,7 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 ## 2. Ship the first banner workflow
 
 - [x] Bundle a redistributable font. Render plain ASCII banners with a column limit and word or character wrapping. Save output directly without overwriting an existing file unless explicitly requested. [21–22]
-- [ ] Render arbitrary text as large banners. Missing characters and multi-code-point graphemes still use a fallback. [1]
+- [x] Render arbitrary text as large banners. Preserve visible graphemes in [outlined keycaps](docs/banners.md#unicode-banners) when the font lacks matching artwork. [1]
 
 **First release candidate.** The [agent example](docs/agents.md) and [release CLI tests](tests/test_render.py) exercise this workflow. Pipe text into both commands without a terminal. Verify that each saved banner matches stdout, fits within 80 columns and contains no escape codes. Check that a second run protects the original file. The remaining font work can ship later.
 

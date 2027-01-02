@@ -136,6 +136,8 @@ def main():
     banner = ("banner", "--width", "80", "--no-colour")
     workloads = {
         "banner": ("ASCII banner (80 columns)", (), (*banner, "Glyphbolt")),
+        "unicode-banner": ("Unicode banner (40 columns)", (),
+                           ("banner", "--width", "40", "--no-colour", "Go Ω界e\u0301👩🏽‍💻")),
         "keycaps": ("TOIlet file and banner (80 columns)", ("examples/keycaps.tlf",),
                     (*banner, "--font", "examples/keycaps.tlf", "Glyphbolt")),
         "drawing": ("Drawing script (38 × 11)", ("examples/bolt.draw",),
