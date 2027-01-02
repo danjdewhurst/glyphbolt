@@ -130,7 +130,14 @@ priv fn write_frame(mut writer: FrameWriter, text: str, cols: u64, rows: u64,
         // relative cursor movement overwrite unrelated rows.
         if !fits_terminal(cols, rows) { return .TooSmall }
         let write_start = writer.clock.elapsed_ns()
-        if std.os.term_exit_write_bounded(1, bytes, FRAME_WRITE_MS) != 0 { return .WriteFailed }
+        let error = std.os.term_exit_write_bounded(1, bytes, FRAME_WRITE_MS)
+        if error != 0 {
+            // The runtime abandons a partial write on SIGTSTP. Only
+            // retry EINTR after it has restored the resumed job.
+            if error != std.os.EINTR || std.os.term_exit_take_resumed() == 0 { return .WriteFailed }
+            resumed = true
+            continue
+        }
         // Reset after a long write stall. Keep absolute deadlines
         // when rendering alone cannot sustain the requested rate.
         if writer.clock.elapsed_ns() - write_start >= std.num.max(250_000, duration_us) * 1000 {

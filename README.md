@@ -22,7 +22,7 @@ The sunset above fits in 80 columns and 20 rows. Glyphbolt uses the foreground a
 - **Still images.** Pick ASCII for a plain text file, Braille for fine detail or colour blocks for a landscape.
 - **Image animation.** Play a GIF, APNG or animated WebP. Select any frame or run a slideshow of local files.
 - **Text animation.** Choose from [eight effects](docs/animation.md#choosing-an-effect) or let a seed pick one. Play a sequence on one canvas or capture one frame.
-- **Scripted drawings.** Draw shapes, fill regions and place text on a grid. Try commands interactively or read them from a script.
+- **Scripted drawings.** Draw shapes, fill regions and place text on a grid. Try commands interactively or [play a script](docs/drawing.md#timed-drawing) in timed steps.
 - **Mermaid diagrams.** Render flowcharts, sequences and entity relationships from a file, a pipe or a short snippet.
 - **Predictable output.** Pipe text in and get clean artwork on stdout. Set the width and colour mode to reproduce a render without a terminal.
 - **Tools for agents.** Get structured errors on stderr and save files without an overwrite prompt. Existing files are protected by default.
@@ -122,6 +122,13 @@ The [badge script](examples/bolt.draw) builds a lightning bolt from a polygon an
 
 <img src=".github/readme/badge.png" width="504" alt="A yellow lightning bolt beside the words Glyphbolt and Draw with text in a blue frame" />
 
+Watch the badge take shape in 150 ms steps. The [radio mast](examples/radio.draw) uses `refresh` to group several operations into each of four frames.
+
+```sh
+./gbolt draw --step-ms 150 --input examples/bolt.draw
+./gbolt draw --play --loops 3 --input examples/radio.draw
+```
+
 ### Render a flowchart
 
 ```sh
@@ -164,7 +171,7 @@ We wrote Glyphbolt in [Blood](https://github.com/anomalyco/blood) so Blood progr
 - [CLI options, exit codes and shell completions](docs/cli.md)
 - [Verify a render in an agent workflow](docs/agents.md)
 - [Fonts, text encodings and filters](docs/banners.md)
-- [Canvas scripts and interactive drawing](docs/drawing.md)
+- [Canvas scripts, timed playback and interactive drawing](docs/drawing.md)
 - [Image formats, colour modes and limits](docs/images.md)
 - [Local Mermaid diagrams](docs/diagrams.md)
 - [Text animation, snapshots and playback](docs/animation.md)

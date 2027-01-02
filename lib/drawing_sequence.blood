@@ -1,0 +1,177 @@
+namespace glyphbolt
+
+pub const DEFAULT_REFRESH_MS: u64 = 100
+pub const MAX_DRAW_OUTPUT_BYTES: u64 = 64 * 1_048_576
+
+/// Refresh honours explicit frame boundaries. Step holds each canvas
+/// operation for the given number of milliseconds, from 1 to 60000.
+@derive(Copy, Eq)
+pub enum DrawTiming { Refresh, Step(u64) }
+
+@derive(Copy)
+pub struct DrawOptions {
+    pub timing: DrawTiming = .Refresh
+    pub loops: u64 = 1
+    // Zero means play all requested passes, still subject to the limits.
+    pub frames: u64 = 0
+    pub ascii: bool = false
+    pub colour: ColourMode = .Plain
+}
+
+// Keep one encoded pass. No grid, palette or script needs to survive
+// preparation, and repeated frames borrow the same text.
+priv struct DrawPicture {
+    area: Rect
+    line: u64
+    time_us: u64
+    duration_us: u64
+    text: str
+}
+
+pub struct DrawingSequence {
+    priv area: Rect
+    priv pictures: Vec<DrawPicture> = []
+    priv pass_us: u64 = 0
+    priv count: u64 = 0
+}
+
+/// A borrowed, newline-terminated snapshot on the sequence's common bounds.
+@derive(Copy)
+pub struct DrawingFrame {
+    pub index: u64
+    pub line: u64
+    pub time_us: u64
+    pub duration_us: u64
+    pub text: view str
+}
+
+pub fn DrawingSequence.bounds(seq: DrawingSequence) -> Rect { seq.area }
+pub fn DrawingSequence.frame_count(seq: DrawingSequence) -> u64 { seq.count }
+
+/// Select a frame by its zero-based index across all passes.
+pub fn DrawingSequence.frame(seq: view DrawingSequence, index: u64) -> Option<DrawingFrame> from { seq } {
+    if index >= seq.count { return .None }
+    let pass = index / seq.pictures.len()
+    let picture: view DrawPicture = seq.pictures[index % seq.pictures.len()]
+    .Some(DrawingFrame {
+        index, line: picture.line, time_us: pass * seq.pass_us + picture.time_us,
+        duration_us: picture.duration_us, text: picture.text,
+    })
+}
+
+// A later clear or growth to the left or above must not move earlier
+// artwork. Add margins outside the original bounds, never extending a tile.
+priv fn position_picture(mut picture: DrawPicture, area: Rect) {
+    let left = (picture.area.x - area.x).to_u64()
+    if left == 0 && picture.area.height == area.height { return }
+    let top = (picture.area.y - area.y).to_u64()
+    let out = std.text.repeat("\n", top)
+    let next = 0u64
+    while next < picture.text.len() {
+        let start = next
+        let end = std.bytes.next_line(picture.text, mut next)
+        if start != end { std.text.push_pad_start(mut out, "", left, std.text.Char(32)) }
+        out.push(picture.text[start..next])
+    }
+    for _ in top + picture.area.height..area.height { out.push("\n") }
+    picture.text = move out
+}
+
+priv fn record_picture(mut seq: DrawingSequence, drawing: Drawing, opts: DrawOptions,
+                       line: u64, delay_ms: u64, mut bytes: u64) fails { DrawError } {
+    let area = drawing.bounds()
+    seq.area = draw_union(seq.area, area) catch { e => fail DrawError { line, kind: script_problem(e) } }
+    let limit = DrawError { line, kind: .Limit }
+    // The union and requested length can only increase. Check the padded
+    // area before exporting even one more potentially large tiled canvas.
+    let n = seq.pictures.len()
+    seq.count = (n + 1) * opts.loops
+    if opts.frames > 0 { seq.count = std.num.min(seq.count, opts.frames) }
+    if seq.count > MAX_ANIMATION_FRAMES || seq.count * seq.area.width * seq.area.height > MAX_CANVAS_WORK {
+        fail limit
+    }
+    // Continue checking the script and its extent even after the cap.
+    if opts.frames != 0 && n >= opts.frames { return }
+    let text = drawing.grid(opts.ascii)?.to_text(opts.colour)
+    if text.len() > MAX_DRAW_OUTPUT_BYTES - bytes { fail limit }
+    bytes += text.len()
+    let duration_us = delay_ms * 1000
+    seq.pictures.push(DrawPicture { area, line, time_us: seq.pass_us, duration_us, text: move text })
+    seq.pass_us += duration_us
+}
+
+/// Validate the script once before returning any artwork. Inspections run
+/// once in source order, independently of the frame cap and repeat count.
+pub fn animate_drawing(input: str, opts: DrawOptions, inspect: |view str| -> ())
+    -> DrawingSequence fails { DrawError } {
+    if input.len() > MAX_INPUT { fail DrawError { line: 1, kind: .Limit } }
+    if opts.timing is .Step(ms) && (ms == 0 || ms > 60_000) { fail DrawError { line: 1, kind: .Syntax } }
+    if opts.loops == 0 || opts.loops > MAX_ANIMATION_FRAMES || opts.frames > MAX_ANIMATION_FRAMES {
+        fail DrawError { line: 1, kind: .Limit }
+    }
+    let drawing = Drawing.new()
+    let seq = DrawingSequence { area: drawing.bounds() }
+    let next = 0u64
+    let pending = 0u64
+    let bytes = 0u64
+    while next < input.len() {
+        let start = next
+        let end = std.bytes.next_line(input, mut next)
+        match drawing.execute_event(input[start..end])? {
+            .Inspect(info) => inspect(info),
+            .Skip | .Pen => {},
+            .Paint => {
+                if opts.timing is .Step(ms) {
+                    record_picture(mut seq, drawing, opts, drawing.lines, ms, mut bytes)?
+                } else { pending = drawing.lines }
+            },
+            .Refresh(ms) => {
+                if opts.timing is .Refresh {
+                    record_picture(mut seq, drawing, opts, drawing.lines, ms, mut bytes)?
+                    pending = 0
+                }
+            },
+        }
+    }
+    if pending != 0 || seq.pictures.is_empty() {
+        let line = if pending > 0 { pending } else { std.num.max(1, drawing.lines) }
+        let delay = if opts.timing is .Step(ms) { ms } else { DEFAULT_REFRESH_MS }
+        record_picture(mut seq, drawing, opts, line, delay, mut bytes)?
+    }
+    // Include indentation, blank rows, ANSI and a partial last pass in
+    // the byte budget before the caller can write the first frame.
+    let passes = seq.count / seq.pictures.len()
+    let tail = seq.count % seq.pictures.len()
+    bytes = 0
+    for i in 0..seq.pictures.len() {
+        position_picture(mut seq.pictures[i], seq.area)
+        let copies = if i < tail { passes + 1 } else { passes }
+        bytes += seq.pictures[i].text.len() * copies
+        if bytes > MAX_DRAW_OUTPUT_BYTES { fail DrawError { line: seq.pictures[i].line, kind: .Limit } }
+    }
+    move seq
+}
+
+/// Obtain one frame on the common canvas for a still export. Validate the
+/// same limits and report inspections once, just as for normal playback.
+/// Replay only the selected prefix, without keeping a grid for each frame.
+pub fn snapshot_drawing(input: str, opts: DrawOptions, index: u64, inspect: |view str| -> ())
+    -> Option<Grid> fails { DrawError } {
+    let seq = animate_drawing(input, opts, inspect)?
+    let .Some(frame) = seq.frame(index) else { return .None }
+    let drawing = Drawing.new()
+    let next = 0u64
+    while next < input.len() && drawing.lines < frame.line {
+        let start = next
+        let end = std.bytes.next_line(input, mut next)
+        let _ = drawing.execute_event(input[start..end])?
+    }
+    let grid = drawing.grid(opts.ascii)?
+    let area = drawing.bounds()
+    let left = (area.x - seq.area.x).to_u64()
+    for i in 0..grid.rows.len() { grid.rows[i].left += left }
+    grid.top = (area.y - seq.area.y).to_u64()
+    grid.columns = seq.area.width
+    grid.lines = seq.area.height
+    .Some(move grid)
+}

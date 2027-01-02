@@ -1,5 +1,43 @@
 namespace cli
 
+priv fn check_draw_options(mut req: Request, seen: Set<str>) fails { Usage } {
+    if req.repl && (req.operand.is_some() || req.draw_timing.is_some()) {
+        fail Usage { message: "Use stdin with --repl. Omit --repl to render or play a script." }
+    }
+    if req.playback.continuous {
+        fail Usage { message: "Drawing playback requires a finite run. Use --loops instead of --continuous." }
+    }
+    if seen.contains("--play") && seen.contains("--step-ms") {
+        fail Usage { message: "Choose --play for refresh instructions or --step-ms for individual operations." }
+    }
+    for flag in seen.items_view() {
+        if flag is "--ascii" | "--colour" | "--repl" { continue }
+        if !req.repl && (flag is "--input" | "--output" | "--overwrite" | "--play" | "--step-ms" |
+            "--format" | "--raster-font" | "--raster-bg") { continue }
+        if flag is "--frames" | "--loops" | "--snapshot" | "--hold-ms" | "--alternate-screen" | "--no-newline" {
+            if req.draw_timing.is_some() { continue }
+            fail Usage { message: "Use playback options with draw --play or draw --step-ms N." }
+        }
+        fail Usage { message: "Unsupported drawing option. See glyphbolt draw --help." }
+    }
+    if req.draw_timing.is_none() { return }
+    if req.format.is_some() && req.playback.snapshot.is_none() {
+        fail Usage { message: "Use --snapshot N with --format to export one drawing frame." }
+    }
+    if req.playback.snapshot is .Some(index) {
+        if req.playback.alternate || req.playback.hold_ms.is_some() {
+            fail Usage { message: "Omit --alternate-screen and --hold-ms with --snapshot." }
+        }
+        if seen.contains("--frames") && index >= req.playback.frames {
+            fail Usage { message: "Use a --snapshot index less than --frames." }
+        }
+    } else if !req.output.is_empty() {
+        fail Usage { message: "Use --snapshot with --output or redirect the frame stream." }
+    }
+    if !seen.contains("--frames") { req.playback.frames = 0 }
+    if req.playback.loops == 0 { req.playback.loops = 1 }
+}
+
 priv fn drawing_error(json: bool, error: glyphbolt.DrawError) needs { std.sys.Stdio } {
     let n = error.line
     let message = error.message()
@@ -23,12 +61,47 @@ priv fn draw_script(input: str, ascii: bool) -> glyphbolt.Grid needs { std.sys.S
     drawing.grid(ascii)?
 }
 
+priv fn draw_playback(req: Request, input: str, opts: glyphbolt.Options, timing: glyphbolt.DrawTiming,
+                      raster: Option<glyphbolt.RasterFont>, terminal: bool, json: bool) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
+    fails { glyphbolt.DrawError, Usage } {
+    let play: view Playback = req.playback
+    let options = glyphbolt.DrawOptions {
+        timing, ascii: opts.ascii, colour: opts.colour, loops: play.loops, frames: play.frames,
+    }
+    if req.format.is_some() && play.snapshot is .Some(index) {
+        let selected = glyphbolt.snapshot_drawing(input, options, index) { info => diagnostic("$info\n") }?
+        let .Some(grid) = selected else {
+            fail Usage { message: "Use a --snapshot index smaller than the number of drawing frames." }
+        }
+        return publish_grid(req, grid, opts.colour, raster, json)
+    }
+    let seq = glyphbolt.animate_drawing(input, options) { info => diagnostic("$info\n") }?
+    if play.snapshot is .Some(index) {
+        let .Some(frame) = seq.frame(index) else {
+            fail Usage { message: "Use a --snapshot index smaller than the number of drawing frames." }
+        }
+        let end = if play.newline { frame.text.len() } else { frame.text.len() - 1 }
+        return publish(req, frame.text[..end], json)
+    }
+    let area = seq.bounds()
+    let writer = frame_writer(play, opts.colour, terminal)
+    let i = 0u64
+    while seq.frame(i) is .Some(frame) {
+        let result = write_frame(mut writer, frame.text, area.width, area.height,
+                                 frame.time_us, frame.duration_us, i + 1 == seq.frame_count())
+        if !(result is .Done) { return end_playback(writer, result, json) }
+        i += 1
+    }
+    end_playback(writer, .Done, json)
+}
+
 priv struct DrawSession {
     drawing: glyphbolt.Drawing
     pending: bool = false
     shown: bool = false
     cells: u64 = glyphbolt.MAX_CANVAS_WORK
-    bytes: u64 = 67_108_864
+    bytes: u64 = glyphbolt.MAX_DRAW_OUTPUT_BYTES
     line: u64 = 0
 }
 
@@ -68,7 +141,7 @@ priv fn repl_line(mut session: DrawSession, raw: str, opts: glyphbolt.Options, i
         if session.pending { let _ = display_canvas(mut session, opts)? }
         return false
     }
-    let reply = session.drawing.execute(raw) catch { e => {
+    let event = session.drawing.execute_event(raw) catch { e => {
         if !interactive { fail e }
         if e.kind is .Limit {
             if session.pending { let _ = display_canvas(mut session, opts)? }
@@ -77,14 +150,12 @@ priv fn repl_line(mut session: DrawSession, raw: str, opts: glyphbolt.Options, i
         drawing_error(false, e)
         return true
     } }
-    if reply is .Some(info) {
-        std.sys.Stdio.eprintln(info)
-    } else if !line.is_empty() && !line.starts_with("#") {
-        // Pen changes affect only future marks. A colour-only session
-        // still produces the initial blank canvas, just like a script.
-        if !session.shown || !(line.starts_with("fg") || line.starts_with("bg")) {
-            session.pending = true
-        }
+    match event {
+        .Inspect(info) => std.sys.Stdio.eprintln(info),
+        .Paint => { session.pending = true },
+        // A colour-only session still produces the initial blank canvas.
+        .Pen => { if !session.shown { session.pending = true } },
+        .Skip | .Refresh(_) => {},
     }
     true
 }

@@ -106,13 +106,15 @@ Use [`text --filter`](docs/banners.md#filtering-text-and-banners) for the normal
 | Copy the canvas or overlap it with a reflection or rotation | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Transform glyph shapes during reflection | ✓ | ✗ | ✓ | ✗ | ✓ | ✓ |
 | Inspect neighbouring cells in a script | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ |
-| Animate a canvas with timed refresh loops | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
-| Step through drawing operations with a timed delay | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| Animate a canvas with timed refresh loops | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| Step through drawing operations with a timed delay | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Experiment in a drawing REPL | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ |
 
 Glyphbolt [exports](docs/exports.md) text, banners, drawings and image grids with the same encoders.
 
 Glyphbolt uses its own [drawing instructions](docs/drawing.md#drawing-on-a-canvas). Use `cell` with explicit coordinates to inspect neighbours. Reflections transform supported directional symbols and leave other glyphs unchanged.
+
+Glyphbolt [plays finite scripts](docs/drawing.md#timed-drawing) with `draw --play --loops N` and `refresh [MS]` instructions. Use `draw --step-ms N` to see each canvas operation. Repeats reuse the prepared frames. Only ANSI terminals apply the delays.
 
 TOIlet can crop all four margins and apply a border. The pyfiglet option strips blank rows. Charcoal scripts can trim right padding, crop to a specified size and draw a frame manually.
 

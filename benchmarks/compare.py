@@ -136,6 +136,8 @@ def main():
                     (*banner, "--font", "examples/keycaps.tlf", "Glyphbolt")),
         "drawing": ("Drawing script (38 × 11)", ("examples/bolt.draw",),
                     ("draw", "--input", "examples/bolt.draw", "--ascii", "--no-colour")),
+        "radio": ("Drawing playback (25 × 9, 4 frames)", ("examples/radio.draw",),
+                  ("draw", "--play", "--input", "examples/radio.draw", "--ascii", "--no-colour")),
         "flowchart": ("Mermaid flowchart (80 columns)", ("examples/publish.mmd",),
                       ("diagram", "--input", "examples/publish.mmd", "--width", "80", "--ascii", "--no-colour")),
         "orders": ("Compound flowchart and multiline title (80 columns)", ("examples/orders.mmd",),

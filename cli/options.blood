@@ -10,6 +10,7 @@ priv struct Request {
     command: Command = .Default
     help: bool = false
     repl: bool = false
+    draw_timing: Option<glyphbolt.DrawTiming> = .None
     diagram: DiagramArgs = DiagramArgs {}
     formats: bool = false
     auto_symbols: bool = false
@@ -173,6 +174,15 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
         },
         _ => {
             if req.command is .Animate { return set_animation_value(mut req.playback, key, value)? }
+            if req.command is .Draw {
+                if key == "--step-ms" {
+                    req.draw_timing = .Some(.Step(animation_number(key, value, 1, 60_000)?))
+                    return
+                }
+                if key is "--frames" | "--loops" | "--snapshot" | "--hold-ms" {
+                    return set_animation_value(mut req.playback, key, value)?
+                }
+            }
             if !(req.command is .Image) { fail Usage { message: "Unknown render option." } }
             match key {
                 "--fps" | "--frames" | "--snapshot" | "--hold-ms" | "--loops" => {
@@ -260,6 +270,11 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
                     req.diagram.coordinates = true
                 },
                 "--repl" => { req.repl = true },
+                "--play" => {
+                    if req.command is .Draw { req.draw_timing = .Some(.Refresh) }
+                    else if req.command is .Image { req.motion.play = true }
+                    else { fail Usage { message: "Use --play with draw or image." } }
+                },
                 "--paragraphs" => { req.options.paragraphs = true },
                 "--ascii" => { req.options.ascii = true },
                 "--no-colour" => { req.auto_colour = false },
@@ -271,8 +286,8 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
                     req.playback.list_effects = true
                 },
                 "--continuous" | "--alternate-screen" | "--no-newline" => {
-                    if !(req.command is .Animate | .Image) {
-                        fail Usage { message: "Use this option with animate or image playback." }
+                    if !(req.command is .Animate | .Image | .Draw) {
+                        fail Usage { message: "Use this option with animation playback." }
                     }
                     match arg {
                         "--continuous" => { req.playback.continuous = true },
@@ -280,13 +295,12 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
                         _ => { req.playback.newline = false },
                     }
                 },
-                "--play" | "--formats" | "--no-orient" | "--auto-contrast" | "--null" |
+                "--formats" | "--no-orient" | "--auto-contrast" | "--null" |
                 "--centre-x" | "--centre-y" | "--frame" | "--labels" | "--links" |
                 "--stretch" | "--invert" | "--flip-x" | "--flip-y" => {
                     if !(req.command is .Image) { fail Usage { message: "Use this option with image." } }
                     match arg {
                         "--formats" => { req.formats = true },
-                        "--play" => { req.motion.play = true },
                         "--null" => { req.batch.nul = true },
                         "--centre-x" => { req.batch.layout.centre_x = true },
                         "--centre-y" => { req.batch.layout.centre_y = true },
@@ -380,14 +394,7 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
     }
     if req.command is .Draw {
         if req.help { return req }
-        for flag in seen.items_view() {
-            if flag is "--ascii" | "--colour" | "--repl" { continue }
-            if !req.repl && (flag is "--input" | "--output" | "--overwrite" | "--format" | "--raster-font" | "--raster-bg") { continue }
-            fail Usage { message: "Unsupported drawing option. See glyphbolt draw --help." }
-        }
-        if req.repl && req.operand.is_some() {
-            fail Usage { message: "Use stdin with --repl. Omit --repl to render a script." }
-        }
+        check_draw_options(mut req, seen)?
     } else if req.repl { fail Usage { message: "Use --repl with draw." } }
     if seen.contains("--to") || seen.contains("--sample") {
         fail Usage { message: "Use --to with fonts install or --sample with fonts preview." }

@@ -96,6 +96,25 @@ Run `blood bench -k bench_canvas --samples 31` for an 80×24 drawing with a
 tile fill, a diagonal, a reflected copy and text. It includes plain output
 encoding and excludes script parsing, process startup and terminal I/O.
 
+## Drawing playback v1
+
+The CLI comparison plays one pass of the [radio mast](../examples/radio.draw)
+and checks all four 25×9 frames against [radio.txt](radio.txt). This includes
+startup, input, validation, drawing, ASCII encoding and file output. Redirection
+skips the delays. The first measurement is a standalone baseline. Compare
+builds only when the script is identical.
+
+```sh
+./gbolt draw --play --input examples/radio.draw --ascii --no-colour | cmp - benchmarks/radio.txt
+```
+
+To check memory over repeated passes on Linux, compare the peak RSS in KiB
+with `--loops 1` and `--loops 9000`. Both runs prepare the same four frames.
+
+```sh
+/usr/bin/time -f '%M' ./gbolt draw --play --loops 9000 --input examples/radio.draw --ascii --no-colour > /dev/null
+```
+
 ## Image v1
 
 Run `glyphbolt image examples/ridge.png --width 80 --ascii --no-colour` to
