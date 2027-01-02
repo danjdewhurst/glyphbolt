@@ -23,7 +23,7 @@ pub fn Grid.animate_sequence(grid: Grid, effects: [TextEffect], seed: u64, loops
        (effects.any { effect => effect == .Rain }) {
         let strokes = 0u64
         for actor in movie.actors {
-            if !rain_space(actor.sprite.text) { strokes += 1 }
+            if !animation_space(actor.sprite.text) { strokes += 1 }
         }
         if strokes > MAX_ANIMATION_BYTES - movie.bytes { fail .TextLimit }
     }

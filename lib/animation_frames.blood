@@ -42,16 +42,29 @@ pub fn Animation.seek_us(mut movie: Animation, time_us: u64) {
 }
 
 @derive(Copy)
-priv struct FrameGlyph { actor: u64, next: u64, x: u64, y: u64, width: u64, style: Style }
+priv struct FrameGlyph {
+    // MAX_SPRITES and MAX_ANIMATION_KEYS keep both indices below 2^32.
+    actor: u32, source: u32, x: u64, y: u64, width: u8
+    // Zero keeps the original grapheme. Light effects only use printable ASCII accents.
+    accent: u8 = 0
+    mask_stroke: bool = false
+    style: Style
+}
 
-// Index 0 is empty. Index 1 is the continuation column of a wide glyph.
-// Clear both columns when either one is overwritten.
-priv fn place_actor(mut slots: [u32], start: u64, width: u64, mark: u32) {
+// Slot 0 is blank, 1 continues a wide glyph and 2 can show a projection.
+// Restore the background in both columns when either one is overwritten.
+priv fn place_actor(mut slots: [u32], start: u64, width: u64, mark: u32, empty: u32) {
     let end = start + width
-    if slots[start] == 1 { slots[start - 1] = 0 }
-    if end < slots.len() && slots[end] == 1 { slots[end] = 0 }
+    if slots[start] == 1 { slots[start - 1] = empty }
+    if end < slots.len() && slots[end] == 1 { slots[end] = empty }
     slots[start] = mark
     if width == 2 { slots[start + 1] = 1 }
+}
+
+priv fn accent_text(symbol: u8) -> str {
+    let text = ""
+    std.text.push_char(mut text, std.text.Char(symbol.to_u32()))
+    text
 }
 
 priv fn animation_grid(movie: Animation, frame: u64) -> Grid {
@@ -60,10 +73,11 @@ priv fn animation_grid(movie: Animation, frame: u64) -> Grid {
     // Allocate the overlap map only for the visible rectangle. A single
     // moving character can occupy a large, otherwise empty canvas.
     let marks = Vec.with_capacity<FrameGlyph>(movie.len())
-    let left = movie.columns
-    let right = 0u64
-    let top = movie.rows
-    let bottom = 0u64
+    let lights = sample_lights(movie, frame)
+    let left = lights.left
+    let right = lights.right
+    let top = lights.top
+    let bottom = lights.bottom
     for i in 0..movie.len() {
         let actor: view Actor = movie.actors[i]
         let point = actor_position(actor, frame)
@@ -71,24 +85,52 @@ priv fn animation_grid(movie: Animation, frame: u64) -> Grid {
             continue
         }
         let next = next_scene(actor.track.scenes, frame)
-        let width = std.text.grapheme_width(actor_text(actor, next))
+        // Keep the measured sprite width unless the scene replaces its text.
+        let source = if next > 0 && !actor.track.scenes[next - 1].text.is_empty() { next } else { 0u64 }
+        let width = if source == 0 { actor.width.to_u64() } else { std.text.grapheme_width(actor_text(actor, source)) }
         if point.x.to_u64() + width > movie.columns { continue }
         let .Some(style) = actor_style(actor, next, frame, movie.options) else { continue }
         let x = point.x.to_u64()
         let y = point.y.to_u64()
+        let ink = FrameGlyph { actor: i.to_u32(), source: source.to_u32(), x, y, width: width.to_u8(), style }
+        if actor.lit && frame + 1 < movie.frame_count() && movie.lighting is .Some(field) {
+            if frame == 0 || !illuminate(mut ink, field, lights, movie.options) { continue }
+            if ink.accent != 0 && (width > 1 || animation_space(actor.sprite.text)) {
+                ink.accent = 0
+                if field.pattern is .SynthGrid {
+                    // A passing grid line must not reveal a protected tile early.
+                    let (_, start) = grid_tile(field, x, y)
+                    ink.mask_stroke = lights.progress / 1000 < start
+                }
+            }
+        }
         left = std.num.min(left, x)
         right = std.num.max(right, x + width)
         top = std.num.min(top, y)
         bottom = std.num.max(bottom, y + 1)
-        marks.push(FrameGlyph { actor: i, next, x, y, width, style })
+        marks.push(ink)
     }
-    if marks.is_empty() { return move grid }
+    if marks.is_empty() && lights.projection is .None { return move grid }
     let stride = right - left
-    let slots = Vec.filled<u32>(stride * (bottom - top), 0)
+    let empty = if lights.projection is .None { 0u32 } else { 2u32 }
+    let slots = Vec.filled<u32>(stride * (bottom - top), empty)
+    let masked = false
     for i in 0..marks.len() {
-        let glyph = marks[i]
+        let glyph: view FrameGlyph = marks[i]
+        if glyph.mask_stroke { masked = true; continue }
         let offset = (glyph.y - top) * stride + glyph.x - left
-        place_actor(mut slots, offset, glyph.width, i.to_u32() + 2)
+        place_actor(mut slots, offset, glyph.width.to_u64(), i.to_u32() + 3, empty)
+    }
+    // Resolve overlaps first. Erasing a wide sprite can uncover a grid
+    // line in its other column. Mask only the lines that remain exposed.
+    if masked {
+        for glyph in marks {
+            if !glyph.mask_stroke { continue }
+            let offset = (glyph.y - top) * stride + glyph.x - left
+            for x in offset..offset + glyph.width.to_u64() {
+                if slots[x] == 2 { slots[x] = 0 }
+            }
+        }
     }
     grid.top = top
     grid.rows.reserve(bottom - top)
@@ -98,9 +140,17 @@ priv fn animation_grid(movie: Animation, frame: u64) -> Grid {
         for x in 0..stride {
             let mark = slots[y * stride + x]
             if mark < 2 { continue }
-            let ink = marks[mark.to_u64() - 2]
-            let text = actor_text(movie.actors[ink.actor], ink.next)
-            put_filtered(mut row, mut cursor, ink.x, text.to_owned(), ink.width, ink.style)
+            if mark == 2 {
+                if light_stroke(lights, left + x, top + y) is .Some(stroke) {
+                    put_filtered(mut row, mut cursor, left + x, accent_text(stroke.symbol), 1, .{ fg: stroke.fg })
+                }
+                continue
+            }
+            let ink: view FrameGlyph = marks[mark.to_u64() - 3]
+            let text = if ink.accent == 0 {
+                actor_text(movie.actors[ink.actor.to_u64()], ink.source.to_u64()).to_owned()
+            } else { accent_text(ink.accent) }
+            put_filtered(mut row, mut cursor, ink.x, text, ink.width.to_u64(), ink.style)
         }
         grid.rows.push(move row)
     }

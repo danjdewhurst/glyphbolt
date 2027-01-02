@@ -255,6 +255,30 @@ bottom. This exercises track replacement, motion and output. Compare the
 complete [24-frame stream](effects.txt) on every launch. The first result
 is a standalone baseline.
 
+## Text lighting v1
+
+The CLI streams seven plain frames per effect at nine columns with seed 7.
+Each launch must match [lighting.txt](lighting.txt). The first result is a
+standalone baseline. The library benchmark uses the same effects and seed
+with a centred 80×24 banner and 30 RGB frames per effect.
+
+```sh
+./gbolt animate Glyphbolt --width 9 --frames 7 --effect colorshift,highlight,sweep,waves --seed 7 --no-colour | cmp - benchmarks/lighting.txt
+blood bench -k bench_animation_lighting --samples 31
+```
+
+## Projected text effects v1
+
+This second batch adds two rows of headroom for lines above the letters.
+Check [the complete CLI stream](projections.txt) with seven plain frames
+per effect. The library uses the same 80×24 RGB setup as Text lighting v1.
+
+```sh
+./gbolt animate Glyphbolt --width 9 --height 3 --text-anchor s --frames 7 --seed 7 --no-colour \
+    --effect beams,laseretch,spotlights,synthgrid | cmp - benchmarks/projections.txt
+blood bench -k bench_animation_projections --samples 31
+```
+
 ## Simulations v1
 
 The CLI comparison samples frame 15 of each [simulation](../docs/simulations.md)

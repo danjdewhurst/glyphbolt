@@ -1,17 +1,23 @@
 namespace glyphbolt
 
 @derive(Copy, Eq)
-pub enum TextEffect { Wipe, Slide, Expand, MiddleOut, Scattered, Rain, Pour, RandomSequence }
+pub enum TextEffect {
+    Wipe, Slide, Expand, MiddleOut, Scattered, Rain, Pour, RandomSequence,
+    ColorShift, Highlight, Sweep, Waves, Beams, LaserEtch, Spotlights, SynthGrid,
+}
 
 /// Catalogue order also fixes the order of candidates for seeded selection.
-pub const TEXT_EFFECTS: [TextEffect; 8] = [
+pub const TEXT_EFFECTS: [TextEffect; 16] = [
     .Wipe, .Slide, .Expand, .MiddleOut, .Scattered, .Rain, .Pour, .RandomSequence,
+    .ColorShift, .Highlight, .Sweep, .Waves, .Beams, .LaserEtch, .Spotlights, .SynthGrid,
 ]
 
 pub fn TextEffect.name(effect: TextEffect) -> str {
     match effect {
         .Wipe => "wipe", .Slide => "slide", .Expand => "expand", .MiddleOut => "middleout",
         .Scattered => "scattered", .Rain => "rain", .Pour => "pour", .RandomSequence => "randomsequence",
+        .ColorShift => "colorshift", .Highlight => "highlight", .Sweep => "sweep", .Waves => "waves",
+        .Beams => "beams", .LaserEtch => "laseretch", .Spotlights => "spotlights", .SynthGrid => "synthgrid",
     }
 }
 
@@ -31,13 +37,13 @@ pub fn TextEffect.random(seed: u64, include: [TextEffect] = [], exclude: [TextEf
 }
 
 // Sweep the ink, not the unused columns to the right of it.
-priv fn ink_columns(movie: Animation) -> (u64, u64) {
+priv fn ink_columns(movie: Animation, include_tails: bool = false) -> (u64, u64) {
     let left = movie.columns
     let right = 0u64
     for actor in movie.actors {
         let x = actor.sprite.at.x.to_u64()
         left = std.num.min(left, x)
-        right = std.num.max(right, x)
+        right = std.num.max(right, if include_tails { x + actor.width.to_u64() - 1 } else { x })
     }
     (left, right)
 }
@@ -57,7 +63,7 @@ priv fn fall_frames(movie: Animation) -> u64 {
 }
 
 // A space with an attached combining mark can still have visible ink.
-priv fn rain_space(text: str) -> bool {
+priv fn animation_space(text: str) -> bool {
     if text.len() == 1 { return text == " " }
     let first = std.text.decode_char(text, 0)
     first.len == text.len() && std.text.is_whitespace(first.c)
@@ -70,10 +76,7 @@ priv fn rain_delays(movie: Animation, seed: u64, span: u64) -> Vec<u64> {
     let delays = Vec.filled<u64>(movie.columns, 0)
     if span == 0 { return move delays }
     for actor in movie.actors {
-        let glyph: view Sprite = actor.sprite
-        if glyph.text.len() > 1 && std.text.grapheme_width(glyph.text) == 2 {
-            delays[glyph.at.x.to_u64() + 1] = 1
-        }
+        if actor.width == 2 { delays[actor.sprite.at.x.to_u64() + 1] = 1 }
     }
     let delay = 0u64
     for x in 0..movie.columns {
@@ -96,6 +99,7 @@ pub fn Grid.animate_effect(grid: Grid, effect: TextEffect, seed: u64, opts: Anim
 // positions, text, gradient and margins when switching to the next effect.
 priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fails { AnimationError } {
     if movie.frame_count() == 1 || movie.len() == 0 { return }
+    movie.lighting = .None
     let last = movie.frame_count() - 1
     let random = std.rand.seeded(seed)
     let top = movie.actors[0].sprite.at.y.to_u64()
@@ -124,8 +128,8 @@ priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fai
                 let first = movie.actors[row].sprite.at
                 let end = row + 1
                 while end < movie.len() && movie.actors[end].sprite.at.y == first.y { end += 1 }
-                let tail: view Sprite = movie.actors[end - 1].sprite
-                let right = tail.at.x + std.text.grapheme_width(tail.text).to_i64()
+                let tail: view Actor = movie.actors[end - 1]
+                let right = tail.sprite.at.x + tail.width.to_i64()
                 let dx = if random.below(2) == 0 { movie.columns.to_i64() - first.x } else { -right }
                 let delay = random.below(last / 5 + 1)
                 for id in row..end {
@@ -186,7 +190,7 @@ priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fai
             // integer interpolation limit, without reducing every fraction.
             for id in 0..movie.len() {
                 let home = movie.actors[id].sprite.at
-                let width = std.text.grapheme_width(movie.actors[id].sprite.text)
+                let width = movie.actors[id].width.to_u64()
                 let start = Point {
                     x: random.below(movie.columns - width + 1).to_i64(),
                     y: random.below(movie.rows).to_i64(),
@@ -208,7 +212,7 @@ priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fai
                 let delay = delays[home.x.to_u64()] + (bottom - home.y.to_u64()) * wave / std.num.max(bottom - top, 1)
                 let start = Point { x: home.x, y: -1 }
                 let land = delay + flight
-                let drop = if rain_space(movie.actors[id].sprite.text) { "" } else { "|" }
+                let drop = if animation_space(movie.actors[id].sprite.text) { "" } else { "|" }
                 movie.track(id, .{
                     start: .Some(start), delay,
                     path: [.{ frame: land, to: home, ease: if home.y == 0 { .OutQuad } else { .Linear } }],
@@ -255,5 +259,13 @@ priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fai
                 reveal(mut movie, id, start, fade)?
             }
         },
+        .ColorShift => light_text(mut movie, .ColorShift, random.below(1000))?,
+        .Highlight => light_text(mut movie, .Highlight, seed)?,
+        .Sweep => light_text(mut movie, .Sweep, seed)?,
+        .Waves => light_text(mut movie, .Waves, seed)?,
+        .Beams => light_text(mut movie, .Beams, seed)?,
+        .LaserEtch => light_text(mut movie, .LaserEtch(movie.len()), seed)?,
+        .Spotlights => light_text(mut movie, .Spotlights, seed)?,
+        .SynthGrid => light_text(mut movie, .SynthGrid, seed)?,
     }
 }

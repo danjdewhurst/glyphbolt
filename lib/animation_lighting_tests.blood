@@ -1,0 +1,199 @@
+namespace glyphbolt
+
+test "animation colorshift rotates a seeded spectrum across fixed glyphs" {
+    let src = layout("ABCDEFGH", width: 8)?
+    let movie = src.animate_effect(.ColorShift, 7, frames: 41)?
+    let mid = movie.frame(20)?.grid
+    let later = movie.frame(25)?.grid
+    assert mid.to_text(.Plain) == "ABCDEFGH\n"
+    assert mid.to_text(.Plain) == later.to_text(.Plain)
+    let .Some(a) = mid.cell(0, 0) else { assert false; return }
+    let .Some(b) = mid.cell(1, 0) else { assert false; return }
+    let .Some(c) = later.cell(0, 0) else { assert false; return }
+    assert a.style.fg != b.style.fg && a.style.fg != c.style.fg
+    let other = src.animate_effect(.ColorShift, 42, frames: 41)?
+    assert mid.to_text(.Truecolour) != other.frame(20)?.grid.to_text(.Truecolour)
+}
+
+test "animation highlight crosses the ink and sweep makes two separate passes" {
+    let src = layout("ABCDEFGHI", width: 40)?
+    let glow = src.animate_effect(.Highlight, 0, frames: 31)?
+    let mid = glow.frame(15)?.grid
+    assert mid.to_text(.Plain) == "ABCD*FGHI\n"
+    let .Some(core) = mid.cell(4, 0) else { assert false; return }
+    let .Some(edge) = mid.cell(0, 0) else { assert false; return }
+    assert core.style.fg == .Rgb { r: 255, g: 255, b: 236 }
+    assert edge.style.fg == .Rgb { r: 153, g: 153, b: 153 }
+    let sweep = src.animate_effect(.Sweep, 0, frames: 31)?
+    assert sweep.frame(15)?.grid.to_text(.Plain) == "ABC*+++\n"
+    let reverse = src.animate_effect(.Sweep, 1, frames: 31)?
+    assert reverse.frame(15)?.grid.to_text(.Plain) == "  +++*GHI\n"
+}
+
+test "animation waves rise from the bottom and ripple across a single line" {
+    let src = layout("ABCDEFGHI\nJKLMNOPQR\nSTUVWXYZ!", width: 9)?
+    let movie = src.animate_effect(.Waves, 0, frames: 31)?
+    assert movie.frame(15)?.grid.to_text(.Plain) == "\n ~LMNOPQ~\nSTUVWXYZ!\n"
+    let row = layout("ABCDEFGHI", width: 9)?.animate_effect(.Waves, 0, frames: 31)?
+    assert row.frame(15)?.grid.to_text(.Plain) == " ~CDEFGH~\n"
+}
+
+test "animation lights preserve wide glyphs and painted spaces through every accent" {
+    let src = layout("A \u{a0}\u{2007}\u{3000}界é", width: 9, style: .{ bg: .Indexed(4) })?
+    for effect in [TextEffect.ColorShift, .Highlight, .Sweep, .Waves, .Beams, .LaserEtch, .Spotlights, .SynthGrid] {
+        let movie = src.animate_effect(effect, std.u64.MAX, frames: 61)?
+        for i in 1u64..61 {
+            let grid = movie.frame(i)?.grid
+            for x in 1u64..8 {
+                let .Some(cell) = grid.cell(x, 0) else { assert false; return }
+                if cell.style.bg is .Default {
+                    assert cell.text == " "
+                    continue
+                }
+                let .Some(before) = src.cell(x, 0) else { assert false; return }
+                assert cell.style.bg == before.style.bg
+                assert cell.text == before.text && cell.width == before.width
+                if x == 4 || x == 6 {
+                    let .Some(tail) = grid.cell(x + 1, 0) else { assert false; return }
+                    assert tail.text == cell.text && tail.style == cell.style
+                }
+            }
+        }
+    }
+}
+
+test "animation lighting yields to custom tracks and added sprites without changing neighbours" {
+    let movie = layout("AB", width: 3)?.animate_effect(.Highlight, 0, frames: MAX_ANIMATION_FRAMES)?
+    let saved = movie.frame(500_000)?.grid
+    movie.track(0, .{ scenes: [.{ frame: 0, text: "!" }] })?
+    let _ = movie.add(.{ at: .{ x: 2, y: 0 }, text: "?" })?
+    assert movie.frame(0)?.grid.to_text(.Plain) == "! ?\n"
+    let changed = movie.frame(500_000)?.grid
+    assert changed.to_text(.Plain) == "!B?\n"
+    let .Some(before) = saved.cell(1, 0) else { assert false; return }
+    let .Some(after) = changed.cell(1, 0) else { assert false; return }
+    assert after.style == before.style && saved.to_text(.Plain) == "AB\n"
+}
+
+test "animation beams cross in empty columns and leave the text behind" {
+    let src = layout("ABCDE\nFGHIJ\nKLMNO", width: 5, height: 4, text_anchor: .S)?
+    let movie = src.animate_effect(.Beams, 0, frames: 21)?
+    let frame = movie.frame(8)?.grid
+    assert frame.to_text(.Plain) == "  |\nAB|DE\n--+--\nKL|\n"
+    let .Some(horizontal) = frame.cell(0, 2) else { assert false; return }
+    let .Some(vertical) = frame.cell(2, 0) else { assert false; return }
+    assert horizontal.style.fg != vertical.style.fg
+    assert movie.frame(18)?.grid.to_text(.Plain) == src.to_text(.Plain)
+    let gap = std.text.repeat(" ", MAX_WIDTH - 2)
+    let wide = layout("A${gap}B", width: MAX_WIDTH)?.animate_effect(.Beams, 0, frames: MAX_ANIMATION_FRAMES)?
+    assert wide.frame(195)?.grid.to_text(.Plain) == "A|\n"
+    assert wide.frame(391)?.grid.to_text(.Plain) == "A |\n"
+}
+
+test "animation beams reappear behind either column of an overwritten wide glyph" {
+    let src = layout("A界B", width: 4)?
+    for (frame, column, expected) in [(8u64, 2i64, "A|!\n"), (16, 1, "A!|\n")] {
+        let movie = src.animate_effect(.Beams, 0, frames: 31)?
+        assert movie.frame(frame)?.grid.to_text(.Plain) == "A界\n"
+        let _ = movie.add(.{ at: .{ x: column, y: 0 }, text: "!" })?
+        assert movie.frame(frame)?.grid.to_text(.Plain) == expected
+    }
+}
+
+test "animation beams leave the colour of the only crossing beam" {
+    for (text, seed, x) in [("ABC", 0u64, 2u64), ("ABC", 1, 0), ("界", 0, 0)] {
+        let movie = layout(text, width: 3)?.animate_effect(.Beams, seed, frames: 11)?
+        let grid = movie.frame(8)?.grid
+        let .Some(end) = grid.cell(x, 0) else { assert false; return }
+        assert end.style.fg == .Rgb { r: 82, g: 218, b: 255 }
+    }
+    let column = layout("A\nB", width: 1)?.animate_effect(.Beams, 0, frames: 11)?
+    let grid = column.frame(8)?.grid
+    let .Some(end) = grid.cell(0, 1) else { assert false; return }
+    assert end.style.fg == .Rgb { r: 255, g: 202, b: 82 }
+}
+
+test "animation clips replacement text by its own width and restores the original sprite" {
+    let movie = layout("AB", width: 2)?.animate_effect(.Beams, 0, frames: 7)?
+    movie.track(1, .{ scenes: [.{ frame: 0, text: "界" }, .{ frame: 3, text: "!" }, .{ frame: 5 }] })?
+    assert movie.frame(0)?.grid.to_text(.Plain) == "\n"
+    assert movie.frame(3)?.grid.to_text(.Plain) == "A!\n"
+    assert movie.frame(6)?.grid.to_text(.Plain) == "AB\n"
+}
+
+test "animation laseretch follows reading order from the top of the canvas" {
+    let src = layout("AB\nCD", width: 2, height: 4, text_anchor: .S)?
+    let movie = src.animate_effect(.LaserEtch, 0, frames: 21)?
+    assert movie.frame(10)?.grid.to_text(.Plain) == " +\n /\nAB\n*\n"
+    assert movie.frame(1)?.grid.to_text(.Plain) == " +\n /\n*\n\n"
+    assert movie.frame(18)?.grid.to_text(.Plain) == src.to_text(.Plain)
+    let _ = movie.add(.{ at: .{ x: 1, y: 3 }, text: "!" })?
+    assert movie.frame(10)?.grid.to_text(.Plain) == " +\n /\nAB\n*!\n"
+    // Visit adjacent tips even when multiple letters share a colour step.
+    let line = layout(std.text.repeat("x", 2048), width: 2048)?
+    let dense = line.animate_effect(.LaserEtch, 0, frames: MAX_ANIMATION_FRAMES)?
+    assert dense.frame(439)?.grid.to_text(.Plain) == "*\n"
+    assert dense.frame(440)?.grid.to_text(.Plain) == "x*\n"
+    assert dense.frame(879)?.grid.to_text(.Plain) == "xx*\n"
+}
+
+test "animation spotlights expose two pools that merge and fill the line" {
+    let movie = layout("ABCDEFGHI", width: 9)?.animate_effect(.Spotlights, 7, frames: 31)?
+    let mid = movie.frame(15)?.grid
+    assert mid.to_text(.Plain) == " BC  FG\n"
+    let .Some(left) = mid.cell(1, 0) else { assert false; return }
+    let .Some(right) = mid.cell(5, 0) else { assert false; return }
+    assert left.style.fg != right.style.fg
+    assert movie.frame(25)?.grid.to_text(.Plain) == "ABCDEFGHI\n"
+}
+
+test "animation synthgrid draws a lattice through the margins and then removes it" {
+    let src = layout("ABCDEF\nGHIJKL\nMNOPQR", width: 8, height: 5, text_anchor: .Centre)?
+    let movie = src.animate_effect(.SynthGrid, 7, frames: 31)?
+    let mid = movie.frame(15)?.grid
+    assert mid.to_text(.Plain).starts_with("+--+---+\n")
+    assert mid.to_text(.Plain).ends_with("+--+---+\n")
+    let .Some(line) = mid.cell(3, 1) else { assert false; return }
+    assert line.text == "|"
+    assert movie.frame(28)?.grid.to_text(.Plain) == src.to_text(.Plain)
+}
+
+test "animation synthgrid surrounds full glyphs and reveals wide tiles only once" {
+    let src = layout("界界界界", width: 12, height: 3, text_anchor: .Centre)?
+    let movie = src.animate_effect(.SynthGrid, 7, frames: 31)?
+    let mid = movie.frame(15)?.grid
+    assert mid.to_text(.Plain).starts_with(" +--+--+--+\n")
+    let .Some(border) = mid.cell(10, 1) else { assert false; return }
+    assert border.text == "|"
+    let visible = 0u64
+    for i in 0u64..31 {
+        let grid = movie.frame(i)?.grid
+        let mask = 0u64
+        for x in [2u64, 4, 6, 8] {
+            let .Some(cell) = grid.cell(x, 1) else { assert false; return }
+            let .Some(tail) = grid.cell(x + 1, 1) else { assert false; return }
+            assert cell.text == tail.text
+            assert cell.text == " " || cell.text == "界"
+            if cell.text == "界" { mask |= 1u64 << (x / 2 - 1) }
+        }
+        assert mask & visible == visible
+        visible = mask
+    }
+    assert visible == 15
+}
+
+test "animation synthgrid keeps hidden tiles clear after moving sprites overlap" {
+    let src = layout("界界界界", width: 12, height: 3, text_anchor: .Centre)?
+    let movie = src.animate_effect(.SynthGrid, 7, frames: 31)?
+    // Before the first tile appears, its second column is under a grid line.
+    let before = movie.frame(5)?.grid
+    let .Some(covered) = before.cell(3, 1) else { assert false; return }
+    assert covered.text == " "
+    let _ = movie.add(.{ at: .{ x: 3, y: 1 }, text: "名" })?
+    let _ = movie.add(.{ at: .{ x: 4, y: 1 }, text: "!" })?
+    let after = movie.frame(5)?.grid
+    let .Some(clear) = after.cell(3, 1) else { assert false; return }
+    let .Some(end) = after.cell(4, 1) else { assert false; return }
+    assert end.text == "!"
+    assert clear.text == " "
+}

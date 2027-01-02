@@ -21,7 +21,7 @@ The sunset above fits in 80 columns and 20 rows. Glyphbolt uses the foreground a
 - **Banners.** Turn a line of text into a heading with the built-in ASCII font or load a FIGlet or TOIlet font.
 - **Still images.** Pick ASCII for a plain text file, Braille for fine detail or colour blocks for a landscape.
 - **Image animation.** Play a GIF, APNG or animated WebP. Select any frame or run a slideshow of local files.
-- **Text animation.** Choose from [eight effects](docs/animation.md#choosing-an-effect) or let a seed pick one. Play a sequence on one canvas or capture one frame.
+- **Text animation.** Choose from [sixteen effects](docs/animation.md#choosing-an-effect) or let a seed pick one. Play a sequence on one canvas or capture one frame.
 - **Simulations.** Watch sparks drift above a fire or a pulsing BLOOD banner drip into a rising pool.
 - **Scripted drawings.** Draw shapes, fill regions and place text on a grid. Try commands interactively or [play a script](docs/drawing.md#timed-drawing) in timed steps.
 - **Mermaid diagrams.** Render flowcharts, sequences and entity relationships from a file, a pipe or a short snippet.
@@ -102,6 +102,8 @@ Pipe a banner into a seeded slide. The 36 frames take 1.5 seconds at 24 fps on a
 ```
 
 Run `./gbolt animate --list-effects` to see the names. Try `--effect rain --height 9 --text-anchor s` in place of `--effect slide` to see drops turn into letters. Use `--effect rain,pour --loops 2` to play both effects twice.
+
+Use `--effect colorshift,highlight` for a moving rainbow followed by a gold glint. Add `--colour rgb` to capture the colours in a pipe.
 
 ### Simulate fire and dripping letters
 

@@ -18,10 +18,22 @@ priv struct Playback {
     gradient: glyphbolt.Gradient = glyphbolt.Gradient { stops: [] }
 }
 
-priv fn effect_names(separator: str) -> str {
-    let names: Vec<str> = []
-    for effect in glyphbolt.TEXT_EFFECTS { names.push(effect.name()) }
-    std.text.join(names, separator)
+priv fn effect_names(separator: str, wrap: bool = false) -> str {
+    let names = ""
+    let columns = 0u64
+    for effect in glyphbolt.TEXT_EFFECTS {
+        let name = effect.name()
+        if wrap && columns + 1 + name.len() > 72 {
+            names.push("\n    ")
+            columns = 0
+        } else if columns > 0 {
+            names.push(separator)
+            columns += separator.len()
+        }
+        names.push(name)
+        columns += name.len()
+    }
+    names
 }
 
 priv fn effect_value(value: str) -> glyphbolt.TextEffect fails { Usage } {
@@ -133,7 +145,7 @@ priv fn check_animation_options(mut req: Request, seen: Set<str>) fails { Usage 
 }
 
 priv fn animation_help() -> str {
-    let effects = effect_names(" ")
+    let effects = effect_names(" ", true)
     "Play inline on an ANSI terminal. Pipes and TERM=dumb get consecutive frames
 of equal height without delays or cursor controls. Frame 0 starts blank.
 One frame shows the finished text. Use --output with --snapshot or --format gif or webp.
