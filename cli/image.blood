@@ -18,15 +18,23 @@ priv fn read_image_bytes(path: str, mut bytes_left: u64) -> std.bytes.Bytes
 
 // The version-one TGA header has no signature. Try it only when the
 // filename identifies a TGA and no other format matched the data.
-priv fn read_image(path: str, auto_orient: bool, mut bytes_left: u64, mut sheet: glyphbolt.ImageSheet)
+priv fn read_image(path: str, auto_orient: bool, mut bytes_left: u64, mut sheet: glyphbolt.ImageSheet,
+                   graphics: GraphicsMode = .Characters)
     -> glyphbolt.PixelImage needs { std.sys.Fs, std.sys.Stdio }
     fails { Usage, std.sys.IoError, glyphbolt.ImageError } {
     if sheet.pixels_left() == 0 { fail glyphbolt.ImageError.Limit }
     let data = read_image_bytes(path, mut bytes_left)?
-    sheet.decode(data.view_of(), auto_orient) catch {
+    // An explicit protocol sends a single native-size raster. Keep the
+    // normal SVG sampling and batch budgets for automatic fallback.
+    let max_pixels = if graphics is .Explicit(_) { glyphbolt.MAX_GRAPHICS_PIXELS } else { sheet.pixels_left() }
+    try {
+        if graphics is .Explicit(_) {
+            glyphbolt.decode_image(data.view_of(), auto_orient, 0, max_pixels)?
+        } else { sheet.decode(data.view_of(), auto_orient)? }
+    } catch {
         glyphbolt.ImageError.Unsupported => {
             if std.text.ascii_lower_str(path).ends_with(".tga") {
-                return glyphbolt.decode_tga(data.view_of(), sheet.pixels_left())?
+                return glyphbolt.decode_tga(data.view_of(), max_pixels)?
             }
             fail glyphbolt.ImageError.Unsupported
         },
@@ -36,7 +44,7 @@ priv fn read_image(path: str, auto_orient: bool, mut bytes_left: u64, mut sheet:
 
 priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
                       raster: Option<glyphbolt.RasterFont>, json: bool) -> u8
-    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
     fails { Usage, FontFailure, std.sys.IoError } {
     if req.formats {
         return stdout("bmp\ndds\nexr\nfarbfeld\ngif\nhdr\nico\njpeg\npgm\npng\nppm\nqoi\nsvg\ntga\ntiff\nwebp\nxwd\n", json)
@@ -86,11 +94,12 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
         return 2
     } }
     let links = req.batch.links && !(opts.colour is .Plain) && req.output.is_empty() && std.sys.Stdio.is_tty(1)
+    let protocol = graphics_protocol(req.graphics)
     let bytes_left = MAX_BATCH_BYTES
     for i in 0..paths.len() {
         let path = paths[i].clone()
         let index = if paths.len() > 1 { i + 1 } else { 0u64 }
-        let src = try { read_image(path, req.auto_orient, mut bytes_left, mut sheet)? } catch {
+        let src = try { read_image(path, req.auto_orient, mut bytes_left, mut sheet, req.graphics)? } catch {
             Usage { message } => {
                 if index == 0 { fail Usage { message } }
                 report(json, "invalid_input", message, index)
@@ -115,11 +124,17 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
                 return 2
             },
             glyphbolt.ImageError.Limit => {
-                let detail = glyphbolt.ImageError.Limit.message()
+                let detail = if req.graphics is .Explicit(_) {
+                    let limit = glyphbolt.GraphicsError.PixelLimit.message()
+                    "Image exceeds a size or complexity limit. $limit"
+                } else { glyphbolt.ImageError.Limit.message() }
                 if index > 0 { detail.push(" Limit the batch to 67108864 pixels and split complex SVGs across batches.") }
                 report(json, "image_limit", detail, index)
                 return 2
             },
+        }
+        if protocol is .Some(selected) {
+            if print_graphics(req, src, selected, json) is .Some(status) { return status }
         }
         let label = if req.batch.layout.labels { std.path.file_name(path) ?? "stdin" } else { "" }
         let link = if links { image_link(path) } else { "" }
@@ -138,7 +153,8 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
         } }
         return publish_grid(req, grid, opts.colour, raster, json, paths)
     }
-    let output = sheet.to_text(opts.colour, req.quantisation) catch { e => {
+    let compress = req.graphics is .Characters && req.graphics_options.compress
+    let output = sheet.to_text(opts.colour, req.quantisation, compress) catch { e => {
         report(json, "image_layout", e.message())
         return 2
     } }
@@ -159,10 +175,11 @@ image from stdin. Use -- before paths starting with a dash.
 Read BMP, DDS, OpenEXR, Farbfeld, GIF, Radiance HDR, ICO, JPEG, PGM, PNG,
 PPM, QOI, SVG, TGA, TIFF, WebP and XWD. Use .tga for footerless TGA.
 Default to the first frame, PNG poster, first page, largest icon or top mip.
-SVG reads static paths, shapes and linear gradients. Small icons use
-extra samples. No text, external assets, stylesheets, DTD subsets or
-filters. Up to 2 MiB, 2097152 pixels and 8192 elements. Large canvases
-allow fewer shapes, shorter paths and fewer opacity layers.
+SVG reads static paths, shapes and linear gradients. Character mode and
+auto sample small icons at higher resolution. No text, external assets,
+stylesheets, DTD subsets or filters. Up to 2 MiB, 2097152 pixels and
+8192 elements. Large canvases allow fewer shapes, shorter paths and
+fewer opacity layers.
 
   --formats           List input formats built into this version, one per line.
   --files-from LIST   Read UTF-8 paths, one per line. Use - for a piped list.
@@ -170,6 +187,31 @@ allow fewer shapes, shorter paths and fewer opacity layers.
                       paths. No empty entries. Write ./- for a file named -.
   --null              With --files-from, separate paths with NUL instead.
   --no-orient         Ignore JPEG EXIF orientation (applied by default).
+  --graphics MODE     characters (default), auto, kitty, iterm2 or sixel.
+                      Auto needs a direct Kitty or iTerm2 3.5+ terminal,
+                      matching environment and reported pixel space.
+                      No probes. See the terminal hints below.
+                      Fall back to characters for pipes, saves, NO_COLOR,
+                      tmux, screen, Zellij, missing hints or character options.
+                      Explicit protocols send one still at source size to stdout,
+                      even in a pipe. Omit --files-from, --output and cell options.
+  --passthrough MODE  With explicit graphics: none (default), tmux or screen.
+                      tmux must allow passthrough. One multiplexer only.
+  --escape-compression on|off
+                      Kitty zlib when smaller or Sixel repeats (default on).
+                      For stills, opt into ANSI REP on stdout with --colour
+                      16, 256 or rgb (default off). Omit for auto or iterm2.
+
+Graphics limits: 4096 pixels per side, 2097152 pixels, 16 MiB per stream.
+Kitty uses RGBA. iTerm2 uses PNG (3.5+ for multipart over 786336 PNG bytes).
+Sixel uses up to 256 colours. It skips transparent pixels and blends partial
+alpha over black. Sixel in tmux must fit one 1 MiB packet.
+
+Auto hints: TERM=xterm-kitty with a positive KITTY_WINDOW_ID, or
+TERM=xterm-256color with TERM_PROGRAM=iTerm.app, a non-empty
+ITERM_SESSION_ID and TERM_PROGRAM_VERSION of 3.5 or later.
+
+Character options:
   --width N           Set columns (1-4096). Derive height if omitted.
   --height N          Set rows (1-16384). Derive width if omitted.
   --stretch           Fill both dimensions. Otherwise fit within the box.
@@ -283,6 +325,11 @@ Playback: 1000000 frames, 134217728 cells, 536870912 canvas pixels,
 Exit: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout error.
 
 Examples:
+  gbolt image examples/ridge.png --graphics auto
+  gbolt image examples/ridge.png --graphics kitty --passthrough tmux
+  gbolt image examples/ridge.png --graphics iterm2 | wc -c
+  gbolt image examples/ridge.png --graphics sixel --escape-compression off
+  gbolt image examples/ridge.png --colour 256 --escape-compression on
   gbolt image examples/ridge.png --width 40 --ascii --no-colour
   gbolt image examples/flight.png --play --width 64 --frames 32 --loops 1
   gbolt image examples/flight.png --snapshot 7 --width 36 --colour 256

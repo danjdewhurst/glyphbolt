@@ -101,6 +101,7 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
     for flag in seen.items_view() {
         if flag is "--no-orient" | "--input" | "--output" | "--overwrite" | "--ignore-terminal" |
                    "--format" | "--raster-font" | "--raster-bg" | "--plays" |
+                   "--graphics" | "--passthrough" | "--escape-compression" |
                    "--files-from" | "--null" | "--grid" | "--margin" | "--centre-x" | "--centre-y" |
                    "--frame" | "--labels" | "--links" |
                    "--play" | "--slideshow-ms" | "--frames" | "--fps" | "--speed" | "--snapshot" |
@@ -115,6 +116,7 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
     }
     check_image_inputs(mut req, seen.contains("--input"))?
     check_image_playback(mut req, seen)?
+    check_graphics(mut req, seen)?
     if req.overwrite && req.output.is_empty() { fail Usage { message: "--overwrite requires --output FILE." } }
     if req.image.stretch && (req.options.width == 0 || req.options.height == 0) {
         fail Usage { message: "--stretch requires both --width and --height." }

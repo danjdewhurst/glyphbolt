@@ -87,6 +87,46 @@ printf '%s\0' examples/ridge.png tests/images/f.bmp | ./gbolt image --files-from
 
 See [still exports](exports.md) to save a single image, a complete sheet or one `--snapshot` as a document or graphic. File exports omit terminal links. Leave out `--links` when using `--format`.
 
+## Terminal graphics
+
+The default `--graphics characters` uses the character renderer above. Use `auto` to try an inline picture on a direct output terminal. The other modes explicitly request a protocol, **even when stdout is redirected**. Test a stream with `wc -c` to keep control bytes out of logs.
+
+```sh
+./gbolt image examples/ridge.png --graphics auto
+./gbolt image examples/ridge.png --graphics kitty | wc -c
+./gbolt image examples/ridge.png --graphics iterm2 | wc -c
+./gbolt image examples/ridge.png --graphics sixel | wc -c
+```
+
+Automatic selection sends no probes and never waits for a reply. It checks stdout, including when stdin is a pipe. It requires room for the picture and a prompt row in the reported terminal pixel dimensions. It recognises `TERM=xterm-kitty` with a positive `KITTY_WINDOW_ID`, or `TERM=xterm-256color` with `TERM_PROGRAM=iTerm.app`, a non-empty `ITERM_SESSION_ID` and `TERM_PROGRAM_VERSION` of 3.5 or later. This ensures iTerm2 can accept multipart images. Use explicit Sixel on a terminal that supports it.
+
+Auto uses characters when hints are absent or ambiguous, `NO_COLOR` is non-empty, `TMUX`, `STY` or `ZELLIJ` is set, or the picture is too large. It keeps normal rendering for pipes, saves, batches, playback, snapshots and character options such as `--width`. The normal colour rules still apply. Auto keeps the normal sampling of small SVGs so fallback matches the default.
+
+**Explicit protocols.** Send one still image at its source pixel dimensions. Omit lists, playback, snapshots, `--format` and `--output`. The input can be a local file or a pipe. JPEG orientation still applies unless you set `--no-orient`. SVG uses the intrinsic raster size. The stream contains no filename, original file metadata or external reference. Omit `--output` and all character options, including cell sizes, filters and colour settings. For a predictable size, resize the source first.
+
+| Mode | Data and limits |
+| --- | --- |
+| [Kitty](https://sw.kovidgoyal.net/kitty/graphics-protocol/) | Straight RGBA8 in direct, quiet APC commands. Each payload has at most 4096 base64 bytes. |
+| [iTerm2](https://iterm2.com/documentation-images.html) | A freshly encoded inline PNG with alpha. Above 786,336 PNG bytes, multipart transfer requires iTerm2 3.5 or later. |
+| [Sixel](https://vt100.net/dec/ek-vt3xx-hr-002.pdf#page=106) | Square pixels with up to 256 adaptive colours. Fully transparent pixels leave the background untouched. Partial alpha blends over black. |
+
+Use at most 4096 pixels on either side and 2,097,152 pixels in total. The complete protocol stream, including wrappers, is limited to 16 MiB. A limit error exits with 2 and `image_limit` before any output. Invalid combinations report `invalid_arguments`. A terminal gets a final newline for the prompt. Redirected protocol streams have no trailing newline. An interrupted TTY write sends a cancellation sequence when the terminal can still accept it. A suspended transfer restarts on resume. A TTY write that stalls for 60 seconds reports `output_error`.
+
+**Multiplexers.** Pass `--passthrough tmux` or `--passthrough screen` with an explicit protocol. The default is `none`. Use one multiplexer and a compatible outer terminal. [tmux 3.3 and later](https://github.com/tmux/tmux/wiki/FAQ#what-is-the-passthrough-escape-sequence-and-how-do-i-use-it) must already allow passthrough. Glyphbolt does not change its settings. tmux needs room for each command in its input buffer. Sixel must fit one 1 MiB packet. On a tmux TTY with known pixel dimensions, Glyphbolt reserves rows before drawing, clears the first cell at the image origin and moves below the picture afterwards. Choose an image short enough to leave at least one row for the prompt. Without pixel dimensions, Glyphbolt can only advance one row. GNU screen gets packets of at most 200 payload bytes. Redrawing or resizing a multiplexer pane can erase graphics that the outer terminal drew.
+
+```sh
+./gbolt image examples/ridge.png --graphics kitty --passthrough tmux
+./gbolt image examples/ridge.png --graphics sixel --passthrough screen
+```
+
+**Compression.** Use `--escape-compression on` or `off`. Kitty tries zlib and keeps it only if smaller. Sixel uses repeat counts. Both default to on. Omit this option with `auto` and `iterm2`. PNG compression is inherent to the iTerm2 encoder.
+
+For characters, compression is off by default. It works for stills and sheets on stdout. Omit `--format` and playback options. Opt in only for a terminal that implements [REP](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html). Use `--colour 16`, `256` or `rgb` on stdout. REP shortens repeated one-column characters within the same style. Wide characters and combining sequences stay literal.
+
+```sh
+./gbolt image examples/ridge.png --width 80 --symbols half --colour 256 --escape-compression on
+```
+
 ## Choosing colours
 
 ```sh

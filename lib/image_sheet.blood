@@ -163,7 +163,7 @@ priv fn write_label(mut out: str, tile: ImageTile, width: u64, layout: ImageLayo
 }
 
 priv fn sheet_row(mut out: str, tiles: [ImageTile], width: u64, height: u64,
-                  layout: ImageLayout, mode: ColourMode, quantisation: Quantisation) {
+                  layout: ImageLayout, mode: ColourMode, quantisation: Quantisation, compress: bool = false) {
     let rows = height + if layout.labels { 1 } else { 0 }
     for y in 0..rows {
         let used = 0u64
@@ -182,7 +182,7 @@ priv fn sheet_row(mut out: str, tiles: [ImageTile], width: u64, height: u64,
             let row: view Row = grid.rows[y - top]
             if row.runs.is_empty() { continue }
             if layout.centre_x { x += (width - grid.columns) / 2 }
-            write_row(mut out, row, x - used, mode, quantisation)
+            write_row(mut out, row, x - used, mode, quantisation, compress)
             // Image rows omit trailing transparency. Count the unstyled
             // runs only when another tile needs the current column.
             if i + 1 < tiles.len() {
@@ -195,7 +195,8 @@ priv fn sheet_row(mut out: str, tiles: [ImageTile], width: u64, height: u64,
 }
 
 /// Encode a complete sheet. Plain output always omits hyperlinks and SGR.
-pub fn ImageSheet.to_text(sheet: ImageSheet, mode: ColourMode, quantisation: Quantisation = .Rgb)
+pub fn ImageSheet.to_text(sheet: ImageSheet, mode: ColourMode, quantisation: Quantisation = .Rgb,
+                          compress: bool = false)
     -> str fails { ImageRenderError } {
     if sheet.tiles.len() != sheet.count { fail .InvalidLayout }
     let layout = sheet.layout
@@ -206,7 +207,7 @@ pub fn ImageSheet.to_text(sheet: ImageSheet, mode: ColourMode, quantisation: Qua
         if index == 0 || layout.columns == 0 { out.push(margin) }
         let start = index * sheet.columns
         let end = std.num.min(start + sheet.columns, sheet.count)
-        sheet_row(mut out, sheet.tiles[start..end], sheet.width, sheet.heights[index], layout, mode, quantisation)
+        sheet_row(mut out, sheet.tiles[start..end], sheet.width, sheet.heights[index], layout, mode, quantisation, compress)
         if end == sheet.count || layout.columns == 0 { out.push(margin) }
     }
     move out

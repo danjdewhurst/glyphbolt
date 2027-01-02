@@ -242,12 +242,12 @@ Glyphbolt supports [TrueType fonts and background alpha](docs/exports.md#raster-
 
 | Feature | Glyphbolt | Chafa | AIC | Artem | bloodscii | bloodascii |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Stream images via Kitty graphics protocol | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Stream images via iTerm2 graphics protocol | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Sixel output | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Graphics passthrough for tmux and screen | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Stream images via Kitty graphics protocol | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Stream images via iTerm2 graphics protocol | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Sixel output | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Graphics passthrough for tmux and screen | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Probe terminal capabilities interactively | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Control escape sequence compression | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Control escape sequence compression | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Set CPU thread limit | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Set conversion effort or quality budget | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Use relative cursor positioning | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
@@ -256,6 +256,8 @@ Glyphbolt supports [TrueType fonts and background alpha](docs/exports.md#raster-
 | Set viewport dimensions separately from image dimensions | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Toggle image preprocessing | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Provide shell completion scripts | ✓ | ✓ | ✗ | ✓ | ✗ | ✗ |
+
+Glyphbolt sends [one decoded raster](docs/images.md#terminal-graphics) at its original size. Passthrough supports one explicit multiplexer. Compression controls ANSI cell repeats, Kitty zlib and Sixel repeats. Automatic selection checks the environment and output size without sending probes.
 
 ### Browser tools
 

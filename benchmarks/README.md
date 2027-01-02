@@ -180,6 +180,41 @@ RGBE and OpenEXR ZIP decoders. Both expand a uniform grey raster and convert
 linear light to sRGB. The test checks that every output byte matches. The
 inputs are highly compressible and exclude file I/O and terminal output.
 
+## Terminal graphics
+
+The CLI comparison decodes the first frame of Flight and writes a
+64 × 28 Sixel image. It checks every byte against [the fixture](sixel.b64)
+before comparing runtimes. Base64 keeps terminal controls out of the
+file. The first run is a standalone baseline.
+
+```sh
+./gbolt image examples/flight.png --graphics sixel | python3 -c 'import base64, sys; print(base64.b64encode(sys.stdin.buffer.read()).decode())' | cmp - benchmarks/sixel.b64
+```
+
+Run `blood bench -k bench_graphics --samples 11` for the
+[library encoders](../lib/graphics_bench.blood). Each uses the image
+gradient, sharp edges and partial alpha described above. Compare the
+640×360 Kitty and Sixel cases with their `_raw` variants to isolate
+optional compression. iTerm2 always sends a PNG. The `_hd` cases
+use 1920×1080 pixels, just below the 2,097,152-pixel limit.
+These measurements exclude input generation, decoding and terminal I/O.
+
+Compare release output sizes without printing control sequences. Run
+the [decoder tests](../tests/test_graphics.py) before interpreting
+the results. They check the recovered pixels, chunking, passthrough,
+terminal selection, error paths and ANSI repeat expansion.
+
+```sh
+python3 -B -m unittest discover -s tests -p test_graphics.py
+./gbolt image examples/ridge.png --graphics auto | cmp benchmarks/image.txt -
+for mode in off on; do
+  ./gbolt image examples/ridge.png --graphics kitty --escape-compression "$mode" | wc -c
+  ./gbolt image examples/ridge.png --graphics sixel --escape-compression "$mode" | wc -c
+  ./gbolt image examples/ridge.png --width 80 --symbols half --colour 256 --escape-compression "$mode" | wc -c
+done
+./gbolt image examples/ridge.png --graphics iterm2 | wc -c
+```
+
 ## Flowchart v1
 
 Run `glyphbolt diagram --input examples/publish.mmd --width 80 --ascii --no-colour`.
