@@ -181,3 +181,19 @@ test "animation synthgrid surrounds full glyphs and reveals wide tiles only once
     }
     assert visible == 15
 }
+
+test "animation synthgrid keeps hidden tiles clear after moving sprites overlap" {
+    let src = layout("界界界界", width: 12, height: 3, text_anchor: .Centre)?
+    let movie = src.animate_effect(.SynthGrid, 7, frames: 31)?
+    // Before the first tile appears, its second column is under a grid line.
+    let before = movie.frame(5)?.grid
+    let .Some(covered) = before.cell(3, 1) else { assert false; return }
+    assert covered.text == " "
+    let _ = movie.add(.{ at: .{ x: 3, y: 1 }, text: "名" })?
+    let _ = movie.add(.{ at: .{ x: 4, y: 1 }, text: "!" })?
+    let after = movie.frame(5)?.grid
+    let .Some(clear) = after.cell(3, 1) else { assert false; return }
+    let .Some(end) = after.cell(4, 1) else { assert false; return }
+    assert end.text == "!"
+    assert clear.text == " "
+}

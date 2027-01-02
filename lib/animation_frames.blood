@@ -114,17 +114,23 @@ priv fn animation_grid(movie: Animation, frame: u64) -> Grid {
     let stride = right - left
     let empty = if lights.projection is .None { 0u32 } else { 2u32 }
     let slots = Vec.filled<u32>(stride * (bottom - top), empty)
+    let masked = false
     for i in 0..marks.len() {
         let glyph: view FrameGlyph = marks[i]
+        if glyph.mask_stroke { masked = true; continue }
         let offset = (glyph.y - top) * stride + glyph.x - left
-        if glyph.mask_stroke {
-            // Suppress just the projection. Keep any other sprite in front of it.
+        place_actor(mut slots, offset, glyph.width.to_u64(), i.to_u32() + 3, empty)
+    }
+    // Resolve overlaps first. Erasing a wide sprite can uncover a grid
+    // line in its other column. Mask only the lines that remain exposed.
+    if masked {
+        for glyph in marks {
+            if !glyph.mask_stroke { continue }
+            let offset = (glyph.y - top) * stride + glyph.x - left
             for x in offset..offset + glyph.width.to_u64() {
                 if slots[x] == 2 { slots[x] = 0 }
             }
-            continue
         }
-        place_actor(mut slots, offset, glyph.width.to_u64(), i.to_u32() + 3, empty)
     }
     grid.top = top
     grid.rows.reserve(bottom - top)
