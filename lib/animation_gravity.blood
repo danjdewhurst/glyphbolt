@@ -10,7 +10,9 @@ priv fn black_hole(f: Flight, field: Lighting) -> GlyphPose {
     let along = (f.id / arms) * TURN / std.num.max(1, (f.count - 1) / arms)
     let gather = slow_stop(flight_stage(f.time, f.key % 85, 290))
     let fall = flight_stage(f.time, 295 + along * 105 / TURN, 205)
-    let escape = slow_stop(flight_stage(f.time, 610 + (f.key >> 24) % 80, 235))
+    // The final tip arrives at 605. Hold the centre for at least one
+    // sample even at the default 30 frames (a step of 1000/29).
+    let escape = slow_stop(flight_stage(f.time, 645 + (f.key >> 24) % 45, 215))
     let spin = 4 * f.time * f.time / TURN
     let angle = (f.id % arms) * TURN / arms + along * 3 / 5 + std.rand.splitmix_word(field.seed, 0) % TURN +
                 if field.seed & 1 == 0 { spin } else { 4 * TURN - spin }

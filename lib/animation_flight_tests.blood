@@ -6,10 +6,28 @@ test "animation blackhole winds the letters into one cell and throws them back o
     let other = src.animate_effect(.BlackHole, 42, frames: 31)?
     assert movie.frame(10)?.grid.to_text(.Plain) != other.frame(10)?.grid.to_text(.Plain)
     assert movie.frame(19)?.grid.to_text(.Plain) == "\n\n    @\n\n\n"
-    assert movie.frame(21)?.grid.to_text(.Plain) == "\n\n  +++++\n\n\n"
+    assert movie.frame(21)?.grid.to_text(.Plain) == "\n\n   +++\n\n\n"
     assert movie.frame(29)?.grid.to_text(.Truecolour) == src.to_text(.Truecolour)
     for id in 0..movie.len() {
         assert movie.position(id, 19)? == Point { x: 4, y: 2 }
+    }
+}
+
+test "animation blackhole holds the centre across sparse and dense layouts" {
+    // Two letters at opposite corners of the largest permitted area.
+    let empty = std.text.repeat("\n", 255)
+    let gap = std.text.repeat(" ", MAX_WIDTH - 1)
+    let corners = layout("X${empty}${gap}Y", width: MAX_WIDTH)?
+    let banner = layout(std.text.repeat("X", 120), width: 120, height: 5)?
+    for frames in [30u64, 31, 32, 59, 60, 61, MAX_ANIMATION_FRAMES] {
+        let index = (605 * (frames - 1) + 999) / 1000
+        for seed in [0u64, 7, std.u64.MAX] {
+            let sparse = corners.animate_effect(.BlackHole, seed, frames: frames)?
+            assert sparse.position(0, index)? == sparse.position(1, index)?
+            let dense = banner.animate_effect(.BlackHole, seed, frames: frames)?
+            let centre = dense.position(0, index)?
+            for id in 1..dense.len() { assert dense.position(id, index)? == centre }
+        }
     }
 }
 

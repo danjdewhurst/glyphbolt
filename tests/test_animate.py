@@ -157,6 +157,12 @@ class AnimationTests(unittest.TestCase):
                     self.assertEqual(self.both(*flags, "--frames", "31", "--snapshot", short),
                                      self.both(*flags, "--frames", "1000000", "--snapshot", long))
 
+    def test_blackhole_collapse_is_visible_at_the_default_frame_count(self):
+        cmd = ("--effect", "blackhole", "--input", "benchmarks/banner.txt", "--seed", "7",
+               "--width", "40", "--height", "9", "--text-anchor", "s", "--no-colour")
+        self.assertEqual(self.both(*cmd, "--snapshot", "18").strip(), b"@")
+        self.assertEqual(self.both(*cmd, "--frames", "31", "--snapshot", "19").strip(), b"@")
+
     def test_flights_reject_blank_input_and_move_a_painted_two_column_space_intact(self):
         painted = "\x1b[45m\u3000\x1b[0m"
         for effect in GRAVITY + FORMATIONS:

@@ -109,7 +109,8 @@ Give `bouncyballs` and `bubbles` room above the text. On a single row,
 the balls bounce sideways and the bubbles sway along the line. Give
 `crumble` room below the text. In `blackhole`, letters can cover one
 another as the spiral closes. A wide glyph always moves as one unit.
-Use at least 30 frames to see the individual impacts and turns.
+Use at least 30 frames to see the individual impacts and turns. At the
+default 30 frames, the spiral meets at the centre on frame 18.
 
 ```sh
 ./gbolt animate Glyphbolt --width 15 --height 7 --text-anchor s --effect bouncyballs,bubbles \
