@@ -4,6 +4,7 @@ priv const MAX_LIST_BYTES: u64 = 262_144
 priv const MAX_BATCH_BYTES: u64 = 4 * glyphbolt.MAX_IMAGE_BYTES
 
 priv struct ImageBatch {
+    url: str = ""
     files: Vec<str> = []
     from_list: bool = false
     nul: bool = false
@@ -12,6 +13,14 @@ priv struct ImageBatch {
 }
 
 priv fn check_image_inputs(mut req: Request, input_option: bool) fails { Usage } {
+    if !req.batch.url.is_empty() {
+        if input_option || req.batch.from_list || !req.batch.files.is_empty() {
+            fail Usage { message: "Choose --url URL, local images or a list." }
+        }
+        if req.batch.layout.labels || req.batch.links || req.motion.watch || req.motion.slides_ms > 0 {
+            fail Usage { message: "Omit --labels, --links, --watch and --slideshow-ms with --url." }
+        }
+    }
     if (input_option && req.batch.from_list) || (!req.input.is_empty() && !req.batch.files.is_empty()) {
         fail Usage { message: "Choose image paths, --input FILE or --files-from LIST." }
     }

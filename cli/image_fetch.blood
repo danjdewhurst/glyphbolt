@@ -1,0 +1,56 @@
+namespace cli
+
+@derive(Copy)
+priv enum ImageFetchError { Unavailable, Transfer, Size }
+
+// A URL is never a filename or label. Reject credentials and ambiguous
+// authorities before starting the transfer. Curl validates the rest.
+priv fn image_url(value: str) -> str fails { Usage } {
+    let invalid = Usage { message: "Use --url with one HTTP or HTTPS URL up to 4096 bytes. Omit credentials and percent-encode spaces and non-ASCII text." }
+    if value.len() > 4096 { fail invalid }
+    let start = if value.len() >= 8 && std.bytes.eq_ignore_ascii_case(value, 0, 8, "https://") { 8u64 }
+                else if value.len() >= 7 && std.bytes.eq_ignore_ascii_case(value, 0, 7, "http://") { 7u64 }
+                else { fail invalid }
+    if start == value.len() || value.byte(start) is '/' | '?' | '#' | ':' { fail invalid }
+    let host = true
+    for i in start..value.len() {
+        let b = value.byte(i)
+        if b is '/' | '?' | '#' { host = false }
+        if (host && b == '@') || b <= 32 || b >= 127 || b == '\\' { fail invalid }
+    }
+    value.clone()
+}
+
+priv fn image_download(url: str, limit: u64) -> std.sys.Command {
+    let protocols = if std.bytes.eq_ignore_ascii_case(url, 0, 5, "https") { "=https" } else { "=http,https" }
+    // No shell, user curl config, inherited proxy or credentials. Ask
+    // for only the final HTTP status on stderr. Never print child output.
+    let cmd = std.sys.command("/usr/bin/curl")
+    cmd.env = .Some(["LC_ALL=C"])
+    // Let curl enforce the deadline. A Blood timeout would start it in a
+    // separate process group where a terminal interrupt cannot reach it.
+    cmd.args = [
+        "-q", "--silent", "--fail", "--globoff", "--disallow-username-in-url",
+        "--proto", protocols.clone(), "--proto-redir", protocols.clone(),
+        "--location", "--max-redirs", "3", "--connect-timeout", "5", "--max-time", "12",
+        "--max-filesize", "$limit", "--write-out", "%{stderr}%{http_code}", "--url", url.clone(),
+    ]
+    move cmd
+}
+
+priv fn fetch_image(url: str, limit: u64) -> std.bytes.Bytes
+    needs { std.sys.Process } fails { ImageFetchError } {
+    let cmd = image_download(url, limit)
+    // Enforce the byte limit again on the pipe, including chunked
+    // responses without a declared size.
+    let result = std.sys.run_bytes(cmd, limit) catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail ImageFetchError.Unavailable,
+        _ => fail ImageFetchError.Transfer,
+    }
+    if result.truncated || result.status is .Code { code: 63 } { fail ImageFetchError.Size }
+    if !(result.status is .Code { code: 0 }) || result.stderr.len() != 3 || result.stderr[0] != '2' {
+        fail ImageFetchError.Transfer
+    }
+    if result.stdout.is_empty() { fail ImageFetchError.Size }
+    std.bytes.Bytes.from_vec(move result.stdout)
+}

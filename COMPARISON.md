@@ -127,7 +127,7 @@ TOIlet can crop all four margins and apply a border. The pyfiglet option strips 
 | Raster images to ASCII | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Documented image conversion library API | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
 | Multiple input files per invocation | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
-| Fetch HTTP or HTTPS images | ✗ | ✗ | ✓ | ✓ | ✗ | ✗ |
+| Fetch HTTP or HTTPS images | ✓ | ✗ | ✓ | ✓ | ✗ | ✗ |
 | Read file lists with newline or NUL separators | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | PNG and JPEG input | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | GIF input | ✓ | ✓ | ◐ | ✓ | ✓ | ✓ |
@@ -147,6 +147,7 @@ TOIlet can crop all four margins and apply a border. The pyfiglet option strips 
 | Farbfeld input | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | DDS and ICO input | ◐ | ◐ | ✗ | ✓ | ✗ | ✗ |
 
+- Glyphbolt [fetches a single image](docs/images.md#http-and-https-input) with `--url` and the optional system curl (7.63.0 or later). The limits are 16 MiB, three redirects and twelve seconds.
 - Glyphbolt [watches a local file](docs/images.md#watch-a-file) for content changes, including replacements at the same path.
 - Glyphbolt combines the Blood 0.0.30 image and SVG packages with local decoders. The [static SVG profile](docs/images.md#static-svg) supports shapes, paths and linear gradients. Convert text to paths and flatten filters before use. See [formats and limits](docs/images.md#converting-images) and [supported image profiles](docs/images.md#supported-image-profiles).
 - Glyphbolt accepts [up to 64 local images](docs/images.md#image-batches-and-layout). Use paths or read a UTF-8 list from a regular file or stdin.

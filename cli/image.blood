@@ -1,10 +1,12 @@
 namespace cli
 
-priv fn read_image_bytes(path: str, mut bytes_left: u64) -> std.bytes.Bytes
-    needs { std.sys.Fs, std.sys.Stdio } fails { Usage, std.sys.IoError } {
+priv fn read_image_bytes(path: str, mut bytes_left: u64, url: str) -> std.bytes.Bytes
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Usage, std.sys.IoError, ImageFetchError } {
     if bytes_left == 0 { fail std.sys.io(.Invalid, path) }
     let limit = std.num.min(glyphbolt.MAX_IMAGE_BYTES, bytes_left)
-    let data = if !path.is_empty() {
+    let data = if !url.is_empty() {
+        fetch_image(url, limit)?
+    } else if !path.is_empty() {
         std.sys.Fs.read_regular_bounded(path, limit)?
     } else if std.sys.Stdio.is_tty(0) {
         fail Usage { message: "Supply an image path or pipe an image to glyphbolt image." }
@@ -19,11 +21,11 @@ priv fn read_image_bytes(path: str, mut bytes_left: u64) -> std.bytes.Bytes
 // The version-one TGA header has no signature. Try it only when the
 // filename identifies a TGA and no other format matched the data.
 priv fn read_image(path: str, auto_orient: bool, mut bytes_left: u64, mut sheet: glyphbolt.ImageSheet,
-                   graphics: GraphicsMode = .Characters)
-    -> glyphbolt.PixelImage needs { std.sys.Fs, std.sys.Stdio }
-    fails { Usage, std.sys.IoError, glyphbolt.ImageError } {
+                   graphics: GraphicsMode = .Characters, url: str = "")
+    -> glyphbolt.PixelImage needs { std.sys.Fs, std.sys.Stdio, std.sys.Process }
+    fails { Usage, std.sys.IoError, glyphbolt.ImageError, ImageFetchError } {
     if sheet.pixels_left() == 0 { fail glyphbolt.ImageError.Limit }
-    let data = read_image_bytes(path, mut bytes_left)?
+    let data = read_image_bytes(path, mut bytes_left, url)?
     decode_input_image(path, data.view_of(), auto_orient, mut sheet, graphics)?
 }
 
@@ -49,8 +51,8 @@ priv fn decode_input_image(path: str, data: [u8], auto_orient: bool, mut sheet: 
 
 priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
                       raster: Option<glyphbolt.RasterFont>, json: bool) -> u8
-    needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
-    fails { Usage, FontFailure, std.sys.IoError } {
+    needs { std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
+    fails { Usage, FontFailure, std.sys.IoError, ImageFetchError } {
     if req.formats {
         return stdout("bmp\ndds\nexr\nfarbfeld\ngif\nhdr\nico\njpeg\npgm\npng\nppm\nqoi\nsvg\ntga\ntiff\nwebp\nxwd\n", json)
     }
@@ -120,7 +122,7 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
         }
         let path = paths[i].clone()
         let index = if paths.len() > 1 { i + 1 } else { 0u64 }
-        let src = try { read_image(path, req.auto_orient, mut bytes_left, mut sheet, req.graphics)? } catch {
+        let src = try { read_image(path, req.auto_orient, mut bytes_left, mut sheet, req.graphics, req.batch.url)? } catch {
             Usage { message } => {
                 if index == 0 { fail Usage { message } }
                 report(json, "invalid_input", message, index)
@@ -153,6 +155,7 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
                 report(json, "image_limit", detail, index)
                 return 2
             },
+            _ => ?
         }
         let protocol = graphics_protocol(req.graphics, src) catch {
             ProbeError.Interrupted => return 130,
@@ -224,6 +227,7 @@ priv fn publish_image(req: Request, move text: str, json: bool, paths: [str] = [
 
 priv fn image_help() -> str {
     "Usage: glyphbolt image [OPTIONS] [--] [FILE ...]
+       gbolt image --url URL [OPTIONS]
        gbolt image --files-from LIST [--null] [OPTIONS]
        gbolt image FILE --watch [--duration-ms N] [--frames N]
        gbolt image FILE --play [--frames N] [--speed PERCENT | --fps N]
@@ -231,9 +235,9 @@ priv fn image_help() -> str {
        gbolt image FILE ... --slideshow-ms N [--loops N]
        gbolt image --formats
 
-Convert local images in order. Separate still images with one blank row.
-Supply paths, --input FILE or a list. No path or a single - reads one
-image from stdin. Use -- before paths starting with a dash.
+Convert images in order. Separate still images with one blank row.
+Supply paths, --input FILE, a list or --url URL. With no source or a single -
+read one image from stdin. Use -- before paths starting with a dash.
 Read BMP, DDS, OpenEXR, Farbfeld, GIF, Radiance HDR, ICO, JPEG, PGM, PNG,
 PPM, QOI, SVG, TGA, TIFF, WebP and XWD. Use .tga for footerless TGA.
 Default to the first frame, PNG poster, first page, largest icon or top mip.
@@ -244,6 +248,13 @@ stylesheets, DTD subsets or filters. Up to 2 MiB, 2097152 pixels and
 fewer opacity layers.
 
   --formats           List input formats built into this version, one per line.
+  --url URL           Fetch one HTTP(S) image with /usr/bin/curl 7.63.0 or
+                      later. Only this option uses the network. Quote a trusted
+                      URL up to 4096 ASCII bytes. Omit credentials. Encode
+                      spaces as %20.
+                      Up to 16 MiB, 3 redirects, 12 s total. HTTPS stays HTTPS.
+                      No list, labels, links, watch or slideshow. Use --play
+                      or --snapshot N for an animation.
   --files-from LIST   Read UTF-8 paths, one per line. Use - for a piped list.
                       Use paths relative to the working directory or absolute
                       paths. No empty entries. Write ./- for a file named -.
@@ -432,6 +443,7 @@ Examples:
   gbolt image examples/ridge.png --graphics sixel --escape-compression off
   gbolt image examples/ridge.png --colour 256 --escape-compression on
   gbolt image examples/ridge.png --width 40 --ascii --no-colour
+  gbolt image --url https://raw.githubusercontent.com/danjdewhurst/glyphbolt/main/examples/ridge.png --width 40
   gbolt image examples/flight.png --play --width 64 --frames 32 --loops 1
   gbolt image examples/flight.png --play --width 32 --frames 8 --record flight.gbr
   gbolt image examples/flight.png --snapshot 7 --width 36 --colour 256

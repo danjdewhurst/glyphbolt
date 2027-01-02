@@ -31,6 +31,21 @@ cmp "$tmp/ridge.txt" benchmarks/image.txt
 - **Sampling.** By default, each sample averages its source area with alpha weighting, using the encoded channel values. Fully transparent pixels contribute no colour. `--alpha-threshold` skips samples below a specified opacity (0–255, default 1). Zero opacity always stays blank. `--matte '#RRGGBB'` sets the background for partial opacity. It defaults to black or white with `--invert`. Set `--contrast` from 0 to 400 percent around mid-grey (default 100), then add `--brightness` from −255 to 255 (default 0).
 - **Limits.** Each image can contain up to 16 MiB of encoded data, 16,384 pixels per side and 16,777,216 pixels in total. Off-spec, truncated and excessively complex files can fail. The [grid limits](cli.md) apply to the output. Use a smaller bounding box for an extreme aspect ratio. Run `gbolt image --help` for the full command.
 
+## HTTP and HTTPS input
+
+Use `--url` for a single trusted address. Paths, list entries and standard input never trigger a download. The library accepts bytes and has no network access.
+
+```sh
+url='https://raw.githubusercontent.com/danjdewhurst/glyphbolt/main/examples/ridge.png'
+./gbolt image --url "$url" --width 80 --no-colour | cmp - benchmarks/image.txt
+```
+
+- Use a quoted HTTP or HTTPS URL of up to 4096 ASCII bytes. Percent-encode spaces and non-ASCII text. Omit credentials. Avoid secret URLs because they can appear in shell history and process listings.
+- Glyphbolt needs `/usr/bin/curl` [7.63.0 or later](https://curl.se/ch/7.63.0.html) to keep the status code separate from the image bytes. It starts curl directly with its configuration file disabled and a clean environment. It uses the system trust store. Proxy and certificate environment settings do not apply. If you need a different client, pipe its output to `gbolt image`.
+- The request allows five seconds to connect and twelve seconds in total. It follows at most three redirects. Redirects can change the host and reach local addresses. An HTTPS input can only redirect to HTTPS. Use HTTPS for private data.
+- The response must have a final 2xx status and contain 1 byte to 16 MiB. Detection uses its bytes, so a footerless TGA still needs a local filename. `--play`, `--snapshot` and `--record` use the same single download. Omit paths, `--input`, lists, labels, links, watching and slideshows.
+- With `--json-errors`, an invalid option gives `invalid_arguments` (exit 2). A missing client, transfer failure or refused redirect gives `input_error` (exit 1). Empty or oversized responses give `invalid_input` (exit 2). The normal decoding errors apply to the image itself. Diagnostics omit the URL and response.
+
 ## Playback and snapshots
 
 Use `--record FILE` with `--play` or `--slideshow-ms` to [save terminal frames](recordings.md) with their playback timing. Set `--width` and `--colour` to choose the grid and palette to keep. A recording contains the rendered glyphs, so you can replay it without decoding the images again.

@@ -115,9 +115,10 @@ priv fn image_animation_error(error: glyphbolt.ImageError, json: bool) -> u8 nee
 
 priv fn image_animation(req: Request, move options: glyphbolt.ImageOptions, mode: glyphbolt.ColourMode,
                         terminal: bool, raster: Option<glyphbolt.RasterFont>, json: bool) -> u8
-    needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } fails { Usage } {
+    needs { std.tasks.Tasks, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
+    fails { Usage, ImageFetchError } {
     let remaining = glyphbolt.MAX_IMAGE_BYTES
-    let bytes = try { read_image_bytes(req.input, mut remaining)? } catch {
+    let bytes = try { read_image_bytes(req.input, mut remaining, req.batch.url)? } catch {
         std.sys.IoError { kind: .Invalid, .. } => {
             report(json, "invalid_input", "Use a regular animation file or pipe up to 16 MiB.")
             return 2

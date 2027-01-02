@@ -50,7 +50,7 @@ priv fn check_graphics(mut req: Request, seen: Set<str>) fails { Usage } {
         if (flag == "--relative" && !req.motion.relative) || (flag == "--polite" && !req.motion.polite) { continue }
         if flag == "--threads" && req.threads == 1 { continue }
         if (flag == "--preprocess" && !req.image.preprocess) || (flag == "--effort" && req.image.effort is .Exact) { continue }
-        if flag is "--input" | "--no-orient" | "--graphics" | "--passthrough" | "--escape-compression" {
+        if flag is "--input" | "--url" | "--no-orient" | "--graphics" | "--passthrough" | "--escape-compression" {
             continue
         }
         if req.graphics is .Auto | .Probe { req.graphics = .Characters; return }
