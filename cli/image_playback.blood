@@ -80,14 +80,14 @@ priv fn image_delay_ns(raw: u64, speed: u64) -> u64 {
 }
 
 priv fn playback_limit(json: bool) -> u8 needs { std.sys.Stdio } {
-    report(json, "image_limit", "Reduce the image size or playback length. Try --loops 1 or a smaller --frames value.")
+    report(json, "image_limit", "Reduce the image size or shorten playback. For a shorter run, omit --continuous and try --frames 1 or --loops 1.")
     2
 }
 
 priv fn image_animation_error(error: glyphbolt.ImageError, json: bool) -> u8 needs { std.sys.Stdio } {
     match error {
         .Unsupported => report(json, "unsupported_image", "Use GIF, APNG or animated WebP. For a still image omit --play or --snapshot."),
-        .Invalid => report(json, "invalid_image", "The animation is malformed or truncated."),
+        .Invalid => report(json, "invalid_image", "The animation is malformed, truncated or too complex."),
         .Limit => report(json, "image_limit", "This animation exceeds a file limit. Use a shorter or smaller file."),
     }
     2

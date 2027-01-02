@@ -196,6 +196,7 @@ class ImagePlayback(ImageCommands, unittest.TestCase):
         clipped = bytearray(gif())
         clipped[-11:-7] = struct.pack("<HH", 4096, 4096)
         self.error("image_limit", "--play", "--loops", "17", *PLAIN, data=clipped)
+        self.error("invalid_image", "--play", *PLAIN, data=gif(comment=4097))
         large = gif(1023, comment=2048)
         self.error("image_limit", "--play", *PLAIN, data=large)
         self.assertEqual(self.render("--play", "--frames", "1", *PLAIN, data=large), b"#\n")
@@ -209,6 +210,14 @@ class ImagePlayback(ImageCommands, unittest.TestCase):
 
 
 class TerminalImages(PlaybackTerminal, unittest.TestCase):
+    def test_continuous_pass_budget_fails_before_entering_the_screen(self):
+        data = gif()[:19] + gif()[19:-1] * 65 + b";"
+        status, out, err = self.terminal("./gbolt", "--continuous", "--play", "--width", "4096",
+                                         "--height", "256", "--stretch", command="image", data=data)
+        self.assertEqual((status, out), (2, b""))
+        self.assertEqual(json.loads(err)["code"], "image_limit")
+        self.assertIn("omit --continuous", json.loads(err)["message"])
+
     def test_source_delays_rescale_and_restore_screen(self):
         for flags, seconds in (((), 0.20), (("--speed", "50"), 0.40), (("--fps", "20"), 0.20)):
             started = time.monotonic()
