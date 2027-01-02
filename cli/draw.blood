@@ -12,7 +12,7 @@ priv fn check_draw_options(mut req: Request, seen: Set<str>) fails { Usage } {
     }
     for flag in seen.items_view() {
         if flag is "--ascii" | "--colour" | "--repl" { continue }
-        if !req.repl && (flag is "--input" | "--output" | "--overwrite" | "--play" | "--step-ms" |
+        if !req.repl && (flag is "--input" | "--output" | "--overwrite" | "--record" | "--play" | "--step-ms" |
             "--format" | "--raster-font" | "--raster-bg" | "--plays") { continue }
         if flag is "--frames" | "--loops" | "--snapshot" | "--hold-ms" | "--alternate-screen" | "--no-newline" {
             if req.draw_timing.is_some() { continue }
@@ -31,7 +31,7 @@ priv fn check_draw_options(mut req: Request, seen: Set<str>) fails { Usage } {
         if seen.contains("--frames") && index >= req.playback.frames {
             fail Usage { message: "Use a --snapshot index less than --frames." }
         }
-    } else if !req.output.is_empty() && req.animation_format.is_none() {
+    } else if !req.output.is_empty() && !saving_frames(req) {
         fail Usage { message: "Use --snapshot with --output or redirect the frame stream." }
     }
     if !seen.contains("--frames") { req.playback.frames = 0 }
@@ -70,9 +70,9 @@ priv fn draw_playback(req: Request, input: str, opts: glyphbolt.Options, timing:
     let options = glyphbolt.DrawOptions {
         timing, ascii: opts.ascii, colour: opts.colour, loops: play.loops, frames: play.frames,
     }
-    if req.animation_format.is_some() {
+    if saving_frames(req) {
         let reader = glyphbolt.DrawingFrames.new(input, options) { info => diagnostic("$info\n") } catch { e => {
-            drawing_error(json, e, play.loops > 1)
+            drawing_error(json, e, play.loops > 1 && !play.record)
             return 2
         } }
         let count = reader.frame_count()

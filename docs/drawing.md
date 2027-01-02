@@ -27,6 +27,8 @@ printf 'rect 0 0 9 3\ntext 2 1 e Hello\nshow\nquit\n' | ./gbolt draw --repl
 
 ## Timed drawing
 
+Save a [terminal recording](recordings.md) with `--record FILE` and either `--play` or `--step-ms N`. Replay keeps the original drawing dimensions and delays.
+
 Choose one playback mode for a script. Use `--play` to choose when the canvas appears or `--step-ms N` to watch each drawing operation. Omit both for the final drawing alone. Neither mode accepts `--repl`.
 
 ```sh

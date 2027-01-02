@@ -198,6 +198,8 @@ def main():
                    ("animate", "Glyphbolt", "--width", "17", "--height", "6", "--text-anchor", "s",
                     "--frames", "9", "--seed", "7", "--no-colour", "--plugin", "examples/arc.effect",
                     "--fx-rise", "6", "--fx-drift", "4")),
+        "replay": ("Terminal recording (9 × 3, 18 frames)", ("examples/bolt.gbr",),
+                   ("replay", "examples/bolt.gbr", "--no-colour")),
         "svg-export": ("PNG to SVG (8 × 2)", ("examples/ridge.png",),
                        ("image", "examples/ridge.png", "--width", "8", "--format", "svg")),
         "gif-export": ("Timed drawing to GIF (4 frames)", ("examples/radio.draw",),

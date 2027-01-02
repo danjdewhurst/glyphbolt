@@ -359,6 +359,8 @@ choose the text, effect, dimensions and frame directly as shown above.
 
 To [save the whole animation](animation-encoding.md), run `./gbolt animate Bolt --width 8 --frames 12 --format gif --output bolt.gif`. Use `--format webp` for lossless colour and partial transparency. Add `--plays 0` for a file that loops forever.
 
+To save [all frames and their timing](recordings.md), use `--record FILE` on a finite run. This works with built-in effects and plugins. Try `./gbolt replay examples/bolt.gbr --snapshot 13 --colour rgb` to inspect one saved frame.
+
 To [export a single frame](exports.md), add `--format` to a snapshot command.
 For example, `./gbolt animate Bolt --effect expand --snapshot 15 --width 8 --format svg` writes an SVG to stdout. Omit `--no-newline` with an explicit format.
 

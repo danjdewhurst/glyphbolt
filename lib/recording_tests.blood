@@ -1,0 +1,139 @@
+namespace glyphbolt
+
+test "recording keeps complete frames, deadlines, colours and viewport margins across random seeks" {
+    let grid = layout("\x1b[38;2;127;17;239mA界e\u{301}\x1b[0m \x1b[44m \x1b[0m\n\nZ",
+                      width: 9, height: 4, text_anchor: .SE, preserve_colour: true, keep_painted_spaces: true,
+                      viewport_width: 12, viewport_height: 6, canvas_anchor: .SE)?
+    let movie = grid.animate_sequence([.Wipe, .Beams], 27, 2, frames: 7, fps: 59)?
+    let rec = Recorder.new()
+    for i in 0..movie.frame_count() {
+        let frame = movie.frame(i)?
+        rec.add(frame.grid, frame.duration_us)?
+    }
+    let clip = Recording.open(rec.finish()?)?
+    let (w, h) = clip.extent()
+    assert w == 12 && h == 6 && clip.frame_count() == 28
+    assert clip.duration_us() == 28_000_000 / 59
+    for i in [27u64, 0, 17, 8, 2, 6, 13, 1, 27] {
+        let original = movie.frame(i)?
+        let frame = clip.frame(i)?
+        assert frame.index == i && frame.duration_us == original.duration_us && frame.time_us == original.time_us
+        for mode in [ColourMode.Plain, .Ansi, .Indexed, .Truecolour] {
+            assert frame.grid.to_text(mode) == original.grid.to_text(mode)
+        }
+    }
+    assert (try clip.frame(28)) is .Err(.InvalidFrame)
+    assert (try clip.frame(std.u64.MAX)) is .Err(.InvalidFrame)
+}
+
+test "recording captures the requested palette and painted spaces without retaining escape sequences" {
+    let grid = layout("\x1b[38;2;175;224;79;41mA界 \x1b[0m", preserve_colour: true, keep_painted_spaces: true)?
+    for mode in [ColourMode.Plain, .Indexed, .Ansi, .Truecolour] {
+        let rec = Recorder.new()
+        rec.add(grid, 1000, mode, .Din99d)?
+        let clip = Recording.open(rec.finish()?)?
+        let result = clip.frame(0)?
+        assert result.grid.to_text(mode) == grid.to_text(mode, .Din99d)
+        assert result.grid.to_text(.Plain) == "A界\n"
+        if mode is .Plain { assert result.grid.to_text(.Truecolour) == "A界\n" }
+        let .Some(right) = result.grid.cell(2, 0) else { assert false; return }
+        assert right.text == "界" && right.width == 2
+    }
+}
+
+test "recording preserves the separator between regional indicators within and across runs" {
+    let movie = layout("🇦\n🇧", width: 4)?.animate(frames: 2)?
+    movie.track(1, .{ path: [.{ frame: 1, to: .{ x: 2, y: 0 } }] })?
+    let drawn = Canvas.new()
+    drawn.write(.{ x: 0, y: 0 }, .E, "🇺", .{ fg: .Indexed(1) })?
+    let next = drawn.bounds().width
+    drawn.write(.{ x: next.to_i64(), y: 0 }, .E, "🇸", .{ fg: .Indexed(2) })?
+    for grid in [movie.frame(1)?.grid, drawn.grid(false)?] {
+        assert grid.to_text(.Plain).contains("\u{200b}")
+        let rec = Recorder.new()
+        rec.add(grid, 1000)?
+        let clip = Recording.open(rec.finish()?)?
+        let replay = clip.frame(0)?
+        assert replay.grid.to_text(.Truecolour) == grid.to_text(.Truecolour)
+        assert replay.grid.to_text(.Plain) == grid.to_text(.Plain)
+    }
+}
+
+test "recording can capture wrapped text without a leading separator" {
+    let grid = layout("a \u{200b}🏽", width: 3)?
+    let rec = Recorder.new()
+    rec.add(grid, 1000)?
+    let clip = Recording.open(rec.finish()?)?
+    assert clip.frame(0)?.grid.to_text(.Plain) == "a\n🏽\n"
+}
+
+// Construct a file without using the encoder, including explicit offsets,
+// a palette index and a white RGB background.
+priv fn sample_recording(text: [u8]) -> std.bytes.Bytes {
+    let data = std.bytes.Bytes.new()
+    data.push_str("GBR1")
+    for n in [4u32, 3, 1, 60_000_000, 1, 1, 2, 1, 0x0100_00ff, 0x00ff_ffff, text.len().to_u32()] {
+        data.push_u32_le(n)
+    }
+    data.push_bytes(text)
+    move data
+}
+
+test "recording parses independent GBR1 data and rejects every truncated prefix or trailing data" {
+    let data = sample_recording("界")
+    for stop in 0..data.len() {
+        let bytes = std.bytes.Bytes.from_vec(data.view_of()[..stop].to_vec())
+        assert (try Recording.open(move bytes)) is .Err(.Invalid)
+    }
+    let clip = Recording.open(move data)?
+    let frame = clip.frame(0)?
+    assert frame.time_us == 0 && frame.duration_us == 60_000_000
+    assert frame.grid.to_text(.Truecolour) == "\n  \x1b[38;5;255;48;2;255;255;255m界\x1b[0m\n\n"
+    let extra = sample_recording("AB")
+    extra.push_byte(0)
+    assert (try Recording.open(move extra)) is .Err(.Invalid)
+}
+
+test "recording rejects unsafe content, bad counts, coordinates, colours, clocks and budgets" {
+    for text in ["", "ABC", "界x", "\t", "\n", "\r", "\0", "\x1b", "\x7f", "\u{9b}",
+                 "\u{2028}", "\u{202e}", "\u{2066}", "\u{301}", "\u{200d}", "x\u{9d}",
+                 "\u{200b}", "\u{200b}A", "A\u{200b}\u{200b}", "A\u{200b}\u{301}"] {
+        assert (try Recording.open(sample_recording(text))) is .Err(.Invalid)
+    }
+    assert (try Recording.open(sample_recording(b"\xc0\x9b"))) is .Err(.Invalid)
+    let long = "e"
+    long.push(std.text.repeat("\u{301}", 128))
+    assert (try Recording.open(sample_recording(long))) is .Err(.Limit)
+    for (at, value) in [(0u64, 1u32), (4, 0), (8, 0), (12, 0), (12, 2), (16, 999), (16, 60_000_001),
+                        (20, 4), (24, 3), (28, 4), (32, 0), (32, 3), (36, 0x0100_0100),
+                        (40, 0xffff_fffe), (44, 0xffff_ffff)] {
+        let bytes = sample_recording("AB")
+        bytes.put_u32_le(at, value)
+        assert (try Recording.open(move bytes)) is .Err(.Invalid)
+    }
+    for (at, value) in [(4u64, 4097u32), (8, 16385), (12, 65537)] {
+        let bytes = sample_recording("AB")
+        bytes.put_u32_le(at, value)
+        assert (try Recording.open(move bytes)) is .Err(.Limit)
+    }
+    let huge = sample_recording("AB")
+    huge.put_u32_le(4, 4096)
+    huge.put_u32_le(8, 256)
+    huge.put_u32_le(12, 129)
+    assert (try Recording.open(move huge)) is .Err(.Limit)
+}
+
+test "recording failed appends roll back even in the middle of a frame" {
+    let rec = Recorder.new()
+    assert (try Recorder.new().finish()) is .Err(.Invalid)
+    let grid = layout("A", width: 1)?
+    rec.add(grid, 1000)?
+    assert (try rec.add(grid, 0)) is .Err(.Invalid)
+    assert (try rec.add(layout("AB", width: 2)?, 2000)) is .Err(.Invalid)
+    let broken = Grid { columns: 1, lines: 1, rows: [Row { runs: [Run { text: "\x1b", style: .{} }] }] }
+    assert (try rec.add(broken, 1000)) is .Err(.Invalid)
+    rec.add(grid, 2000)?
+    let clip = Recording.open(rec.finish()?)?
+    assert clip.frame_count() == 2 && clip.duration_us() == 3000
+    assert clip.frame(1)?.grid.to_text(.Plain) == "A\n"
+}

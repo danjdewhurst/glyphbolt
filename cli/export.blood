@@ -38,10 +38,10 @@ priv fn check_export_options(mut req: Request) fails { Usage } {
         fail Usage { message: "--raster-font and --raster-bg require --format png or tga." }
     }
     let .Some(format) = req.format else { return }
-    if !(req.command is .Text | .Banner | .Image | .Draw | .Diagram | .Animate | .Simulate) || req.repl {
+    if !(req.command is .Text | .Banner | .Image | .Draw | .Diagram | .Animate | .Simulate | .Replay) || req.repl {
         fail Usage { message: "Use --format with text, banner, image, diagram, a drawing script or a snapshot." }
     }
-    if ((req.command is .Animate | .Simulate) && req.playback.snapshot.is_none()) || req.motion.play || req.motion.slides_ms > 0 {
+    if ((req.command is .Animate | .Simulate | .Replay) && req.playback.snapshot.is_none()) || req.motion.play || req.motion.slides_ms > 0 {
         fail Usage { message: "Use --snapshot to export one frame. Omit --play and --slideshow-ms." }
     }
     if !req.playback.newline || req.batch.links {

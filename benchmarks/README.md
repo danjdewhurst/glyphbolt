@@ -513,6 +513,29 @@ Compare peak RSS in KiB with output sent to the same destination.
 /usr/bin/time -f '%M' ./gbolt simulate drip --width 80 --height 24 --seed 7 --frames 60000 --colour rgb > /dev/null
 ```
 
+## Terminal recording v1
+
+Play the [GBR1 fixture](../examples/bolt.gbr) once without terminal delays.
+The comparison includes startup, file access, full validation, indexing,
+decoding and plain output. Compare only identical recording inputs.
+The fixture captures two original effects on a 9×3 canvas at 12 fps.
+Reproduce both the saved data and the [18 printed frames](replay.txt).
+
+```sh
+tmp=$(mktemp -d)
+./gbolt animate Glyphbolt --effect waves,beams --width 9 --height 3 --text-anchor s \
+    --frames 9 --fps 12 --seed 7 --colour rgb --record "$tmp/bolt.gbr"
+cmp "$tmp/bolt.gbr" examples/bolt.gbr
+./gbolt replay examples/bolt.gbr --no-colour | cmp - benchmarks/replay.txt
+blood bench -k bench_recording --samples 31
+```
+
+The [library benchmarks](../lib/recording_bench.blood) prepare the same
+effects on an 80×24 banner before timing. The save case encodes all 18
+grids. The open case copies and validates the buffer, builds the index and
+renders frame zero. The seek case reads frame 13 of an already open
+recording and encodes its RGB output. None of these includes host I/O.
+
 ## Animated image playback v1
 
 Render the first eight frames of the original [Flight APNG](../examples/flight.png)

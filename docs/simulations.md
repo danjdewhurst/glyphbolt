@@ -43,6 +43,8 @@ Use `--intensity N` to fix the fuel supply from 0 to 100. The default is 70. At 
 
 ## Terminal playback
 
+To save a [terminal recording](recordings.md), use `--record FILE` with a finite run. Omit `--interactive`.
+
 An ANSI terminal plays inline by default. Use `--alternate-screen` to return to the previous screen on exit. Use `--hold-ms N` for up to 60,000 extra milliseconds on the final frame. To keep playing until Ctrl+C, use `--continuous` without `--frames` or `--hold-ms`.
 
 ```sh

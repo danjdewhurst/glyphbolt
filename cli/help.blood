@@ -4,6 +4,7 @@ priv fn help_text(command: Command) -> str {
     if command is .Simulate { return simulation_help() }
     if command is .Diagram { return diagram_help() }
     if command is .Image { return image_help() }
+    if command is .Replay { return replay_help() }
     if command is .Exports {
         return "Usage: glyphbolt --export-formats
 List output names, one per line. Use image --formats for input.
@@ -65,6 +66,9 @@ Script playback (choose one mode, omit both for a single final drawing):
   --no-newline     Omit the final newline from inline or redirected output.
   --alternate-screen  Restore the previous screen on exit (default inline).
   --hold-ms N      Extra time on the final frame, 0..60000 ms (default 0).
+
+${recording_help()}
+                     Use with --play or --step-ms N.
 
 Every frame uses the same bounds. The script runs once before playback.
 Pipes and dumb terminals get unpaced frames. --alternate-screen and --hold-ms
@@ -140,6 +144,7 @@ collision. The smush mode uses the font's own rules.
                      else { "Save instead of writing to stdout. Default: create only." }
         let examples = if command is .Animate {
             "  glyphbolt animate --list-effects
+  gbolt animate Bolt --width 4 --effect waves --frames 24 --record bolt.gbr
   glyphbolt animate --plugin examples/arc.effect --help
   gbolt animate Glyphbolt --picker --effect waves --frames 31 --seed 7
   glyphbolt animate 'Hello!' --effect random --include rain,pour --seed 7
@@ -220,6 +225,7 @@ $examples
   fonts ACTION         List, inspect, preview, validate or install fonts.
   image [FILE ...]     Convert or display images, play animations or arrange a grid.
   simulate fire|drip   Play a seeded fire or dripping BLOOD banner.
+  replay FILE          Play a saved recording or --shuffle a directory.
   text [TEXT]          Wrap and position Unicode or ASCII text.
   completions SHELL    Generate bash or zsh completions for both names.
 
@@ -241,14 +247,15 @@ Exit codes: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout erro
 priv fn completions(shell: str) -> str fails { Usage } {
     let flags = "--format --raster-font --raster-bg --input --encoding --control --paragraphs --blank-lines --filter --output --overwrite --width --height --wrap --tab-width --text-anchor --canvas-anchor --viewport --ignore-terminal --ascii --colour --no-colour --preserve-colour --fg --bg --json-errors --help"
     let effects = effect_names(" ")
-    let animation = "--plays $flags --list-effects --picker --plugin --effect --include --exclude --frames --loops --fps --seed --snapshot --continuous --alternate-screen --hold-ms --no-newline --fade-background --gradient --gradient-steps --gradient-direction"
+    let replay = "--shuffle --seed --frames --fps --colour --no-colour --snapshot --no-newline --alternate-screen --hold-ms --format --raster-font --raster-bg --output --overwrite --json-errors --help"
+    let animation = "--plays $flags --record --list-effects --picker --plugin --effect --include --exclude --frames --loops --fps --seed --snapshot --continuous --alternate-screen --hold-ms --no-newline --fade-background --gradient --gradient-steps --gradient-direction"
     let banner = "$flags --font --font-entry --direction --horizontal --vertical --show-hardblank"
     let actions = "list inspect preview validate install"
     let diagrams = "--format --raster-font --raster-bg --direction --spacing-x --spacing-y --padding --coordinates --width --ignore-terminal --ascii --colour --no-colour --input --output --overwrite --json-errors --help"
-    let drawing = "--plays --format --raster-font --raster-bg --repl --input --output --overwrite --ascii --colour --no-colour --play --step-ms --loops --frames --snapshot --no-newline --alternate-screen --hold-ms --json-errors --help"
-    let images = "--plays --format --raster-font --raster-bg --formats --graphics --passthrough --escape-compression --relative --polite --threads --effort --preprocess --clear --watch --duration-ms --play --fps --frames --speed --loops --snapshot --slideshow-ms --alternate-screen --continuous --hold-ms --no-newline --no-orient --files-from --null --grid --margin --centre-x --centre-y --frame --labels --links --input --output --overwrite --viewport --canvas-anchor --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --repeat --classes --exclude --font --font-entry --glyphs --fill --palette --cell-colour --fg --quantise --threshold --alpha-threshold --matte --brightness --contrast --auto-contrast --dither --grain --intensity --seed --outline --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
-    let simulation = "--plays --format --raster-font --raster-bg --width --height --ignore-terminal --ascii --colour --no-colour --frames --fps --seed --snapshot --continuous --alternate-screen --hold-ms --no-newline --output --overwrite --json-errors --help"
-    let commands = "text banner diagram draw fonts image animate simulate completions --help --export-formats --version --json-errors"
+    let drawing = "--record --plays --format --raster-font --raster-bg --repl --input --output --overwrite --ascii --colour --no-colour --play --step-ms --loops --frames --snapshot --no-newline --alternate-screen --hold-ms --json-errors --help"
+    let images = "--plays --format --raster-font --raster-bg --formats --graphics --passthrough --escape-compression --relative --polite --threads --effort --preprocess --clear --watch --duration-ms --play --record --fps --frames --speed --loops --snapshot --slideshow-ms --alternate-screen --continuous --hold-ms --no-newline --no-orient --files-from --null --grid --margin --centre-x --centre-y --frame --labels --links --input --output --overwrite --viewport --canvas-anchor --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --repeat --classes --exclude --font --font-entry --glyphs --fill --palette --cell-colour --fg --quantise --threshold --alpha-threshold --matte --brightness --contrast --auto-contrast --dither --grain --intensity --seed --outline --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
+    let simulation = "--record --plays --format --raster-font --raster-bg --width --height --ignore-terminal --ascii --colour --no-colour --frames --fps --seed --snapshot --continuous --alternate-screen --hold-ms --no-newline --output --overwrite --json-errors --help"
+    let commands = "text banner diagram draw fonts image animate simulate replay completions --help --export-formats --version --json-errors"
     let symbols = "ascii dense blocks half braille sextants octants match"
     let classes = "ascii letters digits punctuation lines blocks"
     let filters = "rainbow metallic mirror flip crop border rotate-0 rotate-45 rotate-90 rotate-135 rotate-180 rotate-225 rotate-270 rotate-315"
@@ -256,7 +263,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
     let colours = "default black red green yellow blue magenta cyan white bright-black bright-red bright-green bright-yellow bright-blue bright-magenta bright-cyan bright-white"
     if shell == "bash" {
         return "_glyphbolt() {
-    local words='$commands' i file paths=0 diagram=0 animate=0 movie=0 cur=\"$${COMP_WORDS[COMP_CWORD]}\"
+    local words='$commands' i file kind=-f paths=0 diagram=0 animate=0 movie=0 cur=\"$${COMP_WORDS[COMP_CWORD]}\"
     COMPREPLY=()
     for ((i=1; i<COMP_CWORD; i++)); do
         case \"$${COMP_WORDS[i]}\" in
@@ -276,6 +283,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
             diagram) words='$diagrams'; diagram=1; break ;;
             draw) words='$drawing'; paths=1; movie=1; break ;;
             image) words='$images'; paths=1; movie=1; break ;;
+            replay) words='$replay'; paths=1; break ;;
             fonts) words='$actions' ;;
             preview) words='--width --sample --help --json-errors'; break ;;
             install) words='--to --help --json-errors'; break ;;
@@ -285,7 +293,8 @@ priv fn completions(shell: str) -> str fails { Usage } {
         esac
     done
     case \"$${COMP_WORDS[COMP_CWORD-1]}\" in
-        --input|--files-from|--plugin|--control|--output|--font|--raster-font|--to|install|list|inspect|validate|preview) paths=2 ;;
+        --input|--files-from|--plugin|--control|--output|--record|--font|--raster-font|--to|install|list|inspect|validate|preview) paths=2 ;;
+        --shuffle) if [[ $$cur != -* ]]; then paths=2; kind=-d; fi ;;
         --) (( paths )) || return; paths=2 ;;
         --width|--height|--spacing-x|--spacing-y|--padding|--tab-width|--viewport|--font-entry|--sample|bash|zsh) return ;;
         --effect|--include|--exclude)
@@ -327,7 +336,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
         *) if (( paths )) && [[ $$cur != -* && -n $$cur ]]; then paths=2; fi ;;
     esac
     if (( paths == 2 )); then
-        while IFS= read -r file; do COMPREPLY+=(\"$$file\"); done < <(compgen -f -- \"$$cur\")
+        while IFS= read -r file; do COMPREPLY+=(\"$$file\"); done < <(compgen \"$$kind\" -- \"$$cur\")
         return
     fi
     COMPREPLY=( $$(compgen -W \"$$words\" -- \"$$cur\") )
@@ -359,6 +368,7 @@ _glyphbolt() {
             diagram) choices=($diagrams); diagram=1; break ;;
             draw) choices=($drawing); paths=1; movie=1; break ;;
             image) choices=($images); paths=1; movie=1; break ;;
+            replay) choices=($replay); paths=1; break ;;
             fonts) choices=($actions) ;;
             preview) choices=(--width --sample --help --json-errors); break ;;
             install) choices=(--to --help --json-errors); break ;;
@@ -368,7 +378,8 @@ _glyphbolt() {
         esac
     done
     case $$words[CURRENT-1] in
-        --input|--files-from|--plugin|--control|--output|--font|--raster-font|--to|install|list|inspect|validate|preview) _files; return ;;
+        --input|--files-from|--plugin|--control|--output|--record|--font|--raster-font|--to|install|list|inspect|validate|preview) _files; return ;;
+        --shuffle) if [[ $$PREFIX != -* ]]; then _files -/; return; fi ;;
         --) if (( paths )); then _files; fi; return ;;
         --width|--height|--spacing-x|--spacing-y|--padding|--tab-width|--viewport|--font-entry|--sample|bash|zsh) return ;;
         --effect|--include|--exclude)

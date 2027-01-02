@@ -119,6 +119,9 @@ priv fn place(mut grid: Grid, mut line: Line, move cell: Cell, opts: Options) fa
         if visible > 0 || !(opts.wrap is .Word) {
             add_row(mut grid, line.letters.view_of()[..visible], opts)?
         }
+        // A separator only belongs between glyphs on the same row.
+        // Omit it when a word break dropped the preceding space.
+        if split < line.letters.len() && line.letters[split].width == 0 { split += 1 }
         if split == line.letters.len() {
             line.letters.clear()
             line.width = 0

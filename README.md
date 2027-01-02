@@ -129,6 +129,18 @@ Play six seconds of fire on a terminal. Capture one frame of the BLOOD banner at
 
 Use [`--interactive`](docs/simulations.md#terminal-playback) with fire to adjust the fuel with Up and Down. Use `--intensity 55` for a fixed setting in a script.
 
+### Save and replay terminal frames
+
+Save a [terminal recording](docs/recordings.md) to replay the same frames without the source files. Each recording includes its timing and colours. To try a shuffle, put two recordings in one directory.
+
+```sh
+tmp=$(mktemp -d)
+./gbolt animate Glyphbolt --width 32 --height 7 --text-anchor s --effect rain --seed 7 --record "$tmp/title.gbr"
+./gbolt image examples/flight.png --play --width 32 --frames 8 --record "$tmp/flight.gbr"
+./gbolt replay "$tmp/title.gbr" --snapshot 15 --colour rgb
+./gbolt replay --shuffle "$tmp" --seed 7
+```
+
 ### Save a still image
 
 Save the 80-column landscape as a 640 × 320 SVG or a banner as a transparent PNG. Use `--export-formats` for the full list of [output names](docs/exports.md).

@@ -16,7 +16,7 @@ priv fn check_simulation_options(mut req: Request, seen: Set<str>) fails { Usage
     for flag in seen.items_view() {
         if flag is "--width" | "--height" | "--ignore-terminal" | "--ascii" | "--colour" |
                    "--format" | "--raster-font" | "--raster-bg" | "--plays" |
-                   "--frames" | "--fps" | "--seed" | "--snapshot" | "--output" | "--overwrite" |
+                   "--frames" | "--fps" | "--seed" | "--snapshot" | "--record" | "--output" | "--overwrite" |
                    "--continuous" | "--alternate-screen" | "--hold-ms" | "--no-newline" { continue }
         if flag is "--intensity" | "--interactive" {
             if req.simulation.kind is .Fire { continue }
@@ -64,6 +64,9 @@ ${export_help(true)}
   --overwrite        Allow replacement of a regular output file.
   --json-errors      Write code and message as JSON on stderr.
   -h, --help         Print this help.
+
+${recording_help()}
+                     Omit --interactive when recording.
 
 Terminal playback only:
   --continuous       Keep simulating until Ctrl+C. Omit --frames and --hold-ms.

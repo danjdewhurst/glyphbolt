@@ -326,14 +326,16 @@ Glyphbolt supports layout and input colours for static text, banners and [text a
 | Set movement easing | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Sequence symbol and colour changes in scenes | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Trigger callbacks on path and scene events | ✓ | ✓ | ✗ | ✗ | ✗ |
-| Save and replay terminal frame recordings | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Shuffle a directory of recordings | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Save and replay terminal frame recordings | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Shuffle a directory of recordings | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Export animated WebP | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Animate arbitrary input text | ✓ | ✓ | ✗ | ✗ | ✗ |
 
 Glyphbolt plays [thirty-seven text effects](docs/animation.md#choosing-an-effect) inline or on the alternate screen. Use `animate --list-effects` to list them. Use `--effect random` with optional `--include` and `--exclude` lists to select one by seed. Use `--effect slide,rain --loops 2` for two complete passes on one canvas. Continuous playback and timed holds require an ANSI terminal. Redirected frames are finite and unpaced. The [Blood API](docs/animation.md#blood-library) exposes custom motion, scene keys and callbacks.
 
 Glyphbolt [exports finite playback](docs/animation-encoding.md) as GIF or lossless WebP. Each file can contain up to 2,046 frames. GIF stores delays in 10 ms ticks and WebP in 1 ms ticks. The encoder rounds cumulative frame times.
+
+Glyphbolt saves [GBR1 recordings](docs/recordings.md) of rendered text effects, simulations, timed drawings, animated images and slideshows. `replay --shuffle DIR --seed 7` plays each local `.gbr` file once in a repeatable order. A run accepts up to 64 files, 16 MiB and 65,536 frames in total. The format is specific to Glyphbolt.
 
 Glyphbolt’s [interactive picker](docs/animation.md#interactive-picker) browses the catalogue, previews playback and steps through individual frames. It needs ANSI terminal input and output. The editor accepts one plain UTF-8 line up to 1024 bytes. Use `--effect` and `--snapshot` for scripts.
 

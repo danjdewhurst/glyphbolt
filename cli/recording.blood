@@ -1,0 +1,117 @@
+namespace cli
+
+priv fn check_record_options(mut req: Request, seen: Set<str>) fails { Usage } {
+    let play: view Playback = req.playback
+    if req.command is .Image && !req.motion.play && req.motion.slides_ms == 0 {
+        fail Usage { message: "Use image --record FILE with --play or --slideshow-ms." }
+    }
+    if req.command is .Draw && req.draw_timing.is_none() {
+        fail Usage { message: "Use draw --record FILE with --play or --step-ms." }
+    }
+    if req.simulation.interactive || req.repl {
+        fail Usage { message: "Use --record with a finite run. Omit --interactive and --repl." }
+    }
+    if req.command is .Simulate && play.frames > glyphbolt.MAX_RECORDING_FRAMES {
+        fail Usage { message: "Use --frames 1..65536 when recording a simulation." }
+    }
+    if play.snapshot.is_some() || play.picker || play.list_effects || req.format.is_some() ||
+       req.animation_format.is_some() || req.plays.is_some() || seen.contains("--output") {
+        fail Usage { message: "Save a finite animation with --record FILE alone. Omit --output, --format, --plays, --snapshot, --picker and --list-effects." }
+    }
+    if play.continuous || play.alternate || play.hold_ms.is_some() || !play.newline {
+        fail Usage { message: "Omit --continuous, --alternate-screen, --hold-ms and --no-newline with --record." }
+    }
+    if req.motion.relative || req.motion.clear || req.motion.polite || req.motion.watch || seen.contains("--links") {
+        fail Usage { message: "Omit --watch, --links, --relative on, --clear and --polite with --record." }
+    }
+    if req.auto_colour {
+        req.options.colour = .Truecolour
+        req.auto_colour = false
+    }
+}
+
+priv fn check_replay_options(mut req: Request, seen: Set<str>) fails { Usage } {
+    for key in seen.items_view() {
+        if key is "--shuffle" | "--seed" | "--frames" | "--fps" | "--snapshot" | "--colour" |
+                  "--alternate-screen" | "--hold-ms" | "--no-newline" | "--format" | "--output" |
+                  "--overwrite" | "--raster-font" | "--raster-bg" { continue }
+        fail Usage { message: "Unsupported replay option. See glyphbolt replay --help." }
+    }
+    let play: view Playback = req.playback
+    if !play.shuffle && seen.contains("--seed") { fail Usage { message: "Use --seed with replay --shuffle DIR." } }
+    if play.snapshot is .Some(index) {
+        if play.alternate || play.hold_ms.is_some() || seen.contains("--frames") || seen.contains("--fps") {
+            fail Usage { message: "Omit --frames, --fps, --alternate-screen and --hold-ms with replay --snapshot." }
+        }
+        if index >= glyphbolt.MAX_RECORDING_FRAMES { fail Usage { message: "Use a frame index from 0 to 65535." } }
+    } else if !req.output.is_empty() { fail Usage { message: "Use replay --snapshot N with --output FILE." } }
+    if play.frames > glyphbolt.MAX_RECORDING_FRAMES { fail Usage { message: "Use replay --frames 1..65536." } }
+    if req.overwrite && req.output.is_empty() { fail Usage { message: "--overwrite requires --output FILE." } }
+    let path = (req.operand ?? "").clone()
+    if path.is_empty() || path == "-" || path.len() > 4096 {
+        fail Usage { message: "Supply one recording path or --shuffle DIR of up to 4096 bytes. Use ./- for a file named -." }
+    }
+    req.input = move path
+    if !seen.contains("--fps") { req.playback.fps = 0 }
+    if !seen.contains("--frames") { req.playback.frames = glyphbolt.MAX_RECORDING_FRAMES }
+}
+
+priv fn recording_error(error: glyphbolt.RecordingError, json: bool) -> u8 needs { std.sys.Stdio } {
+    let code = match error {
+        .Invalid => "invalid_recording", .InvalidFrame => "invalid_arguments", .Limit => "recording_limit",
+    }
+    report(json, code, error.message())
+    2
+}
+
+priv fn recording_help() -> str {
+    "  --record FILE      Save grid frames and timing for glyphbolt replay.
+                     No playback or stdout. Defaults to RGB and ignores
+                     terminal size. Use --overwrite to replace a file.
+                     Omit --output, --snapshot, --format, --no-newline
+                     and terminal playback options. Up to 65536 frames,
+                     65536 runs per frame and 16 MiB per recording."
+}
+
+priv fn replay_help() -> str {
+    "Usage: glyphbolt replay [OPTIONS] [--] FILE
+       gbolt replay --shuffle [--seed N] [OPTIONS] [--] DIR
+
+Play a saved GBR1 recording once. Supply one local path of 1..4096 bytes.
+No stdin or final symlinks. A pipe or TERM=dumb gets plain, unpaced
+frames by default, with no cursor controls or file separators.
+
+  --shuffle          Play all .gbr files in one directory once, no recursion.
+                     Sort names by UTF-8 bytes before shuffling. Require
+                     regular files and names up to 255 bytes without
+                     controls or backslashes. Up to 256 directory entries
+                     and 64 recordings.
+  --seed N           Unsigned 64-bit shuffle seed (default 0).
+  --frames N         Stop after 1..65536 frames across all files (default all).
+  --fps N            Override recorded timing with 1..1000 frames/s.
+  --colour MODE      auto (default), none, 16, 256 or rgb. Cannot restore
+                     colours discarded when recording.
+  --no-colour        Same as --colour none.
+  --no-newline       Omit the final newline from inline or redirected output.
+  --alternate-screen Restore the previous screen on exit (default inline).
+  --hold-ms N        Hold the last frame 0..60000 extra ms (default 0).
+                     Both options require playback on an ANSI terminal.
+  --snapshot N       Select one frame across all files, starting at zero.
+                     Omit --frames, --fps, --alternate-screen and --hold-ms.
+  --output FILE      Save a snapshot. Default: write to stdout.
+  --overwrite        Allow replacement of a different regular file.
+${export_help()}
+  --json-errors      Write code and message as JSON on stderr (default text).
+  -h, --help         Print this help.
+
+All selected files are checked before output, even for a snapshot.
+Limits: 16 MiB, 65536 frames and 134217728 cells across all recordings.
+Each frame: 4096 columns, 16384 rows, 1048576 cells and 65536 runs.
+Exit: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout error.
+
+Examples:
+  gbolt animate Bolt --width 4 --effect waves --frames 24 --record bolt.gbr
+  glyphbolt replay bolt.gbr --snapshot 12 --colour rgb
+  gbolt replay --shuffle examples --seed 7 --frames 12
+"
+}

@@ -72,6 +72,7 @@ class RenderTests(unittest.TestCase):
         self.assertLessEqual(max(map(len, split.splitlines())), 38)
         self.assertNotIn(b" \n", split)
         self.assertEqual(self.both("text", "--width", "3", "ab cd"), b"ab\ncd\n")
+        self.assertEqual(self.both("text", "--width", "3", "a \u200b🏽"), "a\n🏽\n".encode())
         self.assertEqual(self.both("text", "--width", "4", "--wrap", "char", "ab cd"), b"ab c\nd\n")
         self.assertEqual(self.both("text", "--", "--json-errors"), b"--json-errors\n")
         self.assertEqual(self.both("text", "--ascii", "a界é"), b"a??\n")
@@ -381,6 +382,9 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions image --duration-ms) != *"--"* ]] || exit 54
             [[ $(suggestions diagram) == *" --coordinates "* ]] || exit 23
             [[ $(suggestions animate) == *" --snapshot "* && $(suggestions animate) == *" --plugin "* ]] || exit 27
+            [[ $(suggestions --json-errors) == *" replay "* ]] || exit 34
+            [[ $(suggestions replay) == *" --shuffle "* && $(suggestions replay) == *" --snapshot "* ]] || exit 35
+            [[ $(suggestions animate) == *" --record "* && $(suggestions image) == *" --record "* ]] || exit 36
             [[ $(suggestions animate --effect) == *" slide "* ]] || exit 28
             [[ $(suggestions animate --colour) == *" 16 "* ]] || exit 29
             [[ $(suggestions animate --gradient-direction) == *" diagonal "* ]] || exit 30
@@ -398,13 +402,22 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions image --dither) == *" diffusion "* ]] || exit 19
             [[ $(suggestions image --grid) != *"--"* ]] || exit 27
             [[ $(suggestions image --margin) != *"--"* ]] || exit 28
+            COMP_WORDS=(gbolt replay --shuffle exam); COMP_CWORD=3
+            _glyphbolt
+            [[ " ${COMPREPLY[*]} " == *" examples "* ]] || exit 38
+            COMP_WORDS=(gbolt replay --shuffle examples/bo); COMP_CWORD=3
+            _glyphbolt
+            [[ " ${COMPREPLY[*]} " != *" examples/bolt.gbr "* ]] || exit 39
+            COMP_WORDS=(gbolt animate --record examples/bo); COMP_CWORD=3
+            _glyphbolt
+            [[ " ${COMPREPLY[*]} " == *" examples/bolt.gbr "* ]] || exit 37
             COMP_WORDS=(gbolt animate --plugin examples/ar); COMP_CWORD=3
             _glyphbolt
             [[ " ${COMPREPLY[*]} " == *" examples/arc.effect "* ]] || exit 33
             COMP_WORDS=(gbolt image --files-from examples/ri); COMP_CWORD=3
             _glyphbolt
             [[ " ${COMPREPLY[*]} " == *" examples/ridge.png "* ]] || exit 29
-            for command in image draw; do
+            for command in image draw replay; do
                 COMP_WORDS=(gbolt "$command" examples/ri); COMP_CWORD=2
                 _glyphbolt
                 [[ " ${COMPREPLY[*]} " == *" examples/ridge.png "* ]] || exit 18
@@ -452,6 +465,9 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions image --duration-ms) != *"--"* ]] || exit 54
                 [[ $(suggestions diagram) == *" --coordinates "* ]] || exit 21
                 [[ $(suggestions animate) == *" --snapshot "* && $(suggestions animate) == *" --plugin "* ]] || exit 27
+                [[ $(suggestions --json-errors) == *" replay "* ]] || exit 34
+                [[ $(suggestions replay) == *" --shuffle "* && $(suggestions replay) == *" --snapshot "* ]] || exit 35
+                [[ $(suggestions animate) == *" --record "* && $(suggestions image) == *" --record "* ]] || exit 36
                 [[ $(suggestions animate --effect) == *" slide "* ]] || exit 28
                 [[ $(suggestions animate --colour) == *" 16 "* ]] || exit 29
                 [[ $(suggestions animate --gradient-direction) == *" diagonal "* ]] || exit 30
@@ -469,12 +485,16 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions image --dither) == *" noise "* ]] || exit 17
                 [[ $(suggestions image --grid) != *"--"* ]] || exit 25
                 [[ $(suggestions image --margin) != *"--"* ]] || exit 26
-                _files() { print -r -- "files $PREFIX" }
+                _files() { print -r -- "files $PREFIX$1" }
+                words=(gbolt replay --shuffle exam); CURRENT=4; PREFIX=exam
+                [[ $(_glyphbolt) == "files exam-/" ]] || exit 38
+                words=(gbolt animate --record examples/bo); CURRENT=4; PREFIX=examples/bo
+                [[ $(_glyphbolt) == "files examples/bo" ]] || exit 37
                 words=(gbolt animate --plugin examples/ar); CURRENT=4; PREFIX=examples/ar
                 [[ $(_glyphbolt) == "files examples/ar" ]] || exit 33
                 words=(gbolt image --files-from examples/ri); CURRENT=4; PREFIX=examples/ri
                 [[ $(_glyphbolt) == "files examples/ri" ]] || exit 27
-                for command in image draw; do
+                for command in image draw replay; do
                     words=(gbolt "$command" examples/ri); CURRENT=3; PREFIX=examples/ri
                     [[ $(_glyphbolt) == "files examples/ri" ]] || exit 16
                 done

@@ -1,0 +1,159 @@
+namespace cli
+
+priv struct Playlist {
+    clips: Vec<glyphbolt.Recording> = []
+    sources: Vec<str> = []
+    remaining: u64 = glyphbolt.MAX_RECORDING_BYTES
+    frames: u64 = 0
+    cells: u64 = 0
+}
+
+@derive(Copy)
+priv enum PlaylistError { Empty, FileType, Name }
+
+// Stream directory entries rather than allocating an unbounded listing.
+// Keep the directory descriptor open for every lookup. Never interpret a
+// member as an option or include untrusted names in diagnostics.
+priv fn recording_names(dir: std.os.DirFd) -> Vec<str> needs { std.os.Libc }
+    fails { std.os.Errno, PlaylistError, glyphbolt.RecordingError } {
+    let cursor = std.os.DirCursor.new()
+    let buf = std.bytes.Bytes.new()
+    let names: Vec<str> = []
+    let entries = 0u64
+    while true {
+        let .Some(entry) = cursor.next(dir, mut buf, 16_384)? else { break }
+        entries += 1
+        if entries > 256 { fail glyphbolt.RecordingError.Limit }
+        let raw = buf.view_of()[entry.name_off..entry.name_off + entry.name_len]
+        if raw.len() < 4 || !raw[raw.len() - 4..].eq(b".gbr") { continue }
+        if names.len() == 64 { fail glyphbolt.RecordingError.Limit }
+        let name = std.text.from_utf8_slice(raw) ?? fail .Name
+        if name.len() > 255 || name.contains("/") || name.contains("\\") || std.text.escape_term_hazards(name) != name {
+            fail .Name
+        }
+        names.push(move name)
+    }
+    if names.is_empty() { fail .Empty }
+    names.sort()
+    move names
+}
+
+priv fn recording_file(meta: std.sys.Stat, remaining: u64) fails { PlaylistError, glyphbolt.RecordingError } {
+    if !(meta.kind is .File) { fail .FileType }
+    if meta.len > remaining { fail glyphbolt.RecordingError.Limit }
+}
+
+priv fn add_recording(mut list: Playlist, move bytes: std.bytes.Bytes) fails { glyphbolt.RecordingError } {
+    list.remaining -= bytes.len()
+    let clip = glyphbolt.Recording.open(move bytes)?
+    let (cols, rows) = clip.extent()
+    list.frames += clip.frame_count()
+    list.cells += cols * rows * clip.frame_count()
+    if list.frames > glyphbolt.MAX_RECORDING_FRAMES || list.cells > MAX_PLAYBACK_WORK { fail .Limit }
+    list.clips.push(move clip)
+}
+
+priv fn read_recordings(req: Request) -> Playlist needs { std.sys.Fs, std.os.Libc }
+    fails { std.sys.IoError, std.os.Errno, PlaylistError, glyphbolt.RecordingError } {
+    let list = Playlist {}
+    if !req.playback.shuffle {
+        recording_file(std.sys.Fs.lstat(req.input)?, list.remaining)?
+        let data = std.sys.Fs.read_regular_bounded_nofollow(req.input, list.remaining)?
+        add_recording(mut list, move data)?
+        return move list
+    }
+    // A trailing slash or '/.' would make the last link an intermediate
+    // component and bypass O_NOFOLLOW on the chosen directory.
+    let end = req.input.len()
+    while end > 1 && (req.input.byte(end - 1) == '/' || req.input[..end].ends_with("/.")) { end -= 1 }
+    let path = req.input[..end].clone()
+    if !(std.sys.Fs.lstat(path)?.kind is .Dir) { fail .FileType }
+    let dir = std.os.DirFd.open_dir_nofollow(path)?
+    defer dir.close_quiet()
+    let names = recording_names(dir)?
+    let flags = std.os.O_RDONLY | std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
+    for name in names {
+        let meta = std.sys.stat_meta(dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?)
+        recording_file(meta, list.remaining)?
+        let fd = dir.open_at_bytes(name, flags, 0)?
+        defer std.os.close_quiet(move fd)
+        let bytes = std.sys.Fs.read_regular_bounded_fd(fd, list.remaining)?
+        add_recording(mut list, move bytes)?
+        list.sources.push(std.path.join(path, name))
+    }
+    let random = std.rand.seeded(req.seed)
+    random.shuffle(mut list.clips)
+    move list
+}
+
+priv fn replay_command(req: Request, mode: glyphbolt.ColourMode, terminal: bool,
+                       raster: Option<glyphbolt.RasterFont>, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, std.os.ExitCleanup, std.sys.Clock } {
+    let list = read_recordings(req) catch {
+        glyphbolt.RecordingError.Limit => return recording_error(.Limit, json),
+        glyphbolt.RecordingError.Invalid | glyphbolt.RecordingError.InvalidFrame => return recording_error(.Invalid, json),
+        PlaylistError.Empty => {
+            report(json, "invalid_input", "Choose a directory containing at least one .gbr file.")
+            return 2
+        },
+        PlaylistError.Name => {
+            report(json, "invalid_input", "Use UTF-8 .gbr filenames up to 255 bytes without controls or path separators.")
+            return 2
+        },
+        PlaylistError.FileType | std.sys.IoError { kind: .Invalid | .IsDir, .. } => {
+            report(json, "invalid_input", "Use regular recording files and a local directory without final symlinks.")
+            return 2
+        },
+        _ => {
+            report(json, "input_error", "Cannot read the recording or directory. Check the path and permissions.")
+            return 1
+        },
+    }
+    let play: view Playback = req.playback
+    if play.snapshot is .Some(index) {
+        let local = index
+        for clip in list.clips {
+            if local < clip.frame_count() {
+                let frame = clip.frame(local) catch { e => return recording_error(e, json) }
+                if req.format.is_some() { return publish_grid(req, frame.grid, mode, raster, json, list.sources) }
+                return publish(req, frame_text(frame.grid, mode, play.newline), json, list.sources)
+            }
+            local -= clip.frame_count()
+        }
+        return recording_error(.InvalidFrame, json)
+    }
+    play_recordings(list, play, mode, terminal, json)
+}
+
+priv fn play_recordings(list: Playlist, play: Playback, mode: glyphbolt.ColourMode, terminal: bool, json: bool)
+    -> u8 needs { std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } {
+    let count = std.num.min(list.frames, play.frames)
+    let writer = frame_writer(play, mode, terminal)
+    if terminal {
+        let remaining = count
+        for clip in list.clips {
+            let (cols, rows) = clip.extent()
+            if !fits_terminal(cols, rows) { return end_playback(writer, .TooSmall, json) }
+            if remaining <= clip.frame_count() { break }
+            remaining -= clip.frame_count()
+        }
+    }
+    let shown = 0u64
+    let start = 0u64
+    for clip in list.clips {
+        let (cols, rows) = clip.extent()
+        for i in 0..clip.frame_count() {
+            let frame = clip.frame(i) catch { e => {
+                let closed = end_playback(writer, .Done, json)
+                if closed != 0 { return closed }
+                return recording_error(e, json)
+            } }
+            shown += 1
+            let end = if play.fps == 0 { start + frame.duration_us } else { shown * 1_000_000 / play.fps }
+            let result = write_frame(mut writer, frame.grid.to_text(mode), cols, rows, start, end - start, shown == count)
+            if !(result is .Done) || shown == count { return end_playback(writer, result, json) }
+            start = end
+        }
+    }
+    end_playback(writer, .Done, json)
+}

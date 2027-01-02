@@ -5,6 +5,8 @@ priv struct Playback {
     loops: u64 = 0
     list_effects: bool = false
     picker: bool = false
+    record: bool = false
+    shuffle: bool = false
     plugin_file: str = ""
     overrides: Vec<glyphbolt.EffectOverride> = []
     plugin: Option<glyphbolt.EffectPlugin> = .None
@@ -108,7 +110,7 @@ priv fn check_playback_options(req: Request, seen: Set<str>) fails { Usage } {
         if play.continuous || play.alternate || play.hold_ms.is_some() {
             fail Usage { message: "Omit --continuous, --alternate-screen and --hold-ms with --snapshot." }
         }
-    } else if !req.output.is_empty() && req.animation_format.is_none() {
+    } else if !req.output.is_empty() && !saving_frames(req) {
         fail Usage { message: "Use --snapshot with --output or redirect the frame stream." }
     }
     if play.continuous && (seen.contains("--frames") || play.loops > 0 || play.hold_ms.is_some()) {
@@ -150,6 +152,9 @@ priv fn check_animation_options(mut req: Request, seen: Set<str>) fails { Usage 
     let total = req.playback.frames * std.num.max(1, req.playback.effects.len()) * req.playback.loops
     if req.animation_format.is_some() && total > glyphbolt.MAX_ENCODED_FRAMES {
         fail Usage { message: "Use at most 2046 frames across all effects and loops for GIF or WebP." }
+    }
+    if req.playback.record && total > glyphbolt.MAX_RECORDING_FRAMES {
+        fail Usage { message: "Use at most 65536 frames across recorded effects and loops." }
     }
     if total > glyphbolt.MAX_ANIMATION_FRAMES {
         fail Usage { message: "Use at most 1000000 frames across all effects and loops." }
@@ -193,6 +198,7 @@ One frame shows the finished text. Use --output with --snapshot or --format gif 
                      At most 1000000 frames across all effects and loops.
   --fps N            Frames per second, 1..1000 (default 30).
   --seed N           Unsigned 64-bit seed (default 0).
+${recording_help()}
   --snapshot N       Print frame N of the full run, counting from zero.
   --no-newline       Omit the last newline from inline or redirected output.
   --fade-background HEX  Fade against #RRGGBB (default #000000).

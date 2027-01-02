@@ -25,6 +25,7 @@ test "animation redraw accounts for blank rows and exact-fit cells" {
     let body = "\x1b[2KABCD\n\r\x1b[2K\n\r\x1b[2K界\n\r\x1b[2K"
     assert redraw(grid.to_text(.Plain), 0) == "\r$body"
     assert redraw(grid.to_text(.Plain), 3) == "\r\x1b[3A$body"
+    assert redraw("X\n", 2) == "\r\x1b[2A\x1b[2K\n\r\x1b[2K\n\r\x1b[2K\r\x1b[2AX"
     assert frame_text(grid, .Plain, false) == "ABCD\n\n界\n"
 }
 

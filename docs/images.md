@@ -33,6 +33,8 @@ cmp "$tmp/ridge.txt" benchmarks/image.txt
 
 ## Playback and snapshots
 
+Use `--record FILE` with `--play` or `--slideshow-ms` to [save terminal frames](recordings.md) with their playback timing. Set `--width` and `--colour` to choose the grid and palette to keep. A recording contains the rendered glyphs, so you can replay it without decoding the images again.
+
 Use `--play` for a single GIF, APNG or animated WebP. The default is still output. Use `--snapshot N` to save or print a composited frame. Frame numbers start at zero and cover one pass. An APNG can have a separate poster, so the default image can differ from snapshot zero.
 
 ```sh

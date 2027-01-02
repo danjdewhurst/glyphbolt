@@ -27,6 +27,11 @@ priv fn check_movie_options(req: Request, format: glyphbolt.AnimationFormat) fai
     }
 }
 
+// Recording and raster export consume the same finite stream of grids.
+priv fn saving_frames(req: Request) -> bool {
+    req.playback.record || req.animation_format.is_some()
+}
+
 priv struct FileFrame { grid: glyphbolt.Grid, delay_ns: u64 }
 
 priv fn fixed_delay(index: u64, fps: u64) -> u64 {
@@ -49,6 +54,22 @@ priv fn encode_error(error: glyphbolt.AnimationEncodeError, json: bool) -> u8 ne
 priv fn publish_movie(req: Request, count: u64, mode: glyphbolt.ColourMode,
                       raster: Option<glyphbolt.RasterFont>, json: bool, images: [str],
                       next: |u64| -> Option<FileFrame>) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+    if req.playback.record {
+        if count > glyphbolt.MAX_RECORDING_FRAMES { return recording_error(.Limit, json) }
+        let rec = glyphbolt.Recorder.new()
+        let elapsed = 0u64
+        for index in 0..count {
+            let .Some(frame) = next(index) else { return 2 }
+            // Round cumulative times so fractional rates do not drift.
+            let start = elapsed / 1000
+            elapsed += frame.delay_ns
+            rec.add(frame.grid, elapsed / 1000 - start, mode, req.quantisation) catch { e =>
+                return recording_error(e, json)
+            }
+        }
+        let bytes = rec.finish() catch { e => return recording_error(e, json) }
+        return publish(req, bytes.view_of(), json, images)
+    }
     let .Some(format) = req.animation_format else { return encode_error(.UnsupportedFormat, json) }
     if count > glyphbolt.MAX_ENCODED_FRAMES { return encode_error(.FrameLimit, json) }
     let encoder = glyphbolt.AnimationEncoder.new(format, req.plays ?? 1) catch { e => return encode_error(e, json) }
