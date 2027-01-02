@@ -21,7 +21,8 @@ priv fn overlap(span: SampleSpan, i: u64, size: u64) -> u64 {
 @derive(Copy)
 priv struct Coverage { r: u64 = 0, g: u64 = 0, b: u64 = 0, a: u64 = 0 }
 
-@inline
+// Keep this inner loop inlined for both area and preview sampling.
+@inline(always)
 priv fn add_pixel(mut sum: Coverage, rgba: [u8], at: u64, weight: u64) {
     let alpha = rgba[at + 3].to_u64() * weight
     sum.r += rgba[at].to_u64() * alpha
