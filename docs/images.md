@@ -31,6 +31,8 @@ cmp "$tmp/ridge.txt" benchmarks/image.txt
 - **Sampling.** By default, each sample averages its source area with alpha weighting, using the encoded channel values. Fully transparent pixels contribute no colour. `--alpha-threshold` skips samples below a specified opacity (0–255, default 1). Zero opacity always stays blank. `--matte '#RRGGBB'` sets the background for partial opacity. It defaults to black or white with `--invert`. Set `--contrast` from 0 to 400 percent around mid-grey (default 100), then add `--brightness` from −255 to 255 (default 0).
 - **Limits.** Each image can contain up to 16 MiB of encoded data, 16,384 pixels per side and 16,777,216 pixels in total. Off-spec, truncated and excessively complex files can fail. The [grid limits](cli.md) apply to the output. Use a smaller bounding box for an extreme aspect ratio. Run `gbolt image --help` for the full command.
 
+Blood callers can [read GIF, APNG and WebP animations](image-animation.md) one composited frame at a time.
+
 ## Image batches and layout
 
 Supply local files in display order. Glyphbolt separates images with one blank row. Add `--grid N` to arrange them in up to N columns, running left to right and then down.

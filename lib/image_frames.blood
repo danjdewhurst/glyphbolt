@@ -1,0 +1,111 @@
+namespace glyphbolt
+
+@derive(Copy, Eq)
+priv enum FrameDisposal { Keep, Background, Previous }
+
+// Only the byte ranges and presentation metadata persist per frame.
+// Dimensions and offsets were checked before adding this entry.
+@derive(Copy)
+priv struct AnimationPatch {
+    x: u64
+    y: u64
+    w: u64
+    h: u64
+    start: u64 = 0
+    end: u64 = 0
+    delay_ns: u64
+    disposal: FrameDisposal
+    over: bool
+}
+
+priv struct AnimationPatches {
+    frames: Vec<AnimationPatch> = []
+    palette: Vec<u8> = []
+    encoded: Vec<u8> = []
+    decoded: Vec<u8> = []
+    saved: Vec<u8> = []
+}
+
+// Apply disposal just before drawing the next frame. A caller can keep
+// reading the displayed canvas until it asks for another one.
+priv fn dispose_patch(mut canvas: PixelImage, patch: AnimationPatch, saved: [u8]) {
+    if patch.disposal is .Keep { return }
+    let row = patch.w * 4
+    for y in 0..patch.h {
+        let at = ((patch.y + y) * canvas.width + patch.x) * 4
+        if patch.disposal is .Previous {
+            canvas.rgba.copy_from_slice(at, saved, y * row, row)
+        } else {
+            for x in 0..patch.w { canvas.rgba.put_u32_le(at + x * 4, 0) }
+        }
+    }
+}
+
+// Source-over in straight RGBA. Keep the common denominator until the
+// final rounding, including when both input pixels are partly transparent.
+priv fn blend_row(mut dst: [u8], src: [u8]) {
+    for i in 0..src.len() / 4 {
+        let at = i * 4
+        let alpha = src[at + 3].to_u32()
+        if alpha == 0 { continue }
+        let behind = dst[at + 3].to_u32()
+        if alpha == 255 || behind == 0 {
+            std.bytes.store_u32_le_slice(mut dst, at, std.bytes.load_u32_le(src, at))
+            continue
+        }
+        let front = alpha * 255
+        let back = behind * (255 - alpha)
+        let total = front + back
+        for channel in at..at + 3 {
+            let weighted = src[channel].to_u32() * front + dst[channel].to_u32() * back
+            dst[channel] = ((weighted + total / 2) / total).to_u8()
+        }
+        dst[at + 3] = ((total + 127) / 255).to_u8()
+    }
+}
+
+priv fn apply_patch(mut canvas: PixelImage, patch: AnimationPatch, pixels: [u8], mut saved: Vec<u8>,
+                    format: AnimationFormat, previous: Option<AnimationPatch>) {
+    if previous is .Some(rect) { dispose_patch(mut canvas, rect, saved) }
+    else { canvas.rgba.resize_u8(canvas.width * canvas.height * 4, 0) }
+
+    let row = patch.w * 4
+    saved.clear()
+    if patch.disposal is .Previous { saved.reserve_u8(row * patch.h) }
+    for y in 0..patch.h {
+        let at = ((patch.y + y) * canvas.width + patch.x) * 4
+        if patch.disposal is .Previous { saved.push_bytes(canvas.rgba[at..at + row]) }
+        if !patch.over {
+            canvas.rgba.copy_from_slice(at, pixels, y * row, row)
+        } else if format is .Webp {
+            blend_webp_row(mut canvas.rgba[at..at + row], pixels[y * row..(y + 1) * row],
+                           patch.x, patch.y + y, previous)
+        } else {
+            blend_row(mut canvas.rgba[at..at + row], pixels[y * row..(y + 1) * row])
+        }
+    }
+}
+
+priv fn decode_patch(encoded: [u8], patch: AnimationPatch, mut rgba: Vec<u8>) fails { ImageError } {
+    rgba.clear()
+    let caps = image.Caps { max_pixels: patch.w * patch.h, max_chunks: MAX_IMAGE_CHUNKS }
+    let head = image.decode_into(encoded, caps, mut rgba) catch { e => fail image_error(e) }
+    if head.w.to_u64() != patch.w || head.h.to_u64() != patch.h ||
+       rgba.len() != patch.w * patch.h * 4 { fail .Invalid }
+}
+
+priv fn draw_animation_patch(data: [u8], format: AnimationFormat, mut patches: AnimationPatches,
+                            index: u64, mut canvas: PixelImage) fails { ImageError } {
+    let patch = patches.frames[index]
+    patches.encoded.clear()
+    if format is .Apng { write_png_frame(data, patches.palette, patch, mut patches.encoded) }
+    else { write_webp_frame(data, patch, mut patches.encoded) }
+    // Replacing the whole canvas makes the preceding disposal irrelevant,
+    // unless this frame itself needs to restore the previous pixels.
+    if !patch.over && patch.w == canvas.width && patch.h == canvas.height && patch.disposal != .Previous {
+        return decode_patch(patches.encoded, patch, mut canvas.rgba)?
+    }
+    decode_patch(patches.encoded, patch, mut patches.decoded)?
+    let previous: Option<AnimationPatch> = if index == 0 { .None } else { .Some(patches.frames[index - 1]) }
+    apply_patch(mut canvas, patch, patches.decoded, mut patches.saved, format, previous)
+}

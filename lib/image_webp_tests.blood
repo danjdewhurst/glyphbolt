@@ -1,0 +1,104 @@
+namespace glyphbolt
+
+priv fn animation_webp() -> Vec<u8> fails { image.Error } {
+    let data = webp_test_header(5, 1, 2)
+    let first = image.webp_encode(image.Image { w: 5, h: 1, pixels: [
+        255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 255, 128, 255, 0, 0, 255, 255, 0, 0, 255,
+    ] })?
+    webp_test_frame(mut data, 0, 0, 5, 1, 12, 2, first[12..])
+    let green = image.webp_encode(image.Image { w: 2, h: 1, pixels: [0, 255, 0, 128, 0, 255, 0, 128] })?
+    webp_test_frame(mut data, 2, 0, 2, 1, 40, 0, green[12..])
+    let clear = image.webp_encode(image.Image { w: 1, h: 1, pixels: [20, 10, 5, 0] })?
+    webp_test_frame(mut data, 0, 0, 1, 1, 0x123456, 3, clear[12..])
+    let blue = image.webp_encode(image.Image { w: 1, h: 1, pixels: [0, 0, 255, 255] })?
+    webp_test_frame(mut data, 4, 0, 1, 1, 0, 2, blue[12..])
+    move data
+}
+
+test "WebP animation reads VP8L, half-unit offsets, explicit source, alpha over and disposal" {
+    let data = animation_webp()?
+    let reader = open_animation(data)?
+    let info = reader.info()
+    assert info.format is .Webp && info.width == 5 && info.height == 1
+    assert info.frame_count == 4 && info.loop_count == .Some(2) && info.plays() == 2
+    let .Some(first) = reader.next()? else { assert false; return }
+    assert first.delay_ms == 12 && first.pixels.rgba.view_of().eq(decode_image(data)?.rgba.view_of())
+    let .Some(second) = reader.next()? else { assert false; return }
+    assert second.delay_ms == 40
+    assert second.pixels.rgba[8..16].eq(b"\x00\xa9\x54\xc0\x7e\x7f\x00\xff")
+    let .Some(third) = reader.next()? else { assert false; return }
+    assert third.delay_ms == 0x123456 && third.delay_ns == 0x123456 * 1_000_000
+    assert third.pixels.rgba[..4].eq(b"\x14\x0a\x05\x00")
+    let .Some(last) = reader.next()? else { assert false; return }
+    assert last.delay_ms == 0 && last.pixels.rgba[..4].eq(b"\x00\x00\x00\x00")
+    assert last.pixels.rgba[16..].eq(b"\x00\x00\xff\xff")
+    assert reader.next()? is .None
+    assert reader.select(1)? is .Some(again) && again.pixels.rgba[9] == 169
+}
+
+test "WebP animation handles an offset first image, odd padded ALPH and lossy VP8" {
+    let data = webp_test_header(4, 4, 0)
+    // Original 2×2 solid (10, 180, 20, 128) encoded at quality 90 with
+    // Pillow/libwebp. Four raw alpha values follow the filter byte.
+    let body: Vec<u8> = []
+    body.push_bytes(b"ALPH\x05\x00\x00\x00\x00\x80\x80\x80\x80\x00VP8 \x32\x00\x00\x00")
+    body.push_bytes(b"\x10\x02\x00\x9d\x01\x2a\x02\x00\x02\x00\x00\xc0\x12\x25\xa0\x02\x74\xba\x01\xf8")
+    body.push_bytes(b"\x01\xfa\x00\x03\xc8\x00\xfe\xee\xd3\xdf\xff\x0e\x3e\xa3\x0a\x0f\xfc\x39\x4f\xfe")
+    body.push_bytes(b"\xb2\x7e\x3a\xf8\x47\xff\x58\x28\x00\x00")
+    webp_test_frame(mut data, 2, 2, 2, 2, 7, 1, body)
+    webp_test_frame(mut data, 0, 0, 2, 2, 23, 0, body)
+    let reader = open_animation(data)?
+    assert reader.info().plays() == 0
+    let .Some(first) = reader.next()? else { assert false; return }
+    assert first.pixels.rgba[..4].eq(b"\x00\x00\x00\x00")
+    assert first.pixels.rgba[40..44].eq(b"\x0c\xb3\x14\x80")
+    let .Some(second) = reader.next()? else { assert false; return }
+    assert second.pixels.rgba[..4].eq(b"\x0c\xb3\x14\x80")
+    assert second.pixels.rgba[40..44].eq(b"\x00\x00\x00\x00")
+}
+
+test "WebP animation rejects truncated RIFF, out-of-bounds frames and inconsistent bitstreams" {
+    let data = animation_webp()?
+    for cut in 0..data.len() { assert (try open_animation(data[..cut])) is .Err(_) }
+    let second = 52 + std.bytes.load_u32_le(data, 48).to_u64()
+    // Later ANMF position, width, flags, child length and VP8L width.
+    for offset in [8u64, 14, 23, 28, 33] {
+        let bad = data.clone()
+        bad[second + offset] = 0xff
+        assert (try open_animation(bad)) is .Err(.Invalid)
+        assert decode_image(bad)?.width == 5
+    }
+    let large = data.clone()
+    large.put_u16_le(24, 16_384)
+    assert (try open_animation(large)) is .Err(.Limit)
+    let still = image.webp_encode(image.Image { w: 1, h: 1, pixels: [1, 2, 3, 4] })?
+    assert (try open_animation(still)) is .Err(.Unsupported)
+}
+
+test "WebP animation skips blending only inside a cleared rectangle" {
+    let data = webp_test_header(3, 1, 1)
+    let base = image.webp_encode(image.Image { w: 3, h: 1, pixels: [
+        0, 0, 240, 255, 0, 0, 240, 255, 0, 0, 240, 255,
+    ] })?
+    let one = image.webp_encode(image.Image { w: 1, h: 1, pixels: [20, 10, 5, 0] })?
+    let top = image.webp_encode(image.Image { w: 3, h: 1, pixels: [
+        255, 123, 55, 135, 255, 123, 55, 135, 255, 123, 55, 135,
+    ] })?
+    webp_test_frame(mut data, 0, 0, 3, 1, 10, 2, base[12..])
+    webp_test_frame(mut data, 2, 0, 1, 1, 20, 3, one[12..])
+    webp_test_frame(mut data, 0, 0, 3, 1, 30, 0, top[12..])
+    let reader = open_animation(data)?
+    let .Some(last) = reader.select(2)? else { assert false; return }
+    assert last.pixels.rgba.view_of().eq(b"\x86\x41\x8e\xff\x86\x41\x8e\xff\xff\x7b\x37\x87")
+}
+
+test "WebP animation bounds the complete container including chunks after the first frame" {
+    let data = animation_webp()?
+    let duplicate = data.clone()
+    duplicate.push_bytes(data[30..44])
+    duplicate.put_u32_le(4, duplicate.len().to_u32() - 8)
+    assert (try open_animation(duplicate)) is .Err(.Invalid)
+    for _ in 0..MAX_IMAGE_CHUNKS { data.push_bytes(b"zzzz\x01\x00\x00\x00a\x00") }
+    data.put_u32_le(4, data.len().to_u32() - 8)
+    assert (try open_animation(data)) is .Err(.Limit)
+}

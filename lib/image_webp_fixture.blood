@@ -1,0 +1,23 @@
+namespace glyphbolt
+
+// Shared by the animation tests and the in-memory decoding benchmark.
+priv fn webp_test_header(w: u32, h: u32, plays: u16) -> Vec<u8> {
+    let data: Vec<u8> = []
+    data.push_bytes(b"RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x12\x00\x00\x00")
+    data.push_u24_le(w - 1)
+    data.push_u24_le(h - 1)
+    // A nonzero background hint must not flatten the straight-alpha canvas.
+    data.push_bytes(b"ANIM\x06\x00\x00\x00\x11\x22\x33\xaa")
+    data.push_u16_le(plays)
+    move data
+}
+
+priv fn webp_test_frame(mut data: Vec<u8>, x: u32, y: u32, w: u32, h: u32,
+                      ms: u32, flags: u8, chunks: [u8]) {
+    data.push_bytes(b"ANMF")
+    data.push_u32_le(chunks.len().to_u32() + 16)
+    for n in [x / 2, y / 2, w - 1, h - 1, ms] { data.push_u24_le(n) }
+    data.push(flags)
+    data.push_bytes(chunks)
+    data.put_u32_le(4, data.len().to_u32() - 8)
+}
