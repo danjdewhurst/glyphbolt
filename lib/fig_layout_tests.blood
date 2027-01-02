@@ -40,16 +40,69 @@ test "FIGlet anchors use the actual fitted width and reverse only the glyph orde
     assert b.text == "B" && b.width == 1
 }
 
-test "FIGlet tagged and missing glyphs use one fallback per grapheme" {
+test "FIGlet uses exact and fully composed tags before preserving an unmapped grapheme" {
     let data = fig_fixture("flf2a$$ 1 1 4 -1 0\n")
-    data.push("0x754c\n界@@\n0\n!@@\n")
+    data.push("0x754c\n界@@\n0\n!@@\n0xe9\nE@@\n0x1f469\nW@@\n0xac01\nH@@\n")
     let font = parse_figfont(data)?
-    let opts = Options { width: 4 }
-    assert render_figfont("界💡é", font, opts)? == "界!!\n"
+    let opts = Options { width: 5 }
+    assert render_figfont("界💡é", font, opts)? == "界💡E\n"
+    assert render_figfont("ééÄ각", font, opts)? == "EE0H\n"
+    assert render_figfont("é̈👩👩‍💻", font, opts)? == "é̈W👩‍💻\n"
+    assert render_figfont("界💡é", identity_font()?, opts)? == "界💡é\n"
     assert render_figfont("界", font, Options { ascii: true })? == "??\n"
-    assert render_figfont("界💡é", identity_font()?, opts)? == "???\n"
+    assert render_figfont("💡👩‍💻", font, Options { ascii: true })? == "!!\n"
+    assert render_figfont("界💡é", identity_font()?, Options { ascii: true })? == "???\n"
     let .Some(wide) = layout_figfont("界", font, opts)?.cell(1, 0) else { assert false; return }
     assert wide.width == 2 && wide.text == "界"
+}
+
+test "FIGlet keycaps survive hardblank collisions, fitting, direction and word replay" {
+    let source = "tlf2a│ 3 2 4 -1 0\n"
+    for _ in 0..102 { source.push("@\n@\n@@\n") }
+    let font = parse_figfont(source)?
+    let opts = Options { width: 11, preserve_colour: true }
+    let fig = FigOptions { rtl: .Some(true), horizontal: .Rules(0), vertical: .Rules(0) }
+    let pair = layout_figfont("\x1b[31m界\x1b[32mΩ", font, opts, fig)?
+    let expected = "╭───╮╭────╮\n│ Ω ││ 界 │\n╰───╯╰────╯\n"
+    assert pair.to_text(.Plain) == expected
+    let .Some(left) = pair.cell(2, 1) else { assert false; return }
+    let .Some(right) = pair.cell(8, 1) else { assert false; return }
+    assert left.text == "Ω" && left.style.fg == .Indexed(2)
+    assert right.text == "界" && right.width == 2 && right.style.fg == .Indexed(1)
+    assert render_figfont("界Ω 界Ω", font, opts, fig)? == "$expected$expected"
+    assert render_figfont("│Ä", font, opts)?.contains("│ │ ││ Ä │")
+    assert (try render_figfont("界", font, Options { width: 5 })) is .Err(.TooWide)
+    let remaining = 8u64
+    assert (try layout_figfont_bounded("Ω", font, opts, fig, mut remaining)) is .Err(.Limit)
+    assert remaining == 8
+}
+
+test "short FIGfonts place missing graphemes on the baseline and preserve boundaries" {
+    let one = identity_font()?
+    let split = "🇦\u{200b}🇧"
+    let opts = Options { width: 4, preserve_colour: true }
+    let source = "🇦\u{200b}\x1b[31m🇧"
+    let grid = layout_figfont(source, one, opts)?
+    assert grid.to_text(.Plain) == "$split\n"
+    assert grid.to_text(.Truecolour) == "🇦\u{200b}\x1b[31m🇧\x1b[0m\n"
+    assert render_figfont(split, one, opts, rtl: .Some(true))? == "🇧\u{200b}🇦\n"
+    assert render_figfont("Ω\nΔ", one, opts, vertical: .Rules(0))? == "Ω\nΔ\n"
+    assert render_figfont("a\u{200b}🏽", one, opts)? == "a\u{200b}🏽\n"
+    let aligned = Options { width: 4, text_anchor: .E }
+    let padded = render_figfont("🏽", one, aligned)?
+    assert padded == "  \u{200b}🏽\n" && std.text.str_width(padded) == 4
+    let grid_padded = layout_figfont("🏽", one, aligned)?
+    assert exported(grid_padded, .Irc)? == padded
+    assert exported(grid_padded, .BBCode)? == "[font=monospace]${padded}[/font]\n"
+    assert exported(grid_padded, .Troff)?.contains("  \\[u200B]\\[u1F3FD]")
+    let shifted = Options { width: 2, viewport_width: 4, canvas_anchor: .E }
+    assert render_figfont("🏽", one, shifted)? == padded
+    assert render_figfont("␡", one, opts)? == "␡\n"
+    assert render_figfont("A  \u{301}", one, Options { width: 1 })? == "A\n \u{301}\n"
+    let source2 = "flf2a$$ 2 2 3 -1 0\n"
+    for _ in 0..95 { source2.push("/@\n|@@\n") }
+    let two = parse_figfont(source2)?
+    assert render_figfont("A界B", two, opts)? == "/  /\n|界|\n"
 }
 
 test "FIGlet height, glyph widths, work and dimensions stay bounded" {
@@ -72,6 +125,7 @@ test "word replay preserves smushed pairs in both directions and vertical fittin
     let opts = Options { width: 9 }
     assert render_figfont("AAB BBA", font, opts)? == "AAABB\nBBBAA\n"
     assert render_figfont("AAB BBA", font, opts, rtl: .Some(true))? == "BBAAA\nAABBB\n"
+    assert render_figfont("AAΩBB", font, opts)? == "AAAΩBBB\n"
     assert render_figfont("A\n\nB", font, opts, vertical: .Fit)? == "AA\nBB\n"
     assert render_figfont("A\n\nB", font, opts, vertical: .Full)? == "AA\n\nBB\n"
 }
@@ -83,4 +137,11 @@ test "a shared FIGlet budget includes work in earlier renders" {
     assert grid.to_text(.Plain) == "AB\n"
     assert work == 3
     assert (try layout_figfont_bounded("AB", font, .{}, .{}, mut work)) is .Err(.Limit)
+}
+
+test "mapped block elements keep their width next to a modifier" {
+    let source = "flf2a$ 1 1 8 -1 0\n"
+    for _ in 0..95 { source.push("█▀▄▌░@@\n") }
+    let font = parse_figfont(source)?
+    assert render_figfont("AA\u{200b}🏽", font, Options {})? == "█▀▄▌░█▀▄▌░\u{200b}🏽\n"
 }

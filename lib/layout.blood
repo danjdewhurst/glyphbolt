@@ -68,13 +68,16 @@ priv fn add_row(mut grid: Grid, letters: [Cell], opts: Options) fails { RenderEr
     while end > 0 && (discard_space(letters[end-1], opts) || letters[end-1].width == 0) { end -= 1 }
     let width = line_width(letters[..end], if banner { 1 } else { 0 })
     let left = horizontal(opts.text_anchor, opts.width - width)
+    let reverse = banner && opts.banner_rtl
     for y in 0..rows {
         let row = Row { left }
         for i in 0..end {
-            let cell: view Cell = letters[i]
+            let cell: view Cell = letters[if reverse { end - 1 - i } else { i }]
             if banner {
                 if i > 0 { append_run(mut row, " ", cell.style) }
-                append_run(mut row, glyph_row(cell.text.byte(0), y), cell.style)
+                let ink = if cell.text.len() == 1 { glyph_row(cell.text.byte(0), y) }
+                          else { keycap_row(cell.text, cell.width, y, rows) }
+                append_run(mut row, ink, cell.style)
             } else {
                 append_run(mut row, cell.text, cell.style)
             }
@@ -84,10 +87,35 @@ priv fn add_row(mut grid: Grid, letters: [Cell], opts: Options) fails { RenderEr
     }
 }
 
+// ASCII, box drawing and block elements cannot join one another.
+// Avoid building and segmenting a temporary string for each stroke of a
+// FIGfont or border. Still check either next to a modifier or a Prepend.
+priv fn simple_stroke(glyph: str) -> bool {
+    if glyph.len() == 1 { return true }
+    if glyph.len() != 3 { return false }
+    let code = std.text.decode_char(glyph, 0).c
+    code >= 0x2500 && code <= 0x259f
+}
+
 // Adjacent regional indicators, among others, can turn into a different
 // grapheme. Keep a zero-width boundary when two glyphs would join.
 priv fn joins_glyphs(a: str, b: str) -> bool {
+    if simple_stroke(a) && simple_stroke(b) { return false }
     std.text.next_grapheme("$a$b", 0) > a.len()
+}
+
+// Fitting and filters can bring formerly separate glyphs together, even
+// across style runs. Only the final grapheme can join the incoming one.
+priv fn append_glyph(mut row: Row, mut previous: u64, text: str, style: Style) {
+    if previous > 0 && (previous > 1 || text.len() > 1) {
+        let last = row.runs.len() - 1
+        let run: view str = row.runs[last].text
+        if joins_glyphs(run[run.len() - previous..], text) {
+            row.runs[last].text.push("\u{200b}")
+        }
+    }
+    append_run(mut row, text, style)
+    previous = text.len()
 }
 
 // Buffer only the current display line. On a word break carry its unfinished
@@ -154,7 +182,6 @@ pub fn layout(input: str, opts: Options) -> Grid fails { RenderError } {
     let change = 0u64
     let style = opts.style
     let next = 0u64
-    let ascii = opts.ascii || opts.font is .Banner
     while next < text.len() {
         let at = next
         let end = line_end(text, at, std.bytes.next_line(text, mut next), changes, opts)
@@ -162,21 +189,23 @@ pub fn layout(input: str, opts: Options) -> Grid fails { RenderError } {
         let column = 0u64
         while at < end {
             advance_style(at, changes, mut change, mut style)
-            let after = std.text.next_grapheme(text, at)
+            let cluster = std.text.cluster_bounded(text, at, end)
+            let after = cluster.end
             let tab = text.byte(at) == '\t'
             let count = if tab { opts.tab_width - column % opts.tab_width } else { 1u64 }
             let glyph = text[at..after]
-            let width = if tab { 1u64 } else { std.text.grapheme_width(glyph) }
+            let width = if tab { 1u64 } else { cluster.width }
             if width > 0 {
-                let replace = ascii && glyph.len() > 1
-                let display = if tab { " " } else if replace { "?" } else { glyph.clone() }
-                let columns = if opts.font is .Banner { glyph_width(display.byte(0)) }
-                              else if replace { 1u64 } else { width }
+                let replace = opts.ascii && glyph.len() > 1
+                let display: view str = if tab { " " } else if replace { "?" } else { glyph }
+                let columns = if opts.font is .Banner {
+                    if display.len() == 1 { glyph_width(display.byte(0)) } else { keycap_width(width) }
+                } else if replace { 1u64 } else { width }
                 for _ in 0..count {
-                    place(mut grid, mut line, Cell { text: display.clone(), width: columns, style }, opts)?
+                    place(mut grid, mut line, Cell { text: display.to_owned(), width: columns, style }, opts)?
                 }
                 column += count * width
-            } else if !ascii && after < end && !line.letters.is_empty() {
+            } else if opts.font is .Text && !opts.ascii && after < end && !line.letters.is_empty() {
                 let previous = line.letters.len() - 1
                 let following = text[after..std.text.next_grapheme(text, after)]
                 if std.text.grapheme_width(following) > 0 && joins_glyphs(line.letters[previous].text, following) {

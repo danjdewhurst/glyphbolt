@@ -18,7 +18,7 @@ The sunset above fits in 80 columns and 20 rows. Glyphbolt uses the foreground a
 
 ## What you get
 
-- **Banners.** Turn a line of text into a heading with the built-in ASCII font or load a FIGlet or TOIlet font.
+- **Banners.** Combine five-row ASCII letters with [Unicode keycaps](docs/banners.md#unicode-banners) or load a FIGlet or TOIlet font.
 - **Still images.** Pick ASCII for a plain text file, Braille for fine detail or colour blocks for a landscape.
 - **Image animation.** Play a GIF, APNG or animated WebP. Select any frame or run a slideshow of local files.
 - **Text animation.** Choose from [thirty-seven effects](docs/animation.md#choosing-an-effect) or define a [custom effect](docs/animation.md#local-effect-plugins). Select by seed, play a sequence or capture one frame.

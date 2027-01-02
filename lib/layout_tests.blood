@@ -70,3 +70,42 @@ test "colours survive wrapping without leaking to later output" {
     assert render(s, .{})? == "ABC\n"
     assert render("x", colour: .Truecolour)? == "x\n"
 }
+
+test "built-in keycaps preserve each grapheme and occupy its measured columns" {
+    let expected = "╭───╮ ╭────╮\n│   │ │    │\n│ Ω │ │ 界 │\n│   │ │    │\n╰───╯ ╰────╯\n"
+    let pair = layout("Ω界", font: .Banner, width: 12, wrap: .None)?
+    assert pair.to_text(.Plain) == expected
+    assert render("界Ω", font: .Banner, width: 12, banner_rtl: true)? == expected
+    let narrow = render("Ω", font: .Banner)?
+    let wide = render("界", font: .Banner)?
+    assert render("Ω界", font: .Banner, width: 11)? == "$narrow$wide"
+    assert (try render("Ω界", font: .Banner, width: 11, wrap: .None)) is .Err(.TooWide)
+    assert (try render("界", font: .Banner, width: 5)) is .Err(.TooWide)
+    assert (try render("Ω界", font: .Banner, width: 6, height: 9)) is .Err(.TooTall)
+    for x in [8u64, 9] {
+        let .Some(cell) = pair.cell(x, 2) else { assert false; return }
+        assert cell.width == 2 && cell.text == "界"
+    }
+    assert render("界\tΩ", font: .Banner)? == render("界  Ω", font: .Banner)?
+    assert render("Ω界é👩🏽‍💻", font: .Banner, ascii: true)? == render("????", font: .Banner)?
+}
+
+test "built-in keycaps preserve colours, joins and original spellings" {
+    let grid = layout("\x1b[31me\x1b[32ḿ👩🏽‍💻", font: .Banner, width: 16,
+                      text_anchor: .Centre, preserve_colour: true)?
+    let .Some(accent) = grid.cell(4, 2) else { assert false; return }
+    let .Some(emoji) = grid.cell(11, 2) else { assert false; return }
+    assert accent.text == "é" && accent.style.fg == .Indexed(1)
+    assert emoji.text == "👩🏽‍💻" && emoji.width == 2 && emoji.style.fg == .Indexed(2)
+    let plain = grid.to_text(.Plain)
+    assert grid.filtered([.Mirror, .Mirror])?.to_text(.Plain) == plain
+    for label in ["अ", "क्‍ष", "👨‍👩‍👧‍👦", "❤️", "1️⃣", "🇫🇷", "👍🏽", "🏽", "\u{600}"] {
+        let width = std.text.grapheme_width(label)
+        let cap = layout(label, font: .Banner, width: width + 4, wrap: .None)?
+        let .Some(cell) = cap.cell(2, 2) else { assert false; return }
+        assert cell.text == label && cell.width == width
+        assert cap.fit_width().width() == width + 4
+    }
+    assert render("🇦\u{200b}🇧", font: .Banner, width: 13)?.contains("│ 🇦 │ │ 🇧 │")
+    assert render("\u{200b}\u{301}\u{200d}", font: .Banner, blank_lines: .Trim)? == ""
+}

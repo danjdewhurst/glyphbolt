@@ -11,7 +11,7 @@ Run `glyphbolt --help` and check the relevant command's `--help` for the install
 
 Use the requested width in terminal columns. If the destination is unknown, start at 80 columns with plain output. Substitute the user's text or local image for the examples below. Quote text and paths for the shell. Keep the `--` before a banner title so a leading dash stays literal. For arbitrary text, omit the title argument and pipe the text to stdin.
 
-**README heading.** Keep the title on one line of banner text. With wrapping disabled, overflow produces an error you can act on. If the text won't fit, try a narrower font or use plain text. The built-in font substitutes `?` for non-ASCII characters. Check the spelling before accepting the result.
+**README heading.** Keep the title on one line of banner text. With wrapping disabled, overflow produces an error you can act on. If the text won't fit, try a narrower font or use plain text. The built-in font puts non-ASCII graphemes in outlined keycaps. Use `--ascii` only when a `?` for each such grapheme is acceptable. Check the spelling before accepting the result.
 
 ```sh
 glyphbolt banner --width 80 --wrap none --no-colour -- 'Glyphbolt'

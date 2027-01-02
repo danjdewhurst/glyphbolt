@@ -25,10 +25,15 @@ priv fn Pen.before(pen: Pen, other: Pen) -> bool {
     pen.at < other.at || (pen.at == other.at && pen.spaces > other.spaces)
 }
 
-priv fn Pen.next(mut pen: Pen, text: str, end: u64, changes: [StyleChange], tab: u64) -> Option<i32> {
+// Borrow the intact grapheme for lookup, fallback and word replay.
+@derive(Copy)
+priv struct FigLetter { text: view str, width: u64 }
+
+priv fn Pen.next(mut pen: Pen, text: str, end: u64, changes: [StyleChange], tab: u64)
+    -> Option<FigLetter> from { text } {
     if pen.spaces > 0 {
         pen.spaces -= 1
-        return .Some(32)
+        return .Some(FigLetter { text: " ", width: 1 })
     }
     while pen.at < end {
         advance_style(pen.at, changes, mut pen.change, mut pen.style)
@@ -38,27 +43,56 @@ priv fn Pen.next(mut pen: Pen, text: str, end: u64, changes: [StyleChange], tab:
             pen.column += count
             pen.spaces = count - 1
             pen.at += 1
-            return .Some(32)
+            return .Some(FigLetter { text: " ", width: 1 })
         }
-        pen.at = std.text.next_grapheme(text, start)
-        let width = std.text.grapheme_width(text[start..pen.at])
-        if width == 0 { continue }
-        pen.column += width
-        let scalar = std.text.decode_char(text, start)
-        // FIGfonts are indexed by individual codes. Do not split a cluster
-        // across multiple large letters if it has no single scalar value.
-        if start + scalar.len != pen.at { return .Some(0) }
-        return .Some(scalar.c.to_i32())
+        let cluster = std.text.cluster_bounded(text, start, end)
+        pen.at = cluster.end
+        if cluster.width == 0 { continue }
+        pen.column += cluster.width
+        return .Some(FigLetter { text: text[start..pen.at], width: cluster.width })
     }
     .None
 }
 
-priv fn add_code(mut line: FigLine, font: FigFont, code: i32, style: Style, width: u64)
+// FIGfont tags name single scalars. Only use a composite when it consumes
+// the whole label, so a matching base never loses a mark or emoji suffix.
+priv fn fig_code(label: str) -> Option<i32> {
+    let first = std.text.decode_char(label, 0)
+    let code = first.c
+    let at = first.len
+    while at < label.len() {
+        let next = std.text.decode_char(label, at)
+        let .Some(composite) = std.text.compose(code, next.c) else { return .None }
+        code = composite
+        at += next.len
+    }
+    .Some(code.to_i32())
+}
+
+priv fn add_letter(mut line: FigLine, font: FigFont, letter: FigLetter, style: Style, opts: Options)
     -> bool fails { RenderError } {
-    if font.glyph(code) is .Some(exact) { return line.add(exact, style, width)? }
-    if font.glyph(0) is .Some(missing) { return line.add(missing, style, width)? }
-    let .Some(fallback) = font.glyph(63) else { fail .InvalidSize }
-    line.add(fallback, style, width)?
+    if fig_code(letter.text) is .Some(code) && font.glyph(code) is .Some(exact) {
+        // Keep intentionally empty ASCII glyphs. Some fonts fill the
+        // required German slots with zero-width placeholders.
+        if exact.width != 0 || code < 128 || opts.ascii {
+            return line.add(exact, style, opts.width)?
+        }
+    }
+    if opts.ascii {
+        if font.glyph(0) is .Some(missing) { return line.add(missing, style, opts.width)? }
+        let .Some(fallback) = font.glyph(63) else { fail .InvalidSize }
+        return line.add(fallback, style, opts.width)?
+    }
+    // A short font has no room for an outline. Set the label on its
+    // baseline. In either case it goes through the usual work budget.
+    let width = if font.height < 3 { letter.width } else { keycap_width(letter.width) }
+    let rows = Vec.with_capacity<str>(font.height)
+    for y in 0..font.height {
+        if font.height >= 3 { rows.push(keycap_row(letter.text, width, y, font.height)) }
+        else if y + 1 == font.baseline { rows.push(letter.text.to_owned()) }
+        else { rows.push(std.text.repeat(" ", width)) }
+    }
+    line.add(FigGlyph { width, rows: move rows }, style, opts.width, true)?
 }
 
 // Remember the most recent run of whitespace. If the following word crosses
@@ -74,15 +108,15 @@ priv fn fig_wrap(mut pen: Pen, text: str, end: u64, changes: [StyleChange],
     let previous_space = false
     loop {
         let before = pen
-        let .Some(code) = pen.next(text, end, changes, opts.tab_width) else { return line }
-        let painted = code == 32 && opts.keep_painted_spaces && !(pen.style.bg is .Default)
-        let space = code == 32 && !painted
+        let .Some(letter) = pen.next(text, end, changes, opts.tab_width) else { return line }
+        let painted = letter.text == " " && opts.keep_painted_spaces && !(pen.style.bg is .Default)
+        let space = letter.text == " " && !painted
         if space {
             if !previous_space { split = before }
             resume = pen
         }
         previous_space = space
-        if add_code(mut line, font, code, pen.style, opts.width)? {
+        if add_letter(mut line, font, letter, pen.style, opts)? {
             // A painted separator stays on the completed line.
             if painted { split = pen; resume = pen }
             continue
@@ -93,6 +127,8 @@ priv fn fig_wrap(mut pen: Pen, text: str, end: u64, changes: [StyleChange],
             if space {
                 pen.spaces = 0
                 while pen.at < end && (text.byte(pen.at) == ' ' || text.byte(pen.at) == '\t') {
+                    // A space carrying a combining mark is a visible label.
+                    if std.text.next_grapheme(text, pen.at) != pen.at + 1 { break }
                     if opts.keep_painted_spaces {
                         advance_style(pen.at, changes, mut pen.change, mut pen.style)
                         if !(pen.style.bg is .Default) { break }
@@ -113,7 +149,7 @@ priv fn fig_wrap(mut pen: Pen, text: str, end: u64, changes: [StyleChange],
             }
             while start.before(split) {
                 let .Some(c) = start.next(text, split.at, changes, opts.tab_width) else { break }
-                if !add_code(mut line, font, c, start.style, opts.width)? { fail .TooWide }
+                if !add_letter(mut line, font, c, start.style, opts)? { fail .TooWide }
             }
             return line
         }

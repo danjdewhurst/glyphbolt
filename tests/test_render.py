@@ -76,7 +76,46 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(self.both("text", "--width", "4", "--wrap", "char", "ab cd"), b"ab c\nd\n")
         self.assertEqual(self.both("text", "--", "--json-errors"), b"--json-errors\n")
         self.assertEqual(self.both("text", "--ascii", "a界é"), b"a??\n")
-        self.assertEqual(self.both("banner", "界"), self.both("banner", "?"))
+        self.assertEqual(self.both("banner", "--ascii", "界"), self.both("banner", "?"))
+
+    def test_unicode_banner_layout_and_direction(self):
+        self.assertEqual(self.both("banner", "--width", "40", "--no-colour", "Go Ω界e\u0301👩🏽‍💻"),
+                         Path("benchmarks/unicode-banner.txt").read_bytes())
+        pair = "╭───╮ ╭────╮\n│   │ │    │\n│ Ω │ │ 界 │\n│   │ │    │\n╰───╯ ╰────╯\n".encode()
+        args = ("banner", "--width", "12", "--wrap", "none")
+        self.assertEqual(self.both(*args, data="Ω界\n".encode()), pair)
+        self.assertEqual(self.both(*args, "界Ω", "--direction", "rtl"), pair)
+        self.assertEqual(self.both("fonts", "preview", "--sample", "Ω界"), b"glyphbolt\n" + pair)
+        self.assertEqual(self.both("banner", "Ω界 Ω界", "--width", "12"), pair * 2)
+        self.assertEqual(self.both("banner", "Ω界", "--width", "11", "--wrap", "char"),
+                         self.both("banner", "Ω") + self.both("banner", "界"))
+        self.error(2, "layout_error", *args, "Ω界Δ")
+        self.error(2, "layout_error", "banner", "--width", "5", "👩🏽‍💻")
+        self.error(2, "layout_error", "banner", "--height", "4", "Ω")
+        self.error(2, "layout_error", "banner", "--width", "4096", data="界\n".encode() * 52)
+        self.error(2, "invalid_arguments", "text", "--direction", "rtl", "x")
+
+    def test_unicode_banner_keeps_whole_coloured_clusters_and_strips_controls(self):
+        source = "\x1b[31me\x1b[32m\u0301👩🏽\x1b[2J‍💻\x1b]0;ignore\x07\u202e".encode()
+        plain = self.both("banner", "é👩🏽‍💻")
+        self.assertEqual(self.both("banner", data=source), plain)
+        self.assertEqual(self.both("banner", "--ascii", data=source), self.both("banner", "??"))
+        colour = self.both("banner", "--preserve-colour", "--colour", "rgb", data=source)
+        self.assertIn("\x1b[31m│ é │\x1b[32m │ 👩🏽‍💻 │\x1b[0m\n".encode(), colour)
+        self.assertEqual(re.sub(rb"\x1b\[[0-9;]+m", b"", colour), plain)
+        for fmt in ("html", "svg"):
+            output = self.both("banner", "--format", fmt, data=source)
+            for label in ("é", "👩🏽‍💻"):
+                self.assertEqual(output.count(label.encode()), 1)
+        self.assertEqual(self.both("banner", "--filter", "mirror", "--filter", "mirror",
+                                   data=source), plain)
+
+    def test_banner_byte_limit_applies_even_to_a_single_cluster(self):
+        label = b"e" + "\u0301".encode() * 524287
+        for font in ((), ("--font", "examples/keycaps.tlf")):
+            args = ("banner", *font, "--width", "5")
+            self.assertEqual(self.both(*args, data=label + b"\n").count(label), 1)
+            self.error(2, "invalid_input", *args, data=label + b"\n\n")
 
     def test_paragraphs_and_blank_artwork_rows(self):
         data = b"\n   \nOne \r\n\tTwo\n\n\nThree\n\n"
@@ -264,6 +303,12 @@ class RenderTests(unittest.TestCase):
                     os.set_blocking(master, False)
                     self.assertEqual(os.read(master, 1024), expected)
                 self.error(2, "invalid_arguments", "banner", data=None, stdin=slave)
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 10, 12, 0, 0))
+                data = "Ω界Δ".encode()
+                expected = self.both("banner", "--width", "12", data=data)
+                proc = run(name, "banner", "--no-colour", data=data, stdout=slave, env=env)
+                self.assertEqual((proc.returncode, proc.stderr), (0, b""))
+                self.assertEqual(os.read(master, 1024), expected.replace(b"\n", b"\r\n"))
             finally:
                 os.close(master)
                 os.close(slave)

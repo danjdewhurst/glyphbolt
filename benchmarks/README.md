@@ -46,6 +46,14 @@ first result is a standalone baseline. These timings include process startup
 and file output. They are informational and do not change the startup gate.
 Use `blood bench` to measure the library alone.
 
+## Unicode banner v1
+
+Run `glyphbolt banner --width 40 --no-colour 'Go Ω界é👩🏽‍💻'`. The sample
+includes a decomposed acute accent and a joined emoji with a skin tone.
+Check the [five rows](unicode-banner.txt) byte for byte. This informational
+workload uses the same launch and sampling protocol as Banner v1. The first
+build with the fixture establishes a standalone baseline.
+
 ## Keycaps v1
 
 Run `glyphbolt banner --width 80 --no-colour --font examples/keycaps.tlf Glyphbolt`

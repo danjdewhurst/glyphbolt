@@ -464,8 +464,11 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
         fail Usage { message: "Use --to with fonts install or --sample with fonts preview." }
     }
     if req.font.is_empty() && (!req.entry.is_empty() || seen.contains("--horizontal") ||
-        seen.contains("--vertical") || seen.contains("--direction") || req.fig.show_hardblank) {
+        seen.contains("--vertical") || req.fig.show_hardblank) {
         fail Usage { message: "Font layout options and --font-entry need --font FILE." }
+    }
+    if seen.contains("--direction") && !(req.command is .Banner) {
+        fail Usage { message: "Use --direction with banner or diagram." }
     }
     if !req.font.is_empty() && !(req.command is .Banner) {
         fail Usage { message: "Use --font with banner." }
@@ -483,6 +486,9 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
             if filter is .Border(_) { filter = .Border(true) }
         }
     }
-    if req.command is .Banner { req.options.font = .Banner }
+    if req.command is .Banner {
+        req.options.font = .Banner
+        req.options.banner_rtl = req.fig.rtl ?? false
+    }
     req
 }

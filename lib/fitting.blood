@@ -37,19 +37,29 @@ priv fn fig_rank(s: str) -> u8 {
     }
 }
 
+// Synthesised lettering is literal even when the font chose its label or
+// outline as a hardblank. Fit into blank margins but never erase the label.
+priv struct FigCell {
+    text: str
+    width: u8
+    style: Style
+    literal: bool = false
+}
+
 // A decision references the winning cell. Never clone a long cluster just
 // to check whether a proposed overlap is legal.
 priv enum FigJoin { Block, Keep, Take, Draw { mark: str } }
 
-priv fn fig_join(older: Cell, newer: Cell, hardblank: str, axis: FigAxis) -> FigJoin {
+priv fn fig_join(older: FigCell, newer: FigCell, hardblank: str, axis: FigAxis) -> FigJoin {
     let a: view str = older.text
     let b: view str = newer.text
     if a == " " { return .Take }
     if b == " " { return .Keep }
     if axis.vertical {
-        if a == hardblank { return .Take }
-        if b == hardblank { return .Keep }
+        if !older.literal && a == hardblank { return .Take }
+        if !newer.literal && b == hardblank { return .Keep }
     }
+    if older.literal || newer.literal { return .Block }
     // Horizontal contact shares one column. Vertical contact may overlap
     // two wide graphemes only when both of their columns align.
     if !axis.smush || older.width != newer.width || (!axis.vertical && older.width != 1) {
@@ -96,19 +106,20 @@ priv fn fig_join(older: Cell, newer: Cell, hardblank: str, axis: FigAxis) -> Fig
 
 // A width-0 entry reserves the second column of a wide grapheme. Keep
 // these entries through both fitting passes and omit them on output.
-priv fn fig_cells(text: str, width: u64, style: Style, rtl: bool) -> Vec<Cell> fails { RenderError } {
-    let cells = Vec.with_capacity<Cell>(width)
+priv fn fig_cells(text: str, width: u64, style: Style, rtl: bool, literal: bool)
+    -> Vec<FigCell> fails { RenderError } {
+    let cells = Vec.with_capacity<FigCell>(width)
     let at = 0u64
     while at < text.len() {
-        let end = std.text.next_grapheme(text, at)
-        let glyph = text[at..end]
-        let size = std.text.grapheme_width(glyph)
+        let cluster = std.text.cluster_at(text, at)
+        let glyph = text[at..cluster.end]
+        let size = cluster.width
         if size > 0 {
             if size > 2 || cells.len() + size > width { fail .InvalidSize }
-            cells.push(Cell { text: glyph.clone(), width: size, style })
-            if size == 2 { cells.push(Cell { text: "", width: 0, style }) }
+            cells.push(FigCell { text: glyph.clone(), width: size.to_u8(), style, literal })
+            if size == 2 { cells.push(FigCell { text: "", width: 0, style, literal }) }
         }
-        at = end
+        at = cluster.end
     }
     if cells.len() != width { fail .InvalidSize }
     // Store a right-to-left line in input order, so each addition can still
@@ -117,11 +128,11 @@ priv fn fig_cells(text: str, width: u64, style: Style, rtl: bool) -> Vec<Cell> f
     cells
 }
 
-priv fn fig_overlay(mut dst: Vec<Cell>, move src: Vec<Cell>, offset: u64, hardblank: str, axis: FigAxis)
+priv fn fig_overlay(mut dst: Vec<FigCell>, move src: Vec<FigCell>, offset: u64, hardblank: str, axis: FigAxis)
     fails { RenderError } {
     if dst.len() < offset {
         dst.reserve(offset - dst.len())
-        while dst.len() < offset { dst.push(Cell { text: " ", width: 1, style: Style {} }) }
+        while dst.len() < offset { dst.push(FigCell { text: " ", width: 1, style: Style {} }) }
     }
     if dst.len() == offset {
         dst.append_move(move src)
@@ -135,7 +146,7 @@ priv fn fig_overlay(mut dst: Vec<Cell>, move src: Vec<Cell>, offset: u64, hardbl
             match fig_join(dst[x], cell, hardblank, axis) {
                 .Keep => {},
                 .Take => { dst[x] = move cell },
-                .Draw(mark) => { dst[x] = Cell { text: mark.clone(), width: 1, style: cell.style } },
+                .Draw(mark) => { dst[x] = FigCell { text: mark.clone(), width: 1, style: cell.style } },
                 .Block => fail .InvalidSize,
             }
         }
@@ -144,7 +155,7 @@ priv fn fig_overlay(mut dst: Vec<Cell>, move src: Vec<Cell>, offset: u64, hardbl
 }
 
 priv struct FigLine {
-    rows: Vec<Vec<Cell>>
+    rows: Vec<Vec<FigCell>>
     axis: FigAxis
     hardblank: str
     previous: u64 = 0
@@ -154,7 +165,7 @@ priv struct FigLine {
 pub fn FigLine.new(font: FigFont, mode: FigFit, rtl: bool) -> FigLine fails { RenderError } {
     if font.height == 0 || font.height > 128 { fail .InvalidSize }
     FigLine {
-        rows: Vec.filled<Vec<Cell>>(font.height, []),
+        rows: Vec.filled<Vec<FigCell>>(font.height, []),
         axis: fig_axis(font.full_layout, mode, false, rtl)?,
         hardblank: font.hardblank.clone()
     }
@@ -163,7 +174,7 @@ pub fn FigLine.new(font: FigFont, mode: FigFit, rtl: bool) -> FigLine fails { Re
 pub fn FigLine.width(line: FigLine) -> u64 { line.rows[0].len() }
 
 // Probe at most one incoming glyph's width on either side of the boundary.
-priv fn horizontal_overlap(line: FigLine, next: Vec<Vec<Cell>>, width: u64) -> u64 {
+priv fn horizontal_overlap(line: FigLine, next: Vec<Vec<FigCell>>, width: u64) -> u64 {
     if !line.axis.fit { return 0 }
     // FIGlet caps RTL overlap at the existing line width. In LTR, the
     // common left margin of an incoming glyph may extend before column 0.
@@ -189,7 +200,7 @@ priv fn horizontal_overlap(line: FigLine, next: Vec<Vec<Cell>>, width: u64) -> u
 
 /// Add one glyph in input order. False leaves all previous artwork intact so
 /// the caller can wrap and retry this glyph on a new line.
-pub fn FigLine.add(mut line: FigLine, glyph: FigGlyph, style: Style, limit: u64)
+pub fn FigLine.add(mut line: FigLine, glyph: FigGlyph, style: Style, limit: u64, literal: bool = false)
     -> bool fails { RenderError } {
     if limit == 0 || limit > MAX_WIDTH || glyph.rows.len() != line.rows.len() { fail .InvalidSize }
     if glyph.width > MAX_WIDTH { fail .Limit }
@@ -198,8 +209,8 @@ pub fn FigLine.add(mut line: FigLine, glyph: FigGlyph, style: Style, limit: u64)
         line.work += row.len() + 1
     }
     if glyph.width == 0 { return true }
-    let next = Vec.with_capacity<Vec<Cell>>(glyph.rows.len())
-    for row in glyph.rows { next.push(fig_cells(row, glyph.width, style, line.axis.rtl)?) }
+    let next = Vec.with_capacity<Vec<FigCell>>(glyph.rows.len())
+    for row in glyph.rows { next.push(fig_cells(row, glyph.width, style, line.axis.rtl, literal)?) }
     let overlap = horizontal_overlap(line, next, glyph.width)
     if line.width() + glyph.width - overlap > limit { return false }
     let margin = if overlap > line.width() { overlap - line.width() } else { 0u64 }
@@ -215,7 +226,7 @@ pub fn FigLine.add(mut line: FigLine, glyph: FigGlyph, style: Style, limit: u64)
 }
 
 priv struct FigBanner {
-    rows: Vec<Vec<Cell>> = []
+    rows: Vec<Vec<FigCell>> = []
     axis: FigAxis
     hardblank: str
     width: u64 = 0
@@ -230,8 +241,9 @@ pub fn FigBanner.height(banner: FigBanner) -> u64 { banner.rows.len() }
 
 // Hardblanks reserve horizontal space only. For supersmushing, vertical
 // bars can also pass through one another until any other mark is encountered.
-priv fn vacant(row: Vec<Cell>, x: u64, hardblank: str, bars: bool) -> bool {
-    x >= row.len() || row[x].text == " " || row[x].text == hardblank || (bars && row[x].text == "|")
+priv fn vacant(row: Vec<FigCell>, x: u64, hardblank: str, bars: bool) -> bool {
+    x >= row.len() || row[x].text == " " ||
+        (!row[x].literal && (row[x].text == hardblank || (bars && row[x].text == "|")))
 }
 
 priv fn vertical_overlap(banner: FigBanner, line: FigLine, left: u64) -> u64 {
@@ -310,16 +322,17 @@ pub fn FigBanner.into_rows(move banner: FigBanner, output: FigOutput) -> Vec<Row
     let result = Vec.with_capacity<Row>(banner.height())
     for cells in move banner.rows {
         let row = Row {}
+        let previous = 0u64
         for cell in cells {
             if cell.width == 0 { continue }
             if cell.text == " " && cell.style == (Style {}) && row.runs.is_empty() {
                 row.left += 1
-            } else if !output.show_hardblank && cell.text == banner.hardblank {
-                append_run(mut row, " ", cell.style)
+            } else if !cell.literal && !output.show_hardblank && cell.text == banner.hardblank {
+                append_glyph(mut row, mut previous, " ", cell.style)
             } else if output.ascii && cell.text.len() > 1 {
-                append_run(mut row, if cell.width == 2 { "??" } else { "?" }, cell.style)
+                append_glyph(mut row, mut previous, if cell.width == 2 { "??" } else { "?" }, cell.style)
             } else {
-                append_run(mut row, cell.text, cell.style)
+                append_glyph(mut row, mut previous, cell.text, cell.style)
             }
         }
         trim_row(mut row, if output.keep_painted_spaces { .Truecolour } else { .Plain })

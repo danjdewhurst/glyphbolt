@@ -128,16 +128,21 @@ Example: eval \"$$(gbolt completions bash)\"
         let name = if command is .Text { "text" } else if command is .Animate { "animate" } else { "banner" }
         let prompts = if command is .Animate { "Only --picker prompts." } else { "No prompts." }
         let details = if command is .Banner {
-            "Banners default to five-row ASCII lettering. Missing characters use ?.
+            "The built-in font draws five-row ASCII letters. Other visible graphemes
+stay intact in keycaps five or six columns wide. Try this example.
+  gbolt banner 'Go Ω界é👩🏽‍💻' --width 40 --no-colour
 
+  --direction MODE   font (default), ltr or rtl. Built-in default is ltr.
   --font FILE        Use a UTF-8 FIGlet, TOIlet or ZIP font. See fonts --help.
   --font-entry NAME  Select an exact filename in a multi-font ZIP.
-  --direction MODE   font (default), ltr or rtl.
   --horizontal FIT   font (default), full, fit, smush or a mask from 0..63.
   --vertical FIT     As above, using bits 256, 512, 1024, 2048 and 4096.
   --show-hardblank   Print hardblank markers instead of spaces.
-The last five options require --font. Use decimal masks. Zero permits any
-collision. The smush mode uses the font's own rules.
+The last four options require --font. Use decimal masks. Zero permits
+universal smushing. The smush mode uses the font's own rules.
+Missing glyphs keep their text in keycaps, or on the baseline for fonts
+under three rows. Smushing cannot erase them. With --ascii, missing
+glyphs use the font's code zero or ?. RTL reverses letters per line.
 "
         } else if command is .Animate { animation_help() } else { "" }
         let output = if command is .Animate { "Save one --snapshot or a GIF/WebP. Default: create only." }
@@ -192,7 +197,7 @@ ${export_help(command is .Animate)}
   --canvas-anchor POS  Position the canvas in the viewport (default: nw).
   --viewport WxH     Set viewport columns and rows (default: terminal or canvas).
   --ignore-terminal  Ignore terminal dimensions. The fallback width is 80.
-  --ascii            Replace non-ASCII graphemes with ?.
+  --ascii            Replace non-ASCII output with ?.
   --colour MODE      auto (plain when redirected), none, 16, 256 or rgb.
   --no-colour        Same as --colour none.
   --preserve-colour  Read ANSI foreground and background colours from input.

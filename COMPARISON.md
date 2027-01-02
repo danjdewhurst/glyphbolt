@@ -38,7 +38,7 @@ AIC = ascii-image-converter. TTE = TerminalTextEffects. Mermaid = mermaid-ascii.
 
 | Feature | Glyphbolt | FIGlet.js | pyfiglet | FIGlet | TOIlet | Charcoal |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Render arbitrary text as large banners | ◐ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| Render arbitrary text in large banners | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Load external FIGlet (.flf) fonts | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Load TOIlet (.tlf) fonts | ✓ | ◐ | ✓ | ✓ | ✓ | ✗ |
 | Read ZIP-compressed font files directly | ✓ | ✗ | ✓ | ✓ | ✓ | ✗ |
@@ -52,7 +52,7 @@ AIC = ascii-image-converter. TTE = TerminalTextEffects. Mermaid = mermaid-ascii.
 | Load fonts in a browser | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Render banners synchronously or asynchronously | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 
-Glyphbolt's five-row built-in font covers printable ASCII. External fonts support [additional character codes](docs/banners.md#external-fonts), including Unicode tags. Multi-code-point graphemes and missing characters use a fallback.
+Glyphbolt draws five-row ASCII letters and preserves other visible graphemes in [outlined keycaps](docs/banners.md#unicode-banners). [External fonts](docs/banners.md#external-fonts) can supply artwork for Unicode codes, including directly composed accents. A keycap shows the original label at terminal size. Glyphbolt relies on the viewer's font and does not shape connected scripts.
 
 FIGlet enables TLF by default. FIGlet.js parses uncompressed TLF data, but its loader looks for `.flf` files. TOIlet uses libcaca for spacing and needs zlib support in libcaca for ZIP fonts. The pyfiglet preview script ships in the source tree only.
 

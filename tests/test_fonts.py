@@ -81,9 +81,24 @@ class FontCommands(unittest.TestCase):
         self.assertIn("␣␣␣".encode(), self.both(*args, "--show-hardblank", "A B"))
         self.assertIn("│ 界│".encode(), self.both(*args, "界"))
         self.assertNotRegex(self.both(*args, "界★", "--ascii"), rb"[^\x20-\x7e\n]")
-        self.assertEqual(self.both(*args, "👩‍💻"), self.both(*args, "?"))
+        self.assertEqual(self.both(*args, "👩‍💻", "--ascii"), self.both(*args, "?", "--ascii"))
         self.assertEqual(self.both("banner", "--font", self.font, "--preserve-colour", "--colour", "rgb",
                                    data=b"\x1b[2J\x1b[35ma"), b"\x1b[35ma\x1b[0m\n")
+
+    def test_external_unicode_labels_and_real_glyphs(self):
+        args = ("banner", "--font", KEYCAPS)
+        labels = "界A\u0308Ω👩🏽‍💻"
+        line = self.both(*args, labels, "--width", "21", "--wrap", "none")
+        self.assertIn("│ 界││ Ä ││ Ω ││ 👩🏽‍💻 │".encode(), line)
+        self.assertEqual(self.both(*args, "👩🏽‍💻ΩÄ界", "--direction", "rtl"), line)
+        self.assertEqual(self.both("fonts", "preview", KEYCAPS, "--sample", labels),
+                         b"keycaps.tlf\n" + line)
+        self.error("layout_error", *args, labels, "--width", "20", "--wrap", "none")
+        self.assertEqual(self.both(*args, "␣👩🏽‍💻", "--horizontal", "0", "--vertical", "0"),
+                         "╭───╮╭────╮\n│ ␣ ││ 👩🏽‍💻 │\n╰───╯╰────╯\n".encode())
+        self.assertEqual(self.both("banner", "--font", self.font, "éक्‍ष🇫🇷"), "éक्‍ष🇫🇷\n".encode())
+        self.assertEqual(self.both("banner", "--font", self.font, "🇫\u200b🇷", "--direction", "rtl"),
+                         "🇷\u200b🇫\n".encode())
 
     def test_archived_font_selection_and_installation(self):
         self.pack(("z/ID.flf", identity(rtl=1)), ("LICENSE", "example"), ("demo/Keys.tlf", SAMPLE))
