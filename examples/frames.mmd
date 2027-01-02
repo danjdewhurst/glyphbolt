@@ -1,0 +1,11 @@
+flowchart LR
+    Push --> ci ==>|pass| cd -.-> Live
+    subgraph ci [Checks]
+        direction TB
+        Lint --> Test
+    end
+    subgraph cd [Release]
+        Package
+    end
+    classDef ready color:#27c187
+    class Test,Live ready

@@ -14,6 +14,9 @@ and 1024 UTF-8 bytes. Other metadata cannot change rendering options.
 Flowchart shapes include A[(Store)], B[[Run]], C([Done]), D((Stop)),
 E(((End))), F{{Check}}, G>Note], H[/Input/], I[\\Output\\], J[/Sort\\]
 and K[\\Merge/]. Quote the label to keep literal slashes in a box.
+Link a subgraph by its unique ID, even before its declaration. For example,
+In --> ci --> Out connects the frame declared by subgraph ci [Checks].
+Keep node IDs distinct from frame IDs. Close each subgraph with end.
 Use classDef for node label colours or box and rect for sequence frames.
 
   --direction DIR    Flowcharts only. Override with LR, RL, TD, TB or BT.
@@ -47,6 +50,7 @@ Examples:
   printf '%s\\n' --- 'title: |-' '  Build' '  Report' --- 'graph LR; A-->B' | gbolt diagram
   glyphbolt diagram --input examples/publish.mmd --width 80 --ascii
   gbolt diagram --input examples/orders.mmd --width 80 --padding 0
+  gbolt diagram --input examples/frames.mmd --width 80 --padding 0
   gbolt diagram 'sequenceDiagram; A->>+B: Request; B-->>-A: Reply'
   glyphbolt diagram --input examples/build.mmd --width 80 --colour rgb
   gbolt diagram 'erDiagram; AUTHOR ||--o{ BOOK : writes'

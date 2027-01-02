@@ -77,27 +77,54 @@ priv fn flow_order(plan: FlowPlan, children: [u64], arcs: [FlowArc], rank: [u64]
     ordered
 }
 
+priv fn flow_gap(edge: FlowEdge, horizontal: bool, bend: bool) -> u64 {
+    let gap = if bend { 2u64 } else { 1u64 }
+    if edge.width > 0 { gap = if horizontal { edge.width + 1 + 2 * gap } else { 3 } }
+    if edge.arrow.stroke != .Solid { gap = std.num.max(gap, 2) }
+    if edge.arrow.both { gap += 1 }
+    gap
+}
+
 priv fn flow_container(chart: Flowchart, mut plan: FlowPlan, group: u64,
                        dir: FlowDirection, opts: FlowOptions) fails { DiagramError } {
     let children = Vec.new<u64>()
     for i in 1..chart.items.len() {
         if chart.items[i].parent == group { children.push(i) }
     }
+    let horizontal = flow_horizontal(dir)
+    let along = if horizontal { opts.spacing_x } else { opts.spacing_y }
+    let across = if horizontal { opts.spacing_y } else { opts.spacing_x }
+    let linked = false
+    let before = 0u64
+    let after = 0u64
+    let breadth = 0u64
     let arcs: Vec<FlowArc> = []
     for i in 0..chart.edges.len() {
         let edge = chart.edges[i]
         let a = flow_child(chart, edge.source, group)
         let b = flow_child(chart, edge.target, group)
+        if edge.source == group || edge.target == group {
+            linked = true
+            // A link between a frame and its own contents uses the inside
+            // of the border. Leave room at that end of the local layout.
+            if a != 0 || b != 0 {
+                plan.axes[i] = dir
+                plan.spans[i] = 1
+                let bend = !horizontal || children.len() > 1
+                let extra = std.num.max(along, flow_gap(edge, horizontal, bend)) - 1
+                if edge.source == group { before = std.num.max(before, extra) }
+                else { after = std.num.max(after, extra) }
+                if !horizontal { breadth = std.num.max(breadth, edge.width + 2) }
+            }
+            continue
+        }
         if a == 0 || b == 0 { continue }
         if a != b {
             arcs.push(FlowArc { source: a, target: b, edge: i })
             plan.axes[i] = dir
-        } else if a == edge.source { plan.axes[i] = dir }
+        } else if a == edge.source && a == edge.target { plan.axes[i] = dir }
     }
     let rank = flow_ranks(chart.items.len(), children, arcs)
-    let horizontal = flow_horizontal(dir)
-    let along = if horizontal { opts.spacing_x } else { opts.spacing_y }
-    let across = if horizontal { opts.spacing_y } else { opts.spacing_x }
     let layers = Vec.filled<FlowLayer>(children.len(), FlowLayer { gap: along })
     let slots = Vec.filled<u64>(chart.items.len(), 0)
     let depth = 0u64
@@ -117,43 +144,44 @@ priv fn flow_container(chart: Flowchart, mut plan: FlowPlan, group: u64,
         let a = rank[arc.source]
         let b = rank[arc.target]
         if b > a { plan.spans[arc.edge] = b - a }
-        let gap = if layers[a].count + layers[b].count > 2 { 2u64 } else { 1u64 }
-        if edge.width > 0 {
-            if horizontal { gap = edge.width + 1 + 2 * gap }
-            else {
-                gap = 3
-                slots[arc.source] = std.num.max(slots[arc.source], edge.width + 2)
-                slots[arc.target] = std.num.max(slots[arc.target], edge.width + 2)
-            }
+        let bend = layers[a].count + layers[b].count > 2
+        if !horizontal && edge.width > 0 {
+            slots[arc.source] = std.num.max(slots[arc.source], edge.width + 2)
+            slots[arc.target] = std.num.max(slots[arc.target], edge.width + 2)
         }
-        if edge.arrow.stroke != .Solid { gap = std.num.max(gap, 2) }
         // One row fits the arrowhead alone. If the ports do not line
-        // up, leave a row for the bend so the path stays between nodes.
-        if !horizontal && gap == 1 && edge.arrow.head != .Open {
+        // up, leave a row for the bend, including around a frame title.
+        if !horizontal && !bend && edge.arrow.head != .Open {
             let from = flow_vertical_offset(chart.items[arc.source].shape, plan.boxes[arc.source], dir == .BT)
             let to = flow_vertical_offset(chart.items[arc.target].shape, plan.boxes[arc.target], dir == .TB)
-            if from != to { gap = 2 }
+            let top = if dir == .BT { edge.source } else { edge.target }
+            bend = from != to || chart.items[top].shape == .Group
         }
-        if edge.arrow.both { gap += 1 }
         let k = std.num.min(a, b)
-        layers[k].gap = std.num.max(layers[k].gap, gap)
+        layers[k].gap = std.num.max(layers[k].gap, flow_gap(edge, horizontal, bend))
     }
     for id in children {
         let k = rank[id]
         if layers[k].breadth > 0 { layers[k].breadth += across }
         layers[k].breadth += slots[id]
     }
-    let length = 0u64
-    let breadth = 0u64
+    let length = before
     for k in 0..depth {
         layers[k].first = length
         length += layers[k].length
         if k + 1 < depth { length += layers[k].gap }
         breadth = std.num.max(breadth, layers[k].breadth)
     }
+    length += after
+    // The frame already has one clear cell on each side. Split any
+    // extra cross-axis spacing between them so a retry can also reach
+    // the side ports of a single member.
+    if (before > 0 || after > 0) && across > 2 { breadth += across - 2 }
     let w = if horizontal { length } else { breadth }
     let h = if horizontal { breadth } else { length }
-    let width = if group == 0 { w } else { std.num.max(w, chart.items[group].label.width) + 4 }
+    // Keep one usable top port on each side of a linked frame's title.
+    let title = chart.items[group].label.width + (if linked { 2u64 } else { 0u64 })
+    let width = if group == 0 { w } else { std.num.max(w, title) + 4 }
     let height = if group == 0 { h } else { std.num.max(1, h) + 4 }
     if width > MAX_WIDTH || height > MAX_HEIGHT || width * height > MAX_CELLS {
         fail diagram_error(chart.items[group].line, .Limit)
@@ -185,7 +213,7 @@ priv fn flow_plan(chart: Flowchart, opts: FlowOptions) -> FlowPlan fails { Diagr
     let plan = FlowPlan {
         boxes: Vec.filled<DiagramBox>(count, DiagramBox {}),
         axes: Vec.filled<FlowDirection>(chart.edges.len(), primary),
-        spans: Vec.filled<u64>(chart.edges.len(), MAX_FLOW_NODES + 1)
+        spans: Vec.filled<u64>(chart.edges.len(), MAX_FLOW_NAMES + 1)
     }
     for i in 1..count {
         let item = chart.items[i]

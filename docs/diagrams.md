@@ -53,8 +53,38 @@ printf 'flowchart TD\nA[Check] --> B{Ready?}\nB -->|yes| C(Ship)\nB -->|no| A\n'
 - Write a node as `A`, `A[Read]`, `A(Ready)` or `A{Valid?}`. Reuse its ID to connect it again. A later explicit label replaces the earlier label and shape. Quote punctuation inside a label, as in `A["Read; check"]`. Use `<br/>` or a literal `\n` to break a node label into lines.
 - Use `-->` for an arrow, `-.->` for dotted, `==>` for thick, `---` for open, `--o` for a circle, `--x` for a cross or `<-->` for two heads. Put a single-line label after the operator, as in `A -->|ok| B`, or use `A -- ok --> B`.
 - Chain links or group endpoints. In `A & B --> C & D --> E`, both A and B connect to both C and D. One-way links with a common source, destination or grouped operator can share a trunk. Open and two-headed links stay separate. An intersection is a crossing (`┼` or ASCII `#`) or a four-way join (`╋` or ASCII `+`). The router avoids node interiors, frame titles and earlier labels. If an edge is blocked, the router tries a roomier layout once. A blocked route reports the source line. Try more padding for extra attachment points, more spacing for bends or fewer links.
-- Use `subgraph Jobs` or `subgraph id [Jobs]` followed by nodes and `end`. Set a local `direction LR` inside a group. Connect individual nodes across frames. A nested frame can claim a node named earlier in an outer frame. Among siblings the first frame keeps the node. Give frames and nodes distinct IDs. A link to a frame ID reports `frame_node`.
+- Use `subgraph Jobs` or `subgraph id [Jobs]` followed by nodes and `end`. Set a local `direction LR` inside a group. Connect individual nodes across frames or [link the frames](#links-to-named-subgraphs). A nested frame can claim a node named earlier in an outer frame. Among siblings the first frame keeps the node.
 - Apply `classDef hot color:#f30` with `A:::hot` or `class A,B hot`. The `default` class supplies a fallback. Label colours accept `#RGB`, `#RRGGBB` and [named terminal colours](cli.md). Other CSS properties are ignored.
+
+### Links to named subgraphs
+
+The [release example](../examples/frames.mmd) links two frames. The first contains a vertical chain. The second contains one isolated node.
+
+```sh
+./gbolt diagram --input examples/frames.mmd --width 80 --padding 0
+```
+
+Use the bare ID at either end of a link. In `subgraph ci [Checks]`, the ID is `ci` and the title is `Checks`. In `subgraph Jobs`, `Jobs` serves as both. Give a title with spaces a separate ID, as in `subgraph ci [Build checks]`.
+
+```text
+flowchart LR
+    Push --> ci ==>|pass| cd -.-> Live
+    subgraph ci [Checks]
+        direction TB
+        Lint --> Test
+    end
+    subgraph cd [Release]
+        Package
+    end
+    classDef ready color:#27c187
+    class Test,Live ready
+```
+
+Links can precede the declaration. They can also use grouped endpoints such as `ci & cd --> Report`. A link to a frame stops at its border. A link to a member crosses the border and reaches the node. Links between a frame and its contents meet the inside of the border. Each frame keeps its own layout direction.
+
+Use a unique ID for each linked frame. Reusing it as a standalone node, adding a node shape or class to it, or linking to an ID shared by two frames reports `frame_node`. Different IDs can have the same title. A bare endpoint with no matching frame remains a node.
+
+If a crowded graph reports `route`, check the link on the reported line. Try `--padding 3` to give links more room on the border. For many parallel links in a left-to-right graph, try `--spacing-x 32`. Increase the width target if the diagram still needs more room.
 
 ### Compound node shapes
 

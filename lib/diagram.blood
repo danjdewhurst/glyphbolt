@@ -37,7 +37,7 @@ pub fn DiagramError.message(error: DiagramError) -> str {
         .Edge => "Check the edge operator, label and endpoints.",
         .Label => "Check the label, its quotes and its closing delimiter.",
         .Class => "Use a defined class name and a valid label colour.",
-        .FrameNode => "Use distinct node and subgraph IDs. Connect nodes inside each frame.",
+        .FrameNode => "Give each linked subgraph a unique ID. Use it only as a bare link endpoint.",
         .Subgraph => "Give each subgraph a title and close it with end.",
         .Empty => "Add at least one node to the flowchart.",
         .Options => "Use width 1-4096, spacing 1-64 and padding 0-16.",

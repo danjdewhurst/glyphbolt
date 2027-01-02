@@ -263,6 +263,18 @@ parsing alone. Its four lines repeat a box label starting with an escaped
 quote 8,188 times in total. Reusing one node isolates the cost of telling
 these labels apart from slanted nodes with quoted text.
 
+## Frames v1
+
+Run `glyphbolt diagram --input examples/frames.mmd --width 80 --padding 0 --ascii --no-colour`.
+Check [frames.txt](frames.txt) before comparing builds with the same
+[source](../examples/frames.mmd). The first run on a build that supports
+frame links is a standalone baseline.
+
+Run `blood bench -k bench_frame_flowchart --samples 31` for the same graph
+with Unicode borders. This measures parsing forward references, laying out
+a vertical group inside a horizontal flowchart, routing a labelled link
+between frames and encoding the result without process startup or file I/O.
+
 ## Sequence v1
 
 Run `glyphbolt diagram --input examples/build.mmd --width 80 --ascii --no-colour`.

@@ -1,0 +1,123 @@
+namespace glyphbolt
+
+test "flowchart links touch the frame and leave its isolated members alone" {
+    let frames = "subgraph F; X; end; subgraph G; Y; end"
+    let edges = "A --> F --> G --> B"
+    let chart = parse_flowchart("graph LR; $edges; $frames")?
+    let wide = chart.render(.{ padding: 0, width: 32 })?
+    assert wide.grid.width() == 32 && wide.grid.height() == 7
+    assert !wide.compacted && wide.warnings.is_empty()
+    let text = wide.grid.to_text(.Plain)
+    assert text.contains("│A├───▶║ │X│ ╟───▶║ │Y│ ╟───▶│B│")
+    assert text == flow_example("flowchart LR; $frames; $edges")?
+    let compact = chart.render(.{ padding: 0, width: 23, ascii: true })?
+    assert compact.compacted && compact.warnings.is_empty()
+    assert compact.grid.to_text(.Plain).contains("|A+>| |X| +>| |Y| +>|B|")
+    let narrow = chart.render(.{ padding: 0, width: 22, ascii: true })?
+    assert narrow.warnings[0] == (DiagramWarning.Width { actual: 23, target: 22 })
+    assert narrow.grid.to_text(.Plain) == compact.grid.to_text(.Plain)
+    assert chart.render(.{ padding: 0 })?.grid.to_text(.Plain) == text
+    let empty = parse_flowchart("graph LR; Alpha --> Beta; subgraph Alpha; end; subgraph Beta; end")?
+    assert empty.node_count() == 0 && empty.subgraph_count() == 2
+    assert empty.render(.{})?.grid.to_text(.Plain).contains("╟───▶║")
+}
+
+test "flowchart frame ports on every face skip wide titles longer than the probe limit" {
+    let title = std.text.repeat("界é", 14)
+    let src = "graph; F <--> G; subgraph F [$title]; A; end; subgraph G [$title]; B; end"
+    let chart = parse_flowchart(src)?
+    for dir in [FlowDirection.TB, .BT, .LR, .RL] {
+        let opts = FlowOptions { width: 160, direction: .Some(dir), padding: 0, spacing_x: 1, spacing_y: 1 }
+        let scene = flow_scene(chart, opts, flow_plan(chart, opts)?)?
+        let out = flow_paint(chart, scene, opts)?
+        assert out.to_text(.Plain).split(" $title ").len() == 3
+        opts.ascii = true
+        let ascii = flow_paint(chart, scene, opts)?
+        assert out.width() == ascii.width() && out.height() == ascii.height()
+        let plain = ascii.to_text(.Plain)
+        for i in 0..plain.len() { assert plain.byte(i) < 128 }
+        let face: u8 = match dir { .TB => 2, .BT => 0, .LR => 1, .RL => 3 }
+        let heads = 0u64
+        for i in 0..scene.board.cells.len() {
+            let pixel = scene.board.cells[i]
+            if pixel.wall != .Free { assert pixel.arms == 0 }
+            if pixel.head != .Arrow { continue }
+            heads += 1
+            assert pixel.face == face || pixel.face == (face ^ 2)
+            let pin = flow_next(scene.board, i, pixel.face)
+            assert pin < scene.board.cells.len()
+            assert scene.board.cells[pin].wall is .FrameH | .FrameV
+        }
+        assert heads == 2
+    }
+}
+
+test "flowchart frame links retain stroke, label, open ends and marker style" {
+    let src = "graph LR; subgraph F; X; end; subgraph G; Y; end;"
+    let styled = "$src A -.-> F ==>|ok| G --x B"
+    assert flow_example(styled)?.contains("│A├┈┈┈▶║ │X│ ╟━ok━▶║ │Y│ ╟───✕│B│")
+    assert flow_example(styled, true)?.contains("|A+...>| |X| +=ok=>| |Y| +---x|B|")
+    let open = flow_example("$src A --- F --- G --o B")?
+    assert open.contains("│A├────╢ │X│ ╟────╢ │Y│ ╟───●│B│")
+    let back = flow_example("$src F -->|go| G; G -->|retry| F; G -->|wait| G")?
+    for label in ["go", "retry", "wait"] { assert back.split(label).len() == 2 }
+}
+
+test "flowchart links cross enclosing frames and use the direction of the enclosing group" {
+    let src = "graph LR; In --> F; subgraph Stage; direction TB; subgraph F; X; end; subgraph G; Y; end; end;"
+    let chart = parse_flowchart("$src F -->|ok| G; Stage --> Out")?
+    let scene = flow_scene(chart, .{ padding: 0 }, flow_plan(chart, .{ padding: 0 })?)?
+    assert scene.plan.axes[0] == .LR && scene.plan.axes[1] == .TB && scene.plan.axes[2] == .LR
+    let text = flow_paint(chart, scene, .{ padding: 0 })?.to_text(.Plain)
+    assert text.contains("╫▶║") && text.contains("╟───▶│Out│")
+    assert text.contains("▼") && text.contains("ok")
+    let inside = "graph LR; subgraph F; subgraph G; X; end; end; F -->|in| G -->|out| F"
+    assert flow_example(inside)?.contains("╟─in─▶║ │X│ ╟─out─▶║")
+    let long = "graph TD; F -->|a long label that fits| G; subgraph F [Interface]; subgraph G [Deploy]; X; end; end"
+    let label = flow_example(long)?
+    assert label.contains("a long label that fits") && label.contains("▼")
+    assert !label.contains("╋") && !label.contains("╪")
+}
+
+test "flowchart grouped links distinguish a frame from its own members" {
+    for targets in ["X & F", "F & X"] {
+        let chart = parse_flowchart("graph LR; S -->|job| $targets; subgraph F; X; end")?
+        let opts = FlowOptions { padding: 0 }
+        let scene = flow_scene(chart, opts, flow_plan(chart, opts)?)?
+        let frame = 0u64
+        let member = 0u64
+        for i in 0..scene.board.cells.len() {
+            let p = scene.board.cells[i]
+            if p.head != .Arrow { continue }
+            let pin = flow_next(scene.board, i, p.face)
+            if scene.board.cells[pin].wall is .FrameH | .FrameV { frame += 1 }
+            if scene.board.cells[pin].wall is .NodeH | .NodeV { member += 1 }
+        }
+        assert frame == 1 && member == 1
+        assert flow_paint(chart, scene, opts)?.to_text(.Plain).contains("job")
+    }
+}
+
+test "flowchart labels and different markers can share the inside of a frame" {
+    let chart = parse_flowchart("graph; subgraph F; N; end; F -->|one| N; F --x|two| N")?
+    for dir in [FlowDirection.LR, .RL, .TB, .BT] {
+        let grid = chart.render(.{ direction: .Some(dir), padding: 0 })?.grid
+        let text = grid.to_text(.Plain)
+        assert text.split("one").len() == 2 && text.split("two").len() == 2
+        assert !text.contains("onetwo") && !text.contains("twoone")
+        assert text.contains("✕") && (text.contains("▶") || text.contains("◀") ||
+            text.contains("▼") || text.contains("▲"))
+    }
+}
+
+test "flowchart frame links retain the physical source line on routing and size limits" {
+    let chart = parse_flowchart("graph TD\nA --> G\nsubgraph G; X; end")?
+    let plan = flow_plan(chart, .{})?
+    let board = flow_board(chart, mut plan)
+    board.work = MAX_FLOW_WORK
+    assert (try flow_route(mut board, chart, plan, 0)) is .Err(e) && e.kind == .Limit && e.line == 2
+    let title = std.text.repeat("a", 1024)
+    let huge = "graph LR; A --> B --> C --> D"
+    for id in ["A", "B", "C", "D"] { huge.push("; subgraph $id [$title]; end") }
+    assert (try render_flowchart(huge, .{})) is .Err(e) && e.kind == .Limit
+}

@@ -44,6 +44,7 @@ class DiagramCLI(unittest.TestCase):
         self.assertIn(b"erDiagram", help_text)
         self.assertIn(b"title: |", help_text)
         self.assertIn(b"examples/orders.mmd", help_text)
+        self.assertIn(b"examples/frames.mmd", help_text)
         # A crow's-foot operator like ||--o{ contains two hyphens.
         flags = set(re.findall(rb"(?<!\S)--[a-z][a-z-]*", help_text))
         for shell in ("bash", "zsh"):
@@ -67,6 +68,60 @@ class DiagramCLI(unittest.TestCase):
                 self.assertEqual(art, Path("benchmarks/flowchart.txt").read_bytes())
             else:
                 self.assertIn("▶".encode(), art)
+
+    def test_frame_links_match_the_example_and_preserve_styles_at_narrow_widths(self):
+        source = Path("examples/frames.mmd")
+        opts = ("--padding", "0", "--width", "80")
+        full = self.render("--input", source, *opts)
+        self.assertEqual(full, self.render(*opts, data=source.read_bytes()))
+        self.assertEqual(full, self.render(*opts, "--", source.read_text()))
+        self.assertIn("│Push├───▶║".encode(), full)
+        self.assertIn("╟━pass━▶║ │Package│ ╟┈┈┈▶│Live│".encode(), full)
+        self.assertNotIn(b" \n", full)
+        rgb = self.render("--input", source, *opts, "--colour", "rgb")
+        for name in (b"Test", b"Live"):
+            self.assertIn(b"\x1b[38;2;39;193;135m" + name + b"\x1b[0m", rgb)
+        self.assertEqual(re.sub(rb"\x1b\[[0-9;]*m", b"", rgb), full)
+        flags = ("--input", source, "--padding", "0", "--ascii", "--no-colour")
+        exact = self.render(*flags, "--width", "52")
+        self.assertEqual(exact, Path("benchmarks/frames.txt").read_bytes())
+        self.assertTrue(exact.isascii())
+        compact = self.render(*flags, "--width", "47")
+        self.assertIn(b"|Push+>|     v    +=pass=>| |Package| +.>|Live|", compact)
+        for cmd in NAMES:
+            proc = run(cmd, "diagram", *flags, "--width", "46", "--json-errors", start_new_session=True)
+            self.assertEqual((proc.returncode, proc.stdout), (0, compact))
+            warning = json.loads(proc.stderr)
+            self.assertEqual((warning["code"], warning["actual"], warning["target"]),
+                             ("diagram_width", 47, 46))
+
+    def test_nested_frame_links_keep_local_direction_wide_titles_and_rulers(self):
+        src = ("graph LR; S --> inner; subgraph outer [Outer]; direction TD; "
+               "subgraph inner [界é]; X; end; subgraph other [Other]; Y; end; end; "
+               "inner -->|ok| other; outer --> T")
+        opts = ("--padding", "0", "--coordinates")
+        plain = self.render(src, *opts)
+        self.assertIn("╫─▶║".encode(), plain)
+        self.assertIn("╟───▶│T│".encode(), plain)
+        self.assertIn("╔═ 界é ═╗".encode(), plain)
+        self.assertIn("▼".encode(), plain)
+        ascii_art = self.render(src, *opts, "--ascii")
+        self.assertTrue(ascii_art.isascii())
+        self.assertIn(b"+= ??? =+", ascii_art)
+        self.assertEqual(plain.splitlines()[:2], ascii_art.splitlines()[:2])
+        reverse = self.render(src, *opts, "--direction", "RL")
+        self.assertIn("│T│◀───╢".encode(), reverse)
+        self.assertIn("▼".encode(), reverse)
+        self.assertLess(reverse.index(b"X"), reverse.index(b"Y"))
+
+    def test_blocked_frame_link_reports_its_line_and_recovers_with_padding(self):
+        # With no padding this frame has 17 usable ports. Open links cannot share them.
+        targets = " & ".join(f"P{i}" for i in range(18))
+        src = f"graph LR\nsubgraph F; X; end\nF --- {targets}".encode()
+        self.error("invalid_diagram", "--padding", "0", data=src, line=3, kind="route")
+        out = self.render("--padding", "1", data=src)
+        for i in range(18):
+            self.assertIn(f" P{i} ".encode(), out)
 
     def test_multiline_titles_are_separate_from_diagram_syntax_and_configuration(self):
         title = ("---\nconfig:\n  title: unused\n  direction: RL\n"
@@ -201,8 +256,12 @@ class DiagramCLI(unittest.TestCase):
             ("---\ntitle: Build\n---\nflowchart TD\nA --> B\nB -->", 6, "edge"),
             ("%% comment\ngraph LR; A[missing", 2, "label"),
             ("graph LR\nsubgraph Tasks\nA", 2, "subgraph"),
-            ("graph TD\nsubgraph one [Inputs]; A; end\none --> B", 3, "frame_node"),
-            ("graph TD\nA --> Jobs\nsubgraph Jobs; B; end", 2, "frame_node"),
+            ("graph TD\nsubgraph one [Inputs]; A; end\none[Node] --> B", 3, "frame_node"),
+            ("graph TD\nA --> Jobs\nJobs\nsubgraph Jobs; B; end", 3, "frame_node"),
+            ("graph LR\nsubgraph J; X; end\nclass J red\nclassDef red color:red", 3, "frame_node"),
+            ("graph LR\nJ:::hot --> B\nsubgraph J; X; end", 2, "frame_node"),
+            ("---\ntitle: Stages\n---\nflowchart\nA --> J\nsubgraph J; X; end\nsubgraph J; Y; end",
+             5, "frame_node"),
             ("graph LR\nA:::missing", 2, "class"),
             ('---\ntitle: "\\u001b[2J"\n---\ngraph; A', 2, "control"),
             ("graph LR\nA\n%% \x1b]52;c;secret\x07", 3, "control"),
