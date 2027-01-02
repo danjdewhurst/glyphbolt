@@ -254,6 +254,28 @@ class TerminalImages(PlaybackTerminal, unittest.TestCase):
             self.assertEqual((status, err), (0, b""))
             self.assertEqual(out, HIDE + first + b"\x1b[1A" + last + b"\x1b[?25h\r\n")
 
+    def test_relative_no_newline_leaves_the_cursor_after_the_last_glyph(self):
+        flags = (*PLAIN, "--no-newline", "--relative", "on")
+        for args, expected in [
+            (("--snapshot", "1"), b"# #"),
+            (("--snapshot", "1", "--viewport", "3x2", "--canvas-anchor", "s"), b"\x1b7\x1b8\x1bD# #"),
+            (("--play", "--fps", "500"), HIDE + b"\x1b7\x1b[3X#\x1b8\x1b[3X# #\x1b[?25h"),
+        ]:
+            result = self.terminal("./gbolt", *args, *flags, command="image", data=gif())
+            self.assertEqual(result, (0, expected, b""), args)
+
+    def test_resume_repaints_below_the_shell_without_clearing_again(self):
+        clear = b"\x1b[2J\x1b[H"
+        for flags in (("--clear",), ("--relative", "on")):
+            status, out, err = self.terminal("./gbolt", "--play", *PLAIN, "--fps", "6", *flags,
+                                             command="image", data=gif(), action="suspend", after=0)
+            self.assertEqual((status, err), (0, b""))
+            self.assertEqual(out.count(clear), int("--clear" in flags))
+            self.assertEqual(out.count(HIDE), 2)
+            self.assertIn(b"$ fg\r\n" + HIDE, out)
+            self.assertIn(b"# #", out.split(b"$ fg")[-1])
+            self.assertTrue(out.endswith(b"\x1b[?25h\r\n"))
+
     def test_polite_outputs_finite_frames_without_touching_the_screen(self):
         for name in NAMES:
             args = ("--play", "--polite", "on", "--graphics", "probe", *PLAIN[:-1])

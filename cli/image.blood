@@ -208,8 +208,8 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
 priv fn publish_image(req: Request, move text: str, json: bool, paths: [str] = []) -> u8
     needs { std.sys.Stdio, std.sys.Fs } {
     if req.motion.relative {
-        let out = relative_rows(text, 0, 0)
-        if text.ends_with("\n") { out.push("\n") }
+        let out = relative_rows(text, 0, 0, !req.playback.newline)
+        if req.playback.newline { out.push("\n") }
         return stdout(out, json)
     }
     if req.motion.clear { return stdout("\x1b[2J\x1b[H$text", json) }
@@ -274,7 +274,8 @@ Character options:
   --stretch           Fill both dimensions. Otherwise fit within the box.
   --cell-aspect W:H   Cell width to height, 1-1024 each (default 1:2).
   --relative on|off   Start each row at the current cursor column (off).
-                      Needs an ANSI terminal. Leave room to the right.
+                      Needs an ANSI terminal. Auto width assumes column 1.
+                      Set --width to fit the space to the right.
                       Uses the saved cursor. Omit --clear and --alternate-screen.
   --clear             Clear the display before each slide, still, sheet
                       or animation (off). Clear once for a grid. Needs

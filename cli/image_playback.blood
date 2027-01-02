@@ -134,7 +134,7 @@ priv fn image_animation(req: Request, move options: glyphbolt.ImageOptions, mode
             return 2
         } }
         if req.format.is_some() { return publish_grid(req, grid, mode, raster, json) }
-        let text = frame_text(grid, mode, play.newline, req.quantisation)
+        let text = frame_text(grid, mode, play.newline || req.motion.relative, req.quantisation)
         return publish_image(req, move text, json)
     }
     let count = play_count(req, info.frame_count, info.plays()) ?? return playback_limit(json)
