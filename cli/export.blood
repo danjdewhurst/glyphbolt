@@ -1,0 +1,107 @@
+namespace cli
+
+priv const EXPORT_NAMES: str = "ansi bbcode html irc plain png ps svg tga troff"
+
+priv fn parse_format(value: str) -> glyphbolt.ExportFormat fails { Usage } {
+    match value {
+        "plain" => .Plain, "ansi" => .Ansi, "html" => .Html, "svg" => .Svg,
+        "irc" => .Irc, "ps" => .PostScript, "troff" => .Troff, "bbcode" => .BBCode,
+        "png" => .Png, "tga" => .Tga,
+        _ => fail Usage { message: "Unknown --format. See glyphbolt --export-formats." },
+    }
+}
+
+priv fn raster_background(value: str) -> u32 fails { Usage } {
+    if value == "transparent" { return 0 }
+    if (value.len() == 7 || value.len() == 9) && value.starts_with("#") {
+        let bytes: Option<Vec<u8>> = try std.text.from_hex(value[1..])
+        if bytes is .Some(rgb) && rgb.len() == (value.len() - 1) / 2 {
+            let alpha = if rgb.len() == 3 { 255u32 } else { rgb[3].to_u32() }
+            return (rgb[0].to_u32() << 24) | (rgb[1].to_u32() << 16) | (rgb[2].to_u32() << 8) | alpha
+        }
+    }
+    fail Usage { message: "Use --raster-bg transparent, '#RRGGBB' or '#RRGGBBAA'." }
+}
+
+priv fn check_export_options(mut req: Request) fails { Usage } {
+    if (!req.raster_font.is_empty() || req.raster_bg.is_some()) && !(req.format is .Some(.Png | .Tga)) {
+        fail Usage { message: "--raster-font and --raster-bg require --format png or tga." }
+    }
+    let .Some(format) = req.format else { return }
+    if !(req.command is .Text | .Banner | .Image | .Draw | .Diagram | .Animate) || req.repl {
+        fail Usage { message: "Use --format with text, banner, image, diagram, a drawing script or a snapshot." }
+    }
+    if (req.command is .Animate && req.playback.snapshot.is_none()) || req.motion.play || req.motion.slides_ms > 0 {
+        fail Usage { message: "Use --snapshot to export one frame. Omit --play and --slideshow-ms." }
+    }
+    if !req.playback.newline || req.batch.links {
+        fail Usage { message: "Omit --no-newline and --links with --format." }
+    }
+    if format is .Plain && !(req.options.colour is .Plain) {
+        fail Usage { message: "Use --format ansi to export terminal colours." }
+    }
+    if req.auto_colour {
+        req.options.colour = if format is .Plain { .Plain } else { .Truecolour }
+        req.auto_colour = false
+    }
+    req.options.keep_painted_spaces = !(format is .Plain | .Ansi) && !(req.options.colour is .Plain)
+    if format is .Ansi && req.options.colour is .Plain {
+        fail Usage { message: "Use --format plain with --no-colour." }
+    }
+}
+
+priv fn export_help() -> str {
+    "  --format NAME    plain, ansi, html, svg, irc, ps (PostScript), troff,
+                   bbcode, png or tga. Omit for normal terminal output.
+                   Explicit formats ignore terminal size and default to
+                   RGB except plain. Use --snapshot for a single frame.
+                   Omit --links and --no-newline with --format.
+                   Graphics use 8x16 pixels per cell, up to 16384 per side
+                   and 16777216 pixels (4194304 for PNG/TGA). Files up to
+                   16 MiB. List names with glyphbolt --export-formats.
+  --raster-font FILE
+                   PNG/TGA only. Use TrueType outlines (first face, 16 MiB,
+                   512 glyph and width pairs). Prefer a monospace face.
+                   Default: built-in ASCII and blocks.
+  --raster-bg VALUE PNG/TGA only. Use '#RRGGBB', '#RRGGBBAA' or transparent.
+                   Default: opaque black. Cell backgrounds take priority.
+                   Send PNG/TGA to --output FILE or redirect stdout.
+  Example: gbolt text Bolt --format png --raster-bg transparent --output bolt.png"
+}
+
+priv fn read_raster_font(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { FontFailure, std.sys.IoError } {
+    if path.is_empty() { return std.bytes.Bytes.new() }
+    std.sys.Fs.read_regular_bounded(path, glyphbolt.MAX_FONT_ZIP_BYTES) catch {
+        std.sys.IoError { kind: .Invalid, .. } => fail FontFailure {
+            message: "Use --raster-font with a regular TrueType file up to 16 MiB.",
+        },
+        _ => ?
+    }
+}
+
+priv fn parse_raster_font(path: str, data: [u8]) -> Option<glyphbolt.RasterFont> from { data } fails { FontFailure } {
+    if path.is_empty() { return .None }
+    let face = glyphbolt.RasterFont.from_bytes(data) catch { e => fail FontFailure { message: e.message() } }
+    .Some(move face)
+}
+
+priv fn publish_grid(req: Request, grid: glyphbolt.Grid, mode: glyphbolt.ColourMode,
+                     raster: Option<glyphbolt.RasterFont>, json: bool, images: [str] = [])
+    -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+    let .Some(format) = req.format else {
+        return publish(req, grid.to_text(mode, req.quantisation), json, images)
+    }
+    let options = glyphbolt.ExportOptions {
+        colour: mode, quantisation: req.quantisation, raster_background: req.raster_bg,
+        raster_font: if raster is .Some(face) { .Some(face) } else { .None },
+    }
+    let data = grid.export(format, options) catch { e => {
+        let code = match e {
+            .InvalidFont | .FontLimit => "invalid_font",
+            .Limit => "export_limit", .Empty => "export_empty", .InvalidOptions => "invalid_arguments",
+        }
+        report(json, code, e.message())
+        return 2
+    } }
+    publish(req, data, json, images)
+}

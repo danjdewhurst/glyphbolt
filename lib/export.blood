@@ -1,0 +1,107 @@
+namespace glyphbolt
+
+/// File encoders take a finished grid, including its viewport offset.
+/// Plain and ANSI use the existing terminal encoders.
+@derive(Copy, Eq)
+pub enum ExportFormat { Plain, Ansi, Html, Irc, Svg, PostScript, Troff, BBCode, Png, Tga }
+
+@derive(Copy)
+pub struct ExportOptions {
+    pub colour: ColourMode = .Truecolour
+    pub quantisation: Quantisation = .Rgb
+    /// PNG and TGA only. Borrow a validated TrueType face for this call.
+    pub raster_font: Option<view RasterFont> = .None
+    /// Straight 0xRRGGBBAA for cells without a background. Default is opaque black.
+    pub raster_background: Option<u32> = .None
+}
+
+pub const MAX_EXPORT_BYTES: u64 = 16_777_216
+priv const CELL_WIDTH: u64 = 8
+priv const CELL_HEIGHT: u64 = 16
+
+@derive(Copy, Eq)
+pub enum ExportError { Empty, Limit, InvalidOptions, InvalidFont, FontLimit }
+
+pub fn ExportError.message(error: ExportError) -> str {
+    match error {
+        .Empty => "Export needs a nonempty canvas. Keep at least one row and column.",
+        .Limit => "Export exceeds the canvas or 16 MiB file limit. Reduce dimensions or crop the grid.",
+        .InvalidOptions => "Choose compatible format, colour and raster settings.",
+        .InvalidFont => "Use a valid TrueType font with glyf outlines, up to 16 MiB.",
+        .FontLimit => "Raster font exceeds size or complexity limits. Use up to 512 glyph and width pairs.",
+    }
+}
+
+priv fn export_rgb(value: Colour, fallback: u32) -> u32 {
+    match value {
+        .Default => fallback,
+        .Indexed(index) => terminal_rgb(index),
+        .Rgb { r, g, b } => (r.to_u32() << 16) | (g.to_u32() << 8) | b.to_u32(),
+    }
+}
+
+// Files have no terminal theme. Choose contrasting ink for an unspecified
+// foreground only. Explicit colours must survive even when they coincide.
+priv fn export_ink(fg: Colour, background: u32) -> u32 {
+    if !(fg is .Default) { return export_rgb(fg, 0) }
+    let light = image_luminance((background >> 16).to_u8(), (background >> 8).to_u8(), background.to_u8()) >= 128
+    if light { 0 } else { 0xffffff }
+}
+
+priv fn export_style(style: Style, opts: ExportOptions) -> Style {
+    if opts.colour is .Plain { return Style {} }
+    terminal_style(style, opts.colour, opts.quantisation)
+}
+
+priv fn push_rgb(mut out: std.bytes.Bytes, rgb: u32) {
+    out.push_byte('#')
+    out.push_hex(rgb.to_u64(), 6, .Lower)
+}
+
+// The layout budget excludes empty rows above the canvas. An export
+// includes them, and a single grapheme can also contain many bytes.
+priv fn check_export(grid: Grid) fails { ExportError } {
+    let cols = grid.left + grid.columns
+    let rows = grid.above + grid.lines
+    if cols > MAX_WIDTH || rows > MAX_HEIGHT || cols * rows > MAX_CELLS { fail .Limit }
+    let remaining = MAX_EXPORT_BYTES
+    for row in grid.rows {
+        for run in row.runs {
+            if run.text.len() > remaining { fail .Limit }
+            remaining -= run.text.len()
+        }
+    }
+}
+
+priv fn export_size(grid: Grid, max_pixels: u64) -> (u64, u64) fails { ExportError } {
+    let width = (grid.left + grid.columns) * CELL_WIDTH
+    let height = (grid.above + grid.lines) * CELL_HEIGHT
+    if grid.columns == 0 || grid.lines == 0 { fail .Empty }
+    if width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE || width * height > max_pixels { fail .Limit }
+    (width, height)
+}
+
+/// Export without touching files or inspecting a terminal. The result owns
+/// its bytes. Text formats use UTF-8. Explicit dimensions include unpainted
+/// padding in graphical formats. Use fit_width or the Crop filter to trim it.
+pub fn Grid.export(grid: view Grid, format: ExportFormat, opts: ExportOptions = ExportOptions {})
+    -> Vec<u8> fails { ExportError } {
+    if !(format is .Png | .Tga) && (opts.raster_font.is_some() || opts.raster_background.is_some()) {
+        fail .InvalidOptions
+    }
+    check_export(grid)?
+    let result = match format {
+        .Plain | .Ansi => {
+            if format is .Ansi && opts.colour is .Plain { fail .InvalidOptions }
+            let mode = if format is .Plain { ColourMode.Plain } else { opts.colour }
+            let text = ""
+            if !write_grid_text(mut text, grid, mode, opts.quantisation, MAX_EXPORT_BYTES) { fail .Limit }
+            std.text.into_bytes(move text).into_vec()
+        },
+        .Irc | .Troff | .BBCode => export_lines(grid, format, opts)?,
+        .Html | .Svg | .PostScript => export_graphics(grid, format, opts)?,
+        .Png | .Tga => export_raster(grid, format, opts)?,
+    }
+    if result.len() > MAX_EXPORT_BYTES { fail .Limit }
+    move result
+}

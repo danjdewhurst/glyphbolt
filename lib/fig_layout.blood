@@ -19,16 +19,19 @@ priv struct Pen {
     style: Style
 }
 
+// A single painted tab can straddle several narrow lines. Its expanded
+// spaces share one byte offset, so keep the count when replaying a prefix.
+priv fn Pen.before(pen: Pen, other: Pen) -> bool {
+    pen.at < other.at || (pen.at == other.at && pen.spaces > other.spaces)
+}
+
 priv fn Pen.next(mut pen: Pen, text: str, end: u64, changes: [StyleChange], tab: u64) -> Option<i32> {
     if pen.spaces > 0 {
         pen.spaces -= 1
         return .Some(32)
     }
     while pen.at < end {
-        while pen.change < changes.len() && changes[pen.change].at <= pen.at {
-            pen.style = changes[pen.change].style
-            pen.change += 1
-        }
+        advance_style(pen.at, changes, mut pen.change, mut pen.style)
         let start = pen.at
         if text.byte(start) == '\t' {
             let count = tab - pen.column % tab
@@ -72,19 +75,28 @@ priv fn fig_wrap(mut pen: Pen, text: str, end: u64, changes: [StyleChange],
     loop {
         let before = pen
         let .Some(code) = pen.next(text, end, changes, opts.tab_width) else { return line }
-        let space = code == 32
+        let painted = code == 32 && opts.keep_painted_spaces && !(pen.style.bg is .Default)
+        let space = code == 32 && !painted
         if space {
             if !previous_space { split = before }
             resume = pen
         }
         previous_space = space
-        if add_code(mut line, font, code, pen.style, opts.width)? { continue }
+        if add_code(mut line, font, code, pen.style, opts.width)? {
+            // A painted separator stays on the completed line.
+            if painted { split = pen; resume = pen }
+            continue
+        }
         if opts.wrap is .None { fail .TooWide }
-        if opts.wrap is .Word && resume.at > start.at {
+        if opts.wrap is .Word && start.before(resume) {
             pen = resume
             if space {
                 pen.spaces = 0
                 while pen.at < end && (text.byte(pen.at) == ' ' || text.byte(pen.at) == '\t') {
+                    if opts.keep_painted_spaces {
+                        advance_style(pen.at, changes, mut pen.change, mut pen.style)
+                        if !(pen.style.bg is .Default) { break }
+                    }
                     if text.byte(pen.at) == '\t' { pen.column += opts.tab_width - pen.column % opts.tab_width }
                     else { pen.column += 1 }
                     pen.at += 1
@@ -93,13 +105,14 @@ priv fn fig_wrap(mut pen: Pen, text: str, end: u64, changes: [StyleChange],
             let prior_work = line.work
             line = FigLine.new(font, fig.horizontal, rtl)?
             line.work = prior_work
-            if start.at == split.at {
+            if !start.before(split) {
                 start = pen
                 resume = start
                 previous_space = false
                 continue
             }
-            while start.next(text, split.at, changes, opts.tab_width) is .Some(c) {
+            while start.before(split) {
+                let .Some(c) = start.next(text, split.at, changes, opts.tab_width) else { break }
                 if !add_code(mut line, font, c, start.style, opts.width)? { fail .TooWide }
             }
             return line
@@ -133,8 +146,7 @@ pub fn layout_figfont_bounded(input: str, font: FigFont, opts: Options, fig: Fig
     while next < text.len() {
         pen.at = next
         pen.column = 0
-        let end = std.bytes.next_line(text, mut next)
-        while end > pen.at && (text.byte(end - 1) == ' ' || text.byte(end - 1) == '\t') { end -= 1 }
+        let end = line_end(text, pen.at, std.bytes.next_line(text, mut next), changes, opts)
         loop {
             let line = fig_wrap(mut pen, text, end, changes, font, opts, fig)?
             let left = horizontal(opts.text_anchor, opts.width - line.width())
@@ -146,7 +158,8 @@ pub fn layout_figfont_bounded(input: str, font: FigFont, opts: Options, fig: Fig
         }
     }
     remaining -= banner.work
-    let rows = banner.into_rows(show_hardblank: fig.show_hardblank, ascii: opts.ascii)
+    let rows = banner.into_rows(show_hardblank: fig.show_hardblank, ascii: opts.ascii,
+                                keep_painted_spaces: opts.keep_painted_spaces)
     position_grid(Grid { rows, columns: opts.width }, opts)?
 }
 

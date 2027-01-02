@@ -35,6 +35,29 @@ priv fn line_width(cells: [Cell], gap: u64) -> u64 {
     width
 }
 
+// An export can retain painted margins without turning ordinary trailing
+// spaces into extra lines. Style changes use byte offsets in the clean text.
+priv fn line_end(text: str, start: u64, end: u64, changes: [StyleChange], opts: Options) -> u64 {
+    let visible = end
+    while visible > start && (text.byte(visible-1) == ' ' || text.byte(visible-1) == '\t') { visible -= 1 }
+    if !opts.keep_painted_spaces || visible == end { return visible }
+    // Search just this suffix. Empty lines may have many style changes
+    // that the main glyph cursor has not yet consumed.
+    let i = changes.partition_point { c => c.at < end }
+    let cursor = end
+    while i > 0 && cursor > visible {
+        i -= 1
+        let change = changes[i]
+        if change.at < cursor && !(change.style.bg is .Default) { return cursor }
+        cursor = change.at
+    }
+    if cursor > visible && !(opts.style.bg is .Default) { cursor } else { visible }
+}
+
+priv fn discard_space(cell: Cell, opts: Options) -> bool {
+    cell.text == " " && (!opts.keep_painted_spaces || cell.style.bg is .Default)
+}
+
 priv fn add_row(mut grid: Grid, letters: [Cell], opts: Options) fails { RenderError } {
     let banner = opts.font is .Banner
     let rows = if banner { FONT_HEIGHT } else { 1u64 }
@@ -42,7 +65,7 @@ priv fn add_row(mut grid: Grid, letters: [Cell], opts: Options) fails { RenderEr
     if opts.blank_lines is .Keep && opts.height > 0 && height > opts.height { fail .TooTall }
     if height > MAX_HEIGHT || height * opts.width > MAX_CELLS { fail .Limit }
     let end = letters.len()
-    while end > 0 && (letters[end-1].text == " " || letters[end-1].width == 0) { end -= 1 }
+    while end > 0 && (discard_space(letters[end-1], opts) || letters[end-1].width == 0) { end -= 1 }
     let width = line_width(letters[..end], if banner { 1 } else { 0 })
     let left = horizontal(opts.text_anchor, opts.width - width)
     for y in 0..rows {
@@ -56,7 +79,7 @@ priv fn add_row(mut grid: Grid, letters: [Cell], opts: Options) fails { RenderEr
                 append_run(mut row, cell.text, cell.style)
             }
         }
-        if banner { trim_row(mut row) }
+        if banner { trim_row(mut row, if opts.keep_painted_spaces { .Truecolour } else { .Plain }) }
         grid.rows.push(move row)
     }
 }
@@ -76,7 +99,7 @@ priv struct Line {
 }
 
 priv fn place(mut grid: Grid, mut line: Line, move cell: Cell, opts: Options) fails { RenderError } {
-    let space = cell.text == " "
+    let space = discard_space(cell, opts)
     if line.skip_spaces && space { return }
     line.skip_spaces = false
     let gap = if opts.font is .Banner { 1u64 } else { 0u64 }
@@ -92,7 +115,7 @@ priv fn place(mut grid: Grid, mut line: Line, move cell: Cell, opts: Options) fa
             if split == 0 { split = line.letters.len() }
         }
         let visible = split
-        while visible > 0 && line.letters[visible-1].text == " " { visible -= 1 }
+        while visible > 0 && discard_space(line.letters[visible-1], opts) { visible -= 1 }
         if visible > 0 || !(opts.wrap is .Word) {
             add_row(mut grid, line.letters.view_of()[..visible], opts)?
         }
@@ -131,15 +154,11 @@ pub fn layout(input: str, opts: Options) -> Grid fails { RenderError } {
     let ascii = opts.ascii || opts.font is .Banner
     while next < text.len() {
         let at = next
-        let end = std.bytes.next_line(text, mut next)
-        while end > at && (text.byte(end-1) == ' ' || text.byte(end-1) == '\t') { end -= 1 }
+        let end = line_end(text, at, std.bytes.next_line(text, mut next), changes, opts)
         let line = Line {}
         let column = 0u64
         while at < end {
-            while change < changes.len() && changes[change].at <= at {
-                style = changes[change].style
-                change += 1
-            }
+            advance_style(at, changes, mut change, mut style)
             let after = std.text.next_grapheme(text, at)
             let tab = text.byte(at) == '\t'
             let count = if tab { opts.tab_width - column % opts.tab_width } else { 1u64 }

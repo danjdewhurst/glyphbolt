@@ -102,6 +102,16 @@ Pipe a banner into a seeded slide. The 36 frames take 1.5 seconds at 24 fps on a
 
 Run `./gbolt animate --list-effects` to see the names. Try `--effect rain --height 9 --text-anchor s` in place of `--effect slide` to see drops turn into letters. Use `--effect rain,pour --loops 2` to play both effects twice.
 
+### Save a still image
+
+Save the 80-column landscape as a 640 × 320 SVG or a banner as a transparent PNG. Use `--export-formats` for the full list of [output names](docs/exports.md).
+
+```sh
+tmp=$(mktemp -d)
+./gbolt image examples/ridge.png --width 80 --format svg --output "$tmp/ridge.svg"
+./gbolt banner Bolt --filter rainbow --format png --raster-bg transparent --output "$tmp/bolt.png"
+```
+
 ### Draw a badge
 
 The [badge script](examples/bolt.draw) builds a lightning bolt from a polygon and a fill. Change the two `text` lines to put your own name and message on it.
@@ -157,6 +167,7 @@ We wrote Glyphbolt in [Blood](https://github.com/anomalyco/blood) so Blood progr
 - [Image formats, colour modes and limits](docs/images.md)
 - [Local Mermaid diagrams](docs/diagrams.md)
 - [Text animation, snapshots and playback](docs/animation.md)
+- [Still exports and dimensions](docs/exports.md)
 - [Blood library and font caching](docs/library.md)
 - [Performance checks](benchmarks/README.md)
 

@@ -33,6 +33,8 @@ pub struct Options {
     pub tab_width: u64 = 4
     pub ascii: bool = false
     pub preserve_colour: bool = false
+    /// Count trailing spaces with a background as part of the artwork.
+    pub keep_painted_spaces: bool = false
     pub style: Style = Style {}
     pub colour: ColourMode = .Plain
 }
@@ -147,13 +149,21 @@ priv fn write_row(mut out: str, row: Row, left: u64, mode: ColourMode, quantisat
 /// ramp. DIN99d selects the nearest fixed colour by perceptual distance.
 pub fn Grid.to_text(grid: Grid, mode: ColourMode, quantisation: Quantisation = .Rgb) -> str {
     let out = ""
+    let _ = write_grid_text(mut out, grid, mode, quantisation, std.u64.MAX)
+    out
+}
+
+// Explicit exports can exceed the file limit even when the input fits.
+// Stop at a row boundary and let the caller discard the partial result.
+priv fn write_grid_text(mut out: str, grid: Grid, mode: ColourMode, quantisation: Quantisation, limit: u64) -> bool {
     for _ in 0..grid.above + grid.top { out.push("\n") }
     for row in grid.rows {
         write_row(mut out, row, grid.left, mode, quantisation)
         out.push("\n")
+        if out.len() > limit { return false }
     }
     for _ in grid.top + grid.rows.len()..grid.lines { out.push("\n") }
-    out
+    out.len() <= limit
 }
 
 pub fn render(input: str, options: Options) -> str fails { RenderError } {

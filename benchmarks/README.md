@@ -245,3 +245,16 @@ before the next frame.
 
 The first two cases must give identical pixels. The pass includes blending
 and disposal. All three exclude file I/O, grid conversion and display time.
+
+## Still exports
+
+The **SVG export v1** CLI case converts the Ridge PNG to an 8 × 2 half-block grid
+and checks the [complete document](svg-export.txt). It uses a small grid to keep
+the expected output easy to inspect. The first run is a standalone baseline.
+Only compare builds that use the same input PNG.
+
+Run `blood bench -k bench_export --samples 31` to measure [grid encoding](../lib/export_bench.blood)
+without file I/O. Each case reuses an 80 × 23 RGB half-block grid sampled
+from the image benchmarks' 640 × 360 gradient. Compare each format across
+builds. The result includes the full HTML or SVG document, or rasterisation
+and compression of the PNG or TGA.

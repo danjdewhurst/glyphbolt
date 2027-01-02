@@ -10,7 +10,7 @@ The overview compares shared features. The tables below compare tools within eac
 
 | Project | Main use | Standard input | Auto width | RGB | Animation | HTML export | Animated GIF export |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Glyphbolt** | Text, banners, drawings, images, diagrams and animation | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
+| **Glyphbolt** | Text, banners, drawings, images, diagrams and animation | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | FIGlet.js | Text banners | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | pyfiglet | Text banners | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
 | FIGlet | Text banners | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
@@ -94,10 +94,10 @@ Use [`text --filter`](docs/banners.md#filtering-text-and-banners) for the normal
 | Rotate the canvas in 45° increments | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Trim empty canvas margins | ✓ | ✗ | ◐ | ✗ | ✓ | ◐ |
 | Add a border to rendered output | ✓ | ✗ | ✗ | ✗ | ✓ | ◐ |
-| Export IRC colour codes | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
-| Export banners as SVG or TGA | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
-| Export PostScript, troff or BBCode | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
-| List available export formats | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ |
+| Export IRC colour codes | ✓ | ✗ | ✗ | ✗ | ✓ | ✗ |
+| Export banners as SVG or TGA | ✓ | ✗ | ✗ | ✗ | ✓ | ✗ |
+| Export PostScript, troff or BBCode | ✓ | ✗ | ✗ | ✗ | ✓ | ✗ |
+| List available export formats | ✓ | ✗ | ✗ | ✗ | ✓ | ✗ |
 | Script drawings on an expandable character canvas | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Print in multiple directions, including diagonals | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Draw rectangles and polygons | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ |
@@ -109,6 +109,8 @@ Use [`text --filter`](docs/banners.md#filtering-text-and-banners) for the normal
 | Animate a canvas with timed refresh loops | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Step through drawing operations with a timed delay | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Experiment in a drawing REPL | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ |
+
+Glyphbolt [exports](docs/exports.md) text, banners, drawings and image grids with the same encoders.
 
 Glyphbolt uses its own [drawing instructions](docs/drawing.md#drawing-on-a-canvas). Use `cell` with explicit coordinates to inspect neighbours. Reflections transform supported directional symbols and leave other glyphs unchanged.
 
@@ -226,13 +228,13 @@ Chafa’s `--fg` describes the display palette in two-colour and uncoloured mode
 | Timed slideshow | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Save plain text without shell redirection | ✓ | ✗ | ✓ | ✓ | ◐ | ✗ |
 | Export ANSI file without shell redirection | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
-| Export SVG | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
-| Export PNG | ✗ | ✗ | ✓ | ✗ | ◐ | ✗ |
-| Choose font and background colour for raster exports | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Export SVG | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| Export PNG | ✓ | ✗ | ✓ | ✗ | ◐ | ✗ |
+| Choose font and background colour for raster exports | ✓ | ✗ | ✓ | ✗ | ✗ | ✗ |
 
 Glyphbolt [plays local animations](docs/images.md#playback-and-snapshots) with `--play`. Use `--snapshot` for a zero-based frame or `--slideshow-ms` for a series of stills. Infinite files play once by default. GIF [background disposal](docs/image-animation.md) can restore a palette colour where Chrome shows transparency.
 
-AIC supports background alpha for PNG and RGB backgrounds for GIF. When stdout is redirected, Artem may need `CLICOLOR_FORCE=1` to retain colour in ANSI and SVG files.
+Glyphbolt supports [TrueType fonts and background alpha](docs/exports.md#raster-fonts-and-backgrounds) for PNG and TGA. AIC supports background alpha for PNG and RGB backgrounds for GIF. When stdout is redirected, Artem may need `CLICOLOR_FORCE=1` to retain colour in ANSI and SVG files.
 
 ### Terminal protocols and performance
 

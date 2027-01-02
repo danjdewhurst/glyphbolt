@@ -96,6 +96,8 @@ Read each marker beside its entity. Each book has exactly one author. An author 
 
 ## Output and limits
 
+Use a [still export](exports.md) to share a finished diagram. For example, `./gbolt diagram --input examples/publish.mmd --width 80 --format svg` writes an SVG with selectable labels. Layout warnings still go to stderr.
+
 Use `--width N` for a target of 1–4096 display columns. The default is the output terminal width or 80 when saved, redirected or run with `--ignore-terminal`. Set `--spacing-x` and `--spacing-y` to 1–64 cells. Horizontal spacing defaults to 4. Vertical spacing defaults to 2 for flowcharts and entity tables and 1 for sequences. Labels and bends can need more space. Use `--padding 0` for a tight fit or up to 16 cells (default 1). This sets padding on all sides of flowchart nodes and beside sequence names, notes and table cells. A flowchart can use up to 33 connection points per side, excluding corners.
 
 A compact retry can reduce node, participant or relationship spacing to one cell. It preserves flowchart labels and padding. Sequence text can wrap between words or graphemes. Short words can still force a width warning. `--direction` only applies to flowcharts.

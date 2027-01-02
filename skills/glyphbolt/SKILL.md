@@ -81,6 +81,8 @@ Inspect the result in a monospaced view at the destination width. Compare a seco
 - If tones merge, try `--auto-contrast`. For banding in an ASCII gradient, try `--dither diffusion`. Remove dithering if it breaks up small lettering.
 - If a logo is only recognisable at a larger width, keep the requested limit and report which details were lost. Preserve important words as readable text alongside the art when appropriate.
 
+For a still file, choose a name from `glyphbolt --export-formats` and pass `--format NAME`. Use `--snapshot N` for an animation frame. Check the saved dimensions and colours in an independent reader. Use `--raster-bg transparent` for a transparent PNG or TGA. A file extension alone does not select a format.
+
 Check the exit status and keep stderr separate. For automation, add `--json-errors` and read the `code` field on failure. Use `--output FILE` for a new file. This sends the art to the file instead of stdout. Only use `--overwrite` when replacement is authorised.
 
 Verify the final artifact. For strict ASCII, allow only printable ASCII and newlines. For Unicode, count display columns. For ANSI, measure visible cells after excluding styling. In Markdown, preserve leading spaces inside a fenced text block and keep ANSI escapes out. When editing an existing document, change only the requested section.

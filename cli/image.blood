@@ -34,7 +34,8 @@ priv fn read_image(path: str, auto_orient: bool, mut bytes_left: u64, mut sheet:
     }
 }
 
-priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool, json: bool) -> u8
+priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
+                      raster: Option<glyphbolt.RasterFont>, json: bool) -> u8
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
     fails { Usage, FontFailure, std.sys.IoError } {
     if req.formats {
@@ -78,7 +79,7 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool, jso
         }
     }
     if req.motion.play || req.playback.snapshot.is_some() {
-        return image_animation(req, options, opts.colour, terminal, json)?
+        return image_animation(req, options, opts.colour, terminal, raster, json)?
     }
     let sheet = glyphbolt.ImageSheet.new(paths.len(), options, req.batch.layout) catch { e => {
         report(json, "image_layout", e.message())
@@ -129,6 +130,13 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool, jso
     }
     if req.motion.slides_ms > 0 {
         return slideshow(req, sheet, paths.len(), opts.colour, terminal, json)
+    }
+    if req.format.is_some() {
+        let grid = sheet.into_grid() catch { e => {
+            report(json, "image_layout", e.message())
+            return 2
+        } }
+        return publish_grid(req, grid, opts.colour, raster, json, paths)
     }
     let output = sheet.to_text(opts.colour, req.quantisation) catch { e => {
         report(json, "image_layout", e.message())
@@ -259,7 +267,8 @@ Shape matching (these options select --symbols match):
   --intensity N       Dither strength (0-100%, default 100). Zero disables it.
   --seed N            Unsigned 64-bit seed for --dither noise (default 0).
 
-  --output FILE       Save all images as one plain text or forced ANSI file.
+${export_help()}
+  --output FILE       Save all images in one file. Default: create only.
   --overwrite         Allow replacing a different regular file.
   --json-errors       Write code and message to stderr as JSON. An error on
                       a batch member includes image (starting at 1).
@@ -281,6 +290,7 @@ Examples:
   gbolt image examples/beacon.svg --width 72 --symbols half --colour rgb
   gbolt image examples/ridge.png tests/images/f.bmp --grid 2 --frame --labels
   printf '%s\\0' examples/ridge.png tests/images/f.bmp | gbolt image --files-from - --null
+  gbolt image examples/ridge.png --width 80 --format svg --output ridge.svg
   glyphbolt image --width 80 --symbols half --colour rgb < examples/ridge.png
   gbolt image examples/ridge.png --symbols braille --threshold 96
   gbolt image examples/ridge.png --symbols braille --outline 12:32

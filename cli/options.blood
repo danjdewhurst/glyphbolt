@@ -1,7 +1,7 @@
 namespace cli
 
 @derive(Copy, Eq)
-priv enum Command { Default, Version, Text, Banner, Diagram, Draw, Fonts, Image, Animate, Completions }
+priv enum Command { Default, Version, Exports, Text, Banner, Diagram, Draw, Fonts, Image, Animate, Completions }
 
 @derive(Copy, Eq)
 priv enum FontAction { List, Inspect, Preview, Validate, Install }
@@ -32,6 +32,9 @@ priv struct Request {
     action: Option<FontAction> = .None
     sample: str = "Glyphbolt"
     destination: str = ""
+    format: Option<glyphbolt.ExportFormat> = .None
+    raster_font: str = ""
+    raster_bg: Option<u32> = .None
     output: str = ""
     overwrite: bool = false
     ignore_terminal: bool = false
@@ -96,7 +99,8 @@ priv fn filter_value(value: str) -> glyphbolt.Filter fails { Usage } {
 }
 
 priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
-    if req.command is .Diagram && !(key is "--input" | "--output" | "--width" | "--colour") {
+    if req.command is .Diagram && !(key is "--input" | "--output" | "--width" | "--colour" |
+                                   "--format" | "--raster-font" | "--raster-bg") {
         return diagram_value(mut req.diagram, key, value)?
     }
     match key {
@@ -137,6 +141,9 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
         },
         "--sample" => { req.sample = value.clone() },
         "--to" => { req.destination = value.clone() },
+        "--format" => { req.format = .Some(parse_format(value)?) },
+        "--raster-font" => { req.raster_font = value.clone() },
+        "--raster-bg" => { req.raster_bg = .Some(raster_background(value)?) },
         "--output" => { req.output = value.clone() },
         "--width" => { req.options.width = number(value, glyphbolt.MAX_WIDTH)? },
         "--height" => { req.options.height = number(value, glyphbolt.MAX_HEIGHT)? },
@@ -228,6 +235,11 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
                 "--" => { literal = true; continue },
                 "--json-errors" => { continue },
                 "-h" | "--help" => { req.help = true; continue },
+                "--export-formats" => {
+                    if !(req.command is .Default) { fail Usage { message: "Use --export-formats on its own." } }
+                    req.command = .Exports
+                    continue
+                },
                 "--version" => {
                     if !(req.command is .Default | .Version) {
                         fail Usage { message: "Use --version on its own." }
@@ -323,6 +335,10 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
             req.operand = .Some(arg.to_owned())
         }
     }
+    if req.command is .Exports && (!seen.is_empty() || req.operand.is_some()) {
+        fail Usage { message: "Use --export-formats on its own." }
+    }
+    if !req.help { check_export_options(mut req)? }
     if req.command is .Version && req.help {
         fail Usage { message: "Use --help or --version separately." }
     }
@@ -352,6 +368,7 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
         if req.help { return req }
         for flag in seen.items_view() {
             if flag is "--ascii" | "--colour" | "--input" | "--output" | "--overwrite" |
+                "--format" | "--raster-font" | "--raster-bg" |
                 "--ignore-terminal" | "--width" | "--coordinates" | "--padding" | "--spacing-x" | "--spacing-y" {
                 continue
             }
@@ -365,7 +382,7 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
         if req.help { return req }
         for flag in seen.items_view() {
             if flag is "--ascii" | "--colour" | "--repl" { continue }
-            if !req.repl && (flag is "--input" | "--output" | "--overwrite") { continue }
+            if !req.repl && (flag is "--input" | "--output" | "--overwrite" | "--format" | "--raster-font" | "--raster-bg") { continue }
             fail Usage { message: "Unsupported drawing option. See glyphbolt draw --help." }
         }
         if req.repl && req.operand.is_some() {

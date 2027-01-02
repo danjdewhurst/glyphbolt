@@ -65,6 +65,9 @@ at frame 62. A hold or a suppressed newline applies only at the end.
 
 ## Snapshots and streams
 
+To [export a single frame](exports.md), add `--format` to a snapshot command.
+For example, `./gbolt animate Bolt --effect expand --snapshot 15 --width 8 --format svg` writes an SVG to stdout. Omit `--no-newline` with an explicit format.
+
 Frame indices start at zero. The default is 30 frames per effect at 30 fps with seed 0. Choose 1–1,000,000 frames across all effects and passes, 1–1,000 fps and an unsigned 64-bit seed. This command prints `Glyph` and a newline, without waiting for the other frames.
 
 ```sh

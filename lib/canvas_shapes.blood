@@ -133,6 +133,14 @@ priv fn draw_arm(p: Point, other: Point) -> u32 {
     if (other.x > p.x) == (other.y > p.y) { 32 } else { 16 }
 }
 
+priv fn pen_arms(text: view str) -> u32 {
+    match text {
+        "│" => 5, "─" => 10, "┌" => 6, "┐" => 12, "┘" => 9, "└" => 3,
+        "├" => 7, "┤" => 13, "┬" => 14, "┴" => 11, "┼" => 15,
+        "╱" => 16, "╲" => 32, "╳" => 48, _ => 0,
+    }
+}
+
 priv fn draw_joint(canvas: Canvas, p: Point, before: Point, after: Point) -> u32 {
     let arms = draw_arm(p, before) | draw_arm(p, after)
     let old = draw_read(canvas, p.x, p.y)
@@ -142,11 +150,7 @@ priv fn draw_joint(canvas: Canvas, p: Point, before: Point, after: Point) -> u32
         arms |= 1u32 << ((dir + old.turns) % 4).to_u32()
     } else if old.id >= 2 {
         let cell = draw_cell(canvas, old)
-        arms |= match cell.text {
-            "│" => 5, "─" => 10, "┌" => 6, "┐" => 12, "┘" => 9, "└" => 3,
-            "├" => 7, "┤" => 13, "┬" => 14, "┴" => 11, "┼" => 15,
-            "╱" => 16, "╲" => 32, "╳" => 48, _ => 0,
-        }
+        arms |= pen_arms(cell.text)
     }
     match arms & 48 { 16 => 16, 32 => 17, 48 => 18, _ => arms }
 }
