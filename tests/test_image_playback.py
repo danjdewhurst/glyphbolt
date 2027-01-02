@@ -179,10 +179,20 @@ class ImagePlayback(ImageCommands, unittest.TestCase):
         self.error("image_limit", "--play", "--width", "4096", "--height", "256", "--stretch",
                    "--loops", "100", WEBP)
         self.error("image_limit", "--slideshow-ms", "1", "--width", "80", "--loops", "1000000", RIDGE)
+        # Check the cost of a large, clipped GIF update before decoding
+        # its short pixel payload or sending the first frame.
+        clipped = bytearray(gif())
+        clipped[-11:-7] = struct.pack("<HH", 4096, 4096)
+        self.error("image_limit", "--play", "--loops", "17", *PLAIN, data=clipped)
         large = gif(1023, comment=2048)
         self.error("image_limit", "--play", *PLAIN, data=large)
         self.assertEqual(self.render("--play", "--frames", "1", *PLAIN, data=large), b"#\n")
-        self.error("image_limit", "--play", "--width", "1", data=apng(0xffffffff))
+        excessive = run("./gbolt", "image", "--play", "--json-errors", "--width", "1", data=apng(0xffffffff))
+        self.assertEqual((excessive.returncode, excessive.stdout), (2, b""))
+        self.assertEqual(json.loads(excessive.stderr)["code"], "image_limit")
+        self.assertIn("--loops 1", json.loads(excessive.stderr)["message"])
+        self.assertEqual(self.render("--play", "--loops", "1", *PLAIN, data=apng(0xffffffff)),
+                         self.render("--play", *PLAIN, data=apng(1)))
         self.assertEqual(self.render("--play", "--frames", "1", *PLAIN, data=apng(0xffffffff)), b"#\n")
 
 
@@ -215,6 +225,19 @@ class TerminalImages(PlaybackTerminal, unittest.TestCase):
         self.assertEqual(err, b"")
         self.assertEqual(out.count(HIDE), 1)
         self.assertTrue(out.endswith(RESTORE + LEAVE))
+
+    def test_resume_and_stalled_output(self):
+        status, out, err = self.terminal("./gbolt", "--play", "--alternate-screen", WEBP, "--fps", "10",
+                                         "--loops", "2", action="suspend", command="image")
+        self.assertEqual((status, err), (0, b""))
+        self.assertIn(RESTORE + LEAVE + b"$ fg\r\n" + ENTER, out)
+        self.assertTrue(out.endswith(RESTORE + LEAVE))
+        status, out, err = self.terminal("./gbolt", "--slideshow-ms", "50", "--loops", "2",
+                                         "--height", "1", RIDGE, WEBP, stall=0.45, command="image")
+        self.assertEqual((status, err), (0, b""))
+        self.assertEqual(out.count(CLEAR), 4)
+        self.assertTrue(out.endswith(RESTORE + b"\r\n"))
+        self.assertGreaterEqual(time.monotonic() - self.unblocked, 0.1)
 
     def test_still_and_dumb_terminal_never_enter_playback(self):
         for flags, term, expected in ((("--snapshot", "1"), "xterm", b"##\r\n"),

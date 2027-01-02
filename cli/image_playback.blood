@@ -80,7 +80,7 @@ priv fn image_delay_ns(raw: u64, speed: u64) -> u64 {
 }
 
 priv fn image_limits(json: bool) -> u8 needs { std.sys.Stdio } {
-    report(json, "image_limit", "Reduce the image size, frame count or loops. Try --frames or --snapshot.")
+    report(json, "image_limit", "Reduce the image size or playback length. Try --loops 1, --frames or --snapshot.")
     2
 }
 
@@ -126,7 +126,7 @@ priv fn image_animation(req: Request, move options: glyphbolt.ImageOptions, mode
     // A small patch still requires sampling the full canvas. Also bound
     // repeated decoding of large files with tiny image rectangles.
     let passes = if info.frame_count == 1 { 1u64 } else { (count + info.frame_count - 1) / info.frame_count }
-    if count * info.width * info.height > glyphbolt.MAX_ANIMATION_PIXELS ||
+    if count * info.pixels_per_frame() > glyphbolt.MAX_ANIMATION_PIXELS ||
        passes * bytes.len() > 512 * 1024 * 1024 { return image_limits(json) }
     let renderer = glyphbolt.ImageRenderer.new(options) catch { e => {
         report(json, "image_layout", e.message())

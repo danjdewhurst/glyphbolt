@@ -81,15 +81,46 @@ test "GIF animation bounds its input, canvas and every later rectangle before de
     data.put_u16_le(8, 4096)
     assert (try open_animation(data)) is .Err(.Limit)
     let invalid = animation_gif()
-    invalid.put_u16_le(76, 2) // Second rectangle hangs off the canvas.
-    assert (try open_animation(invalid)) is .Err(.Invalid)
+    invalid.put_u16_le(76, 2)
+    invalid.put_u16_le(80, 1024)
+    invalid.put_u16_le(82, 2048)
+    assert open_animation(invalid)?.info().pixels_per_frame() == 2_097_152
+    invalid.put_u16_le(80, 16_385) // An offscreen rectangle still has a size limit.
+    assert (try open_animation(invalid)) is .Err(.Limit)
     // The still reader deliberately does not decode later frames.
     assert decode_image(invalid)?.width == 2
-    let bad_loop = animation_gif()
-    bad_loop[40] = 2
-    assert (try open_animation(bad_loop)) is .Err(.Invalid)
     assert (try open_animation("unknown")) is .Err(.Unsupported)
     assert (try open_animation("")) is .Err(.Invalid)
+}
+
+test "GIF animation clips offscreen updates and skips unrelated extension sub-blocks" {
+    let src = animation_gif()
+    src.put_u16_le(76, 2) // Second frame starts just outside the canvas.
+    src[70] = 0xf1 // Unspecified disposal and reserved flags.
+    let data: Vec<u8> = []
+    data.push_bytes(src[..43])
+    data.push_bytes(b"\x05\x02\x00\x00\x00\x00\x00")
+    data.push_bytes(b"\x21\xff\x0bANIMEXTS1.0\x05\x02\x00\x00\x00\x00\x03\x01\x04\x00\x00")
+    data.push_bytes(src[44..])
+    let reader = open_animation(data)?
+    assert reader.info().plays() == 5
+    let .Some(frame) = reader.select(1)? else { assert false; return }
+    assert frame.pixels.rgba.view_of().eq(b"\xff\x00\x00\xff\x00\x00\x00\x00")
+    assert reader.next()? is .Some(third) && third.pixels.rgba[5] == 255
+    let hints = animation_gif()
+    hints[40] = 2
+    assert open_animation(hints)?.info().loop_count is .None
+}
+
+test "GIF background disposal on an opaque canvas restores palette colour" {
+    for flags in [8u8, 9u8] {
+        let src = animation_gif()
+        src[47] = 4 // The first frame does not declare transparency.
+        src[93] = flags // Clear the third rectangle, with and without a transparent index.
+        let reader = open_animation(src)?
+        let .Some(last) = reader.select(3)? else { assert false; return }
+        assert last.pixels.rgba[4..8].eq(b"\x00\x00\x00\xff")
+    }
 }
 
 test "GIF animation reports a late raster error until rewound" {

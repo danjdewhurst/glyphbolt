@@ -47,12 +47,20 @@ APNG uses a denominator of 100 when the stored denominator is zero.
 `reader.info()` returns an `AnimationInfo` with `format`, `width`, `height`,
 `frame_count` and the raw `loop_count`. Use `info.plays()` for the total
 number of passes, including the first. Zero means repeat forever.
+For a conservative pixel budget, use `info.pixels_per_frame()`. It returns
+the larger of the canvas area and the largest encoded GIF rectangle.
 
 | Format | Raw loop count | Canvas |
 | --- | --- | --- |
-| `.Gif` | Extra repeats. A missing extension gives `.None` and one pass. | Uses the GIF palette, transparency and disposal instructions. A single image is one frame. |
+| `.Gif` | Extra repeats. A missing extension gives `.None` and one pass. | Clips updates to the logical screen and counts the whole decoded rectangle towards the work limit. The last recognised loop extension wins. A single image is one frame. |
 | `.Apng` | Total plays. | Starts transparent. A separate default PNG image is excluded. Supports source, over, background and previous. |
 | `.Webp` | Total plays. | Reads VP8, VP8 with an alpha plane, and VP8L. Uses transparent black for the initial canvas and background disposal, as in libwebp. The optional background colour is a display hint. |
+
+The Blood GIF decoder follows Pillow for background disposal. The first
+frame decides whether the canvas supports transparency. If the first
+frame is opaque, clearing a later rectangle can restore an opaque palette
+colour where a browser such as Chrome would show transparency. A frame
+without a transparent index can also restore the background colour.
 
 For a still, `glyphbolt.decode_image` keeps its existing behaviour. It
 returns the first GIF or WebP image and the default PNG image. In APNG a
