@@ -331,6 +331,7 @@ SVG drawing work across all files: four times the single-image limit.
 Playback: 1000000 frames, 134217728 cells, 536870912 canvas pixels,
 512 MiB across file passes. Continuous loops apply these limits per pass.
 Exit: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout error.
+Ctrl+C during the interactive probe exits with status 130.
 
 Examples:
   gbolt image examples/ridge.png --graphics auto

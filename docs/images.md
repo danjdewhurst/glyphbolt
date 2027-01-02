@@ -133,7 +133,7 @@ Run `./gbolt image examples/ridge.png --graphics probe` at a local prompt when t
 
 This is the only graphics mode that sends queries. Glyphbolt asks for a [Kitty test pixel](https://sw.kovidgoyal.net/kitty/graphics-protocol/#querying-support-and-available-transmission-mediums), [terminal version](https://iterm2.com/documentation-escape-codes.html) and [primary device attributes](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html). A complete reply selects Kitty, iTerm2 3.5+ or Sixel, in that order. Missing or malformed replies give character output.
 
-Glyphbolt reads up to 512 bytes for up to 150 ms. Avoid typing during that interval. Keystrokes can be consumed as replies and late replies on slow connections can reach the shell. Use `auto` or select a protocol explicitly when working remotely. A failed query write or terminal restore reports `output_error` and exits with 1.
+Glyphbolt reads up to 512 bytes for up to 150 ms. Avoid typing during that interval. Keystrokes can be consumed as replies and late replies on slow connections can reach the shell. Use `auto` or select a protocol explicitly when working remotely. Ctrl+C during the probe exits with status 130. A failed query write or terminal restore reports `output_error` and exits with 1.
 
 Glyphbolt skips the query for pipes on either side, pending input, missing pixel dimensions, non-empty `NO_COLOR` and detected multiplexers. It also skips an unset or empty `TERM`, `TERM=dumb`, `TERM=unknown` and `TERM=linux`. The same file, batch and character-option rules apply as for `auto`. Redirection never includes a query.
 

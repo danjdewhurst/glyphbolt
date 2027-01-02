@@ -15,9 +15,9 @@ priv fn probe_reply(reply: str) -> Option<glyphbolt.GraphicsProtocol> {
     let parts = reply[..reply.len() - 1].clone().split("\x1b[?")
     if parts.len() != 2 { return .None }
     let fields = parts[1].split(";")
-    // Only VT220-style primary attributes assign feature numbers.
+    // Service classes 61 through 65 report a list of features.
     // Older VT100-style replies have option bit masks instead.
-    let feature_list = !fields.is_empty() && (fields[0] is "62" | "63" | "64" | "65")
+    let feature_list = !fields.is_empty() && (fields[0] is "61" | "62" | "63" | "64" | "65")
     let sixel = false
     for i in 0..fields.len() {
         let field = fields[i]
@@ -42,9 +42,9 @@ priv fn probe_reply(reply: str) -> Option<glyphbolt.GraphicsProtocol> {
             let byte = name.byte(j)
             if byte < 32 || byte > 126 { return .None }
         }
-        if name.starts_with("iTerm2") {
-            if accepted { return .None }
-            if iterm_multipart(name[6..].trim()) { return .Some(.ITerm2) }
+        // A positive Kitty reply takes precedence over version hints.
+        if !accepted && name.starts_with("iTerm2 ") && iterm_multipart(name[7..].trim()) {
+            return .Some(.ITerm2)
         }
     }
     if accepted { return .Some(.Kitty) }
@@ -113,13 +113,16 @@ priv fn probe_graphics() -> Option<glyphbolt.GraphicsProtocol>
 }
 
 test "image probe accepts ordered complete terminal replies" {
+    let both = "\x1b_Gi=31;OK\x1b\\\x1bP>|iTerm2 3.6.0\x1b\\\x1b[?62;4c"
+    assert probe_reply(both) == .Some(.Kitty)
+    assert probe_reply("\x1b[?61;4;6;7;14;21;22;23;24;28;32;42c") == .Some(.Sixel)
     assert probe_reply("\x1b[?63;4c") == .Some(.Sixel)
     assert probe_reply("\x1bP>|XTerm(407)\x1b\\\x1b[?63;1;2;4;6;9;15;17;22;28c") == .Some(.Sixel)
     assert probe_reply("\x1b_Gi=31;OK\x1b\\\x1b[?62;4c") == .Some(.Kitty)
     assert probe_reply("\x1bP>|iTerm2 3.5.0\x1b\\\x1b[?62;4c") == .Some(.ITerm2)
     assert probe_reply("\x1b_Gi=31;OK\x1b\\\x1b[?1;2c") == .Some(.Kitty)
     for reply in ["\x1b[?1;4c", "\x1b[?6;4c", "\x1b[?99;4c", "", "\x1b[?4c", "\x1b[?63;14c",
-                  "\x1b[?63;;4c", "\x1b[?63;4", "\x1b[?63;4cc",
+                  "\x1bP>|iTerm23.5.0\x1b\\\x1b[?63c", "\x1b[?63;;4c", "\x1b[?63;4", "\x1b[?63;4cc",
                   "x\x1b[?63;4c", "\x1b_Gi=32;OK\x1b\\\x1b[?63;4c", "\x1b_Gi=31;OK\x1b\\",
                   "\x1bP>|iTerm2 3.4.5\x1b\\\x1b[?63c", "\x1bP>|\x07\x1b\\\x1b[?63;4c"] {
         assert probe_reply(reply).is_none()

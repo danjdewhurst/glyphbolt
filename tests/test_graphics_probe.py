@@ -89,8 +89,13 @@ class GraphicsProbe(unittest.TestCase):
 
     def test_probe_routes_complete_replies_including_split_packets(self):
         version = b"\x1bP>|iTerm2 3.5.0" + ST
-        for name, chunks in [("kitty", [OK, DA]), ("iterm2", [version, b"\x1b[?63c"]),
-                             ("sixel", [b"\x1bP>|XTerm(407)" + ST, DA])]:
+        for name, chunks in [
+            ("kitty", [OK, DA]),
+            ("kitty", [OK, version, DA]),
+            ("iterm2", [version, b"\x1b[?63c"]),
+            ("sixel", [b"\x1bP>|XTerm(407)" + ST, DA]),
+            ("sixel", [b"\x1b[?61;4;6;7;14;21;22;23;24;28;32;42c"]),
+        ]:
             expected = run("./glyphbolt", "image", RIDGE, "--graphics", name).stdout + b"\r\n"
             self.assertTrue(expected.startswith(ESC))
             self.assertEqual(self.invoke(reply=chunks), expected)
@@ -99,7 +104,8 @@ class GraphicsProbe(unittest.TestCase):
 
     def test_unanswered_partial_or_unsolicited_replies_fall_back(self):
         expected = self.invoke(mode="characters")
-        for reply in [b"", b"\x1b[?4c", b"\x1b[?1;4c", b"\x1b[?99;4c", b"\x1b[?62;14c", b"\x1b[?62;4", b"\x1b_Gi=32;OK" + ST + DA,
+        for reply in [b"", b"\x1b[?4c", b"\x1b[?1;4c", b"\x1b[?99;4c",
+                      b"\x1b[?62;14c", b"\x1b[?62;4", b"\x1b_Gi=32;OK" + ST + DA,
                       b"\x1b]52;private" + ST + DA, b"\xff" + DA, b"x" * 512]:
             self.assertEqual(self.invoke(reply=[reply], env=KITTY), expected)
         self.assertEqual(self.invoke(reply=[b"\x03"], expected=130), b"")
@@ -107,6 +113,15 @@ class GraphicsProbe(unittest.TestCase):
             # The runtime can close a pending hyperlink on abnormal exit.
             self.assertIn(self.invoke(reply=sig, expected=(-sig, 128 + sig)), (b"", ESC + b"]8;;" + ST))
         self.assertTrue(self.invoke(reply="suspend").endswith(expected))
+
+    def test_probe_bounds_the_complete_reply(self):
+        prefix = b"\x1bP>|"
+        suffix = ST + DA
+        room = 512 - len(prefix) - len(suffix)
+        sixel = self.invoke(mode="sixel")
+        characters = self.invoke(mode="characters")
+        self.assertEqual(self.invoke(reply=[prefix + b"x" * room + suffix]), sixel)
+        self.assertEqual(self.invoke(reply=[prefix + b"x" * (room + 1) + suffix]), characters)
 
     def test_pending_keyboard_input_stays_queued(self):
         expected = self.invoke(mode="characters")
