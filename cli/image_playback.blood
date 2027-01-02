@@ -79,8 +79,8 @@ priv fn image_delay_ns(raw: u64, speed: u64) -> u64 {
     std.num.min(60_000_000_000, std.num.max(1_000_000, ns * 100 / speed))
 }
 
-priv fn image_limits(json: bool) -> u8 needs { std.sys.Stdio } {
-    report(json, "image_limit", "Reduce the image size or playback length. Try --loops 1, --frames or --snapshot.")
+priv fn playback_limit(json: bool) -> u8 needs { std.sys.Stdio } {
+    report(json, "image_limit", "Reduce the image size or playback length. Try --loops 1 or a smaller --frames value.")
     2
 }
 
@@ -88,7 +88,7 @@ priv fn image_animation_error(error: glyphbolt.ImageError, json: bool) -> u8 nee
     match error {
         .Unsupported => report(json, "unsupported_image", "Use GIF, APNG or animated WebP. For a still image omit --play or --snapshot."),
         .Invalid => report(json, "invalid_image", "The animation is malformed or truncated."),
-        .Limit => return image_limits(json),
+        .Limit => report(json, "image_limit", "This animation exceeds a file limit. Use a shorter or smaller file."),
     }
     2
 }
@@ -122,12 +122,12 @@ priv fn image_animation(req: Request, move options: glyphbolt.ImageOptions, mode
         } }
         return publish(req, frame_text(grid, mode, play.newline, req.quantisation), json)
     }
-    let count = play_count(req, info.frame_count, info.plays()) catch { e => return image_animation_error(e, json) }
+    let count = play_count(req, info.frame_count, info.plays()) ?? return playback_limit(json)
     // A small patch still requires sampling the full canvas. Also bound
     // repeated decoding of large files with tiny image rectangles.
     let passes = if info.frame_count == 1 { 1u64 } else { (count + info.frame_count - 1) / info.frame_count }
     if count * info.pixels_per_frame() > glyphbolt.MAX_ANIMATION_PIXELS ||
-       passes * bytes.len() > 512 * 1024 * 1024 { return image_limits(json) }
+       passes * bytes.len() > 512 * 1024 * 1024 { return playback_limit(json) }
     let renderer = glyphbolt.ImageRenderer.new(options) catch { e => {
         report(json, "image_layout", e.message())
         return 2
@@ -136,7 +136,7 @@ priv fn image_animation(req: Request, move options: glyphbolt.ImageOptions, mode
         report(json, "image_layout", e.message())
         return 2
     } }
-    if count * cols * rows > MAX_PLAYBACK_WORK { return image_limits(json) }
+    if count * cols * rows > MAX_PLAYBACK_WORK { return playback_limit(json) }
     let writer = frame_writer(play, mode, terminal)
     let result = play_image_frames(req, mut reader, renderer, mode, mut writer, count) catch { e => {
         let closed = end_playback(writer, .Done, json)
@@ -175,12 +175,12 @@ priv fn play_image_frames(req: Request, mut reader: glyphbolt.ImageAnimation,
 priv fn slideshow(req: Request, sheet: glyphbolt.ImageSheet, length: u64, mode: glyphbolt.ColourMode,
                   terminal: bool, json: bool) -> u8
     needs { std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } {
-    let count = play_count(req, length, 1) catch { e => return image_animation_error(e, json) }
+    let count = play_count(req, length, 1) ?? return playback_limit(json)
     let (cols, rows) = sheet.slide_size() catch { e => {
         report(json, "image_layout", e.message())
         return 2
     } }
-    if count * cols * rows > MAX_PLAYBACK_WORK { return image_limits(json) }
+    if count * cols * rows > MAX_PLAYBACK_WORK { return playback_limit(json) }
     let writer = frame_writer(req.playback, mode, terminal)
     let index = 0u64
     let duration = req.motion.slides_ms * 1000

@@ -51,6 +51,18 @@ def apng(plays=1, corrupt=False):
 
 
 class ImagePlayback(ImageCommands, unittest.TestCase):
+    def test_file_limits_apply_before_frame_selection(self):
+        header = gif()[:19]
+        pair = gif()[19:-1]
+        too_many = header + pair * 1025 + b";"
+        for flags in (("--snapshot", "0"), ("--play", "--frames", "1")):
+            proc = run("./gbolt", "image", "--json-errors", *flags, data=too_many)
+            self.assertEqual((proc.returncode, proc.stdout), (2, b""))
+            error = json.loads(proc.stderr)
+            self.assertEqual(error["code"], "image_limit")
+            self.assertIn("file", error["message"])
+            self.assertNotIn("--loops", error["message"])
+
     def test_gif_repeat_extension_and_absolute_loop_override(self):
         expected = b"#\n# #\n"
         for repeats, count in ((None, 1), (0, 1), (1, 2), (2, 3)):

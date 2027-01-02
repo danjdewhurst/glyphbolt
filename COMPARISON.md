@@ -230,7 +230,7 @@ Chafa’s `--fg` describes the display palette in two-colour and uncoloured mode
 | Export PNG | ✗ | ✗ | ✓ | ✗ | ◐ | ✗ |
 | Choose font and background colour for raster exports | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
 
-Glyphbolt [plays local animations](docs/images.md#playback-and-snapshots) with `--play`. Use `--snapshot` for a zero-based frame or `--slideshow-ms` for a series of stills. Infinite files play once by default.
+Glyphbolt [plays local animations](docs/images.md#playback-and-snapshots) with `--play`. Use `--snapshot` for a zero-based frame or `--slideshow-ms` for a series of stills. Infinite files play once by default. GIF [background disposal](docs/image-animation.md) can restore a palette colour where Chrome shows transparency.
 
 AIC supports background alpha for PNG and RGB backgrounds for GIF. When stdout is redirected, Artem may need `CLICOLOR_FORCE=1` to retain colour in ANSI and SVG files.
 

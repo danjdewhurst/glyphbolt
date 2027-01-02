@@ -52,7 +52,7 @@ the larger of the canvas area and the largest encoded GIF rectangle.
 
 | Format | Raw loop count | Canvas |
 | --- | --- | --- |
-| `.Gif` | Extra repeats. A missing extension gives `.None` and one pass. | Clips updates to the logical screen and counts the whole decoded rectangle towards the work limit. The last recognised loop extension wins. A single image is one frame. |
+| `.Gif` | Extra repeats. A missing extension gives `.None` and one pass. | The first frame must fit the logical screen. Later updates are clipped. The full rectangle counts towards the work limit. The last recognised loop extension wins. A single image is one frame. |
 | `.Apng` | Total plays. | Starts transparent. A separate default PNG image is excluded. Supports source, over, background and previous. |
 | `.Webp` | Total plays. | Reads VP8, VP8 with an alpha plane, and VP8L. Uses transparent black for the initial canvas and background disposal, as in libwebp. The optional background colour is a display hint. |
 
