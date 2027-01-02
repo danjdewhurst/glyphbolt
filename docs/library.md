@@ -151,6 +151,10 @@ assert pair.grid.width() == 19 && pair.warnings.is_empty()
 
 `parse_flowchart` retains [compound node shapes](diagrams.md#compound-node-shapes) when you reuse a node ID. Each `render` call sizes the outlines for the requested padding and routes the edges to their visible sides. For example, `glyphbolt.render_flowchart("graph LR; A[[Go]]-->B[(DB)]", .{ padding: 0, width: 13 })?` produces a 13-column compact diagram in either encoding.
 
+In a Blood string, `"graph LR\nA[Read\norder] --> B"` uses physical line breaks. The [multiline label](diagrams.md#multiline-node-labels) displays the same two rows as `"graph LR; A[Read\\norder] --> B"`. A missing target after the arrow gives `.Edge` on line 3 of the first source and line 1 of the second.
+
+The [shape and label attributes](diagrams.md#shape-and-label-attributes) in `graph LR; A@{shape: subproc, label: Go} --> B@{shape: db, label: DB}` produce that same layout. Set only `shape` to preserve earlier text or only `label` to preserve the outline. Unknown shapes and repeated fields return `.Node`. Malformed labels can return `.Label`.
+
 Links to [named subgraphs](diagrams.md#links-to-named-subgraphs) resolve during parsing, including forward references. For `graph LR; In --> G --> Out; subgraph G [Jobs]; X; end`, `node_count()` returns 3, `subgraph_count()` returns 1 and `edge_count()` returns 2. Conflicting frame and node IDs produce `.FrameNode`.
 
 ## Exporting a grid

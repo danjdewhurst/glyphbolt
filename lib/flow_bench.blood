@@ -44,12 +44,29 @@ pub fn bench_frame_flowchart(mut b: std.perf.Bencher) -> u64 {
     classDef ready color:#27c187
     class Test,Live ready
 "
+    flow_unpadded_bench(mut b, source)
+}
+
+priv fn flow_unpadded_bench(mut b: std.perf.Bencher, source: str) -> u64 {
     let total = 0u64
     while b.step() {
         let output = render_flowchart(source, .{ padding: 0 }) ?? return 0
         total += output.grid.to_text(.Plain).len().black_box()
     }
     total
+}
+
+/// Continue a box, a cylinder and a stadium across physical source lines.
+pub fn bench_multiline_flowchart(mut b: std.perf.Bencher) -> u64 {
+    let source = "flowchart LR
+    A[\"Read
+order\"] -->|valid| B[(Order
+queue)] --> C([\"Pack
+and ship\"])
+    classDef ready color:#27c187
+    class C ready
+"
+    flow_unpadded_bench(mut b, source)
 }
 
 /// Include a two-row title, six compound outlines and two labelled branches.
@@ -66,12 +83,26 @@ flowchart LR
     classDef ready color:#27c187
     class E ready
 "
-    let total = 0u64
-    while b.step() {
-        let output = render_flowchart(source, .{ padding: 0 }) ?? return 0
-        total += output.grid.to_text(.Plain).len().black_box()
-    }
-    total
+    flow_unpadded_bench(mut b, source)
+}
+
+/// Include attribute aliases, a forward reference and an earlier label.
+pub fn bench_attribute_flowchart(mut b: std.perf.Bencher) -> u64 {
+    let source = "---
+title: |-
+  Order processing
+  From cart to warehouse
+---
+flowchart LR
+    A@{ shape: lean-r, label: \"Order\" } --> B[Validate] --> C
+    B@{ shape: subproc }
+    C@{ label: \"Paid?\", shape: hex }
+    C -->|yes| D@{ shape: db, label: Orders } --> E@{ shape: stadium, label: Ship }
+    C -->|no| F@{ shape: odd, label: Review }
+    classDef ready color:#27c187
+    class E ready
+"
+    flow_unpadded_bench(mut b, source)
 }
 
 /// A box starting with an escaped quote shares its prefix with a slant.

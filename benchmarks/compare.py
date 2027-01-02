@@ -144,9 +144,15 @@ def main():
                   ("draw", "--play", "--input", "examples/radio.draw", "--ascii", "--no-colour")),
         "flowchart": ("Mermaid flowchart (80 columns)", ("examples/publish.mmd",),
                       ("diagram", "--input", "examples/publish.mmd", "--width", "80", "--ascii", "--no-colour")),
+        "labels": ("Multiline flowchart nodes (80 columns)", ("examples/labels.mmd",),
+                   ("diagram", "--input", "examples/labels.mmd", "--width", "80", "--padding", "0",
+                    "--ascii", "--no-colour")),
         "orders": ("Compound flowchart and multiline title (80 columns)", ("examples/orders.mmd",),
                    ("diagram", "--input", "examples/orders.mmd", "--width", "80", "--padding", "0",
                     "--ascii", "--no-colour")),
+        "order-shapes": ("Flowchart shape attributes (80 columns)", ("examples/order-shapes.mmd",),
+                         ("diagram", "--input", "examples/order-shapes.mmd", "--width", "80",
+                          "--padding", "0", "--ascii", "--no-colour")),
         "frames": ("Named flowchart frames (80 columns)", ("examples/frames.mmd",),
                    ("diagram", "--input", "examples/frames.mmd", "--width", "80", "--padding", "0",
                     "--ascii", "--no-colour")),
@@ -219,7 +225,8 @@ def main():
     }
     for name, (_, sources, arguments) in workloads.items():
         extension = {"gif-export": "gif", "webp-export": "webp", "sixel": "b64"}.get(name, "txt")
-        fixture = f"{name}.{extension}"
+        # The two order diagrams use different syntax for the same artwork.
+        fixture = "orders.txt" if name == "order-shapes" else f"{name}.{extension}"
         builds = comparable_builds(paths, fixture, *sources)
         if "candidate" in builds:
             flags = tuple(str(paths["candidate"].parent / arg) if arg in sources else arg

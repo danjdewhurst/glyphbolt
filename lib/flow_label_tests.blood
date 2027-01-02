@@ -1,0 +1,127 @@
+namespace glyphbolt
+
+test "physical rows in square-bracketed flowchart nodes match existing label breaks" {
+    let forms: Vec<str> = [
+        "[X]", "[(X)]", "[[X]]", "([X])", "[/X/]", "[\\X\\]", "[/X\\]", "[\\X/]",
+    ]
+    for form in forms {
+        let escaped = form.replace("X", "\"界\\né\"")
+        let old = parse_flowchart("graph LR; Start --> N$escaped ==>|ok| End")?
+        for ending in ["\n", "\r\n"] {
+            let rows = form.replace("X", "\"界${ending}é\"")
+            let graph = parse_flowchart("flowchart LR; Start --> N$rows ==>|ok| End")?
+            assert graph.node_count() == 3 && graph.edge_count() == 2
+            assert graph.items[2].shape == old.items[2].shape && graph.items[2].label.width == 2
+            assert graph.items[2].label.lines == ["界", "é"].to_vec()
+            assert graph.items[2].line == 1 && graph.items[3].line == 2
+            assert graph.edges[0].line == 1 && graph.edges[1].line == 2
+            for options in [FlowOptions {}, FlowOptions { padding: 0, ascii: true, width: 6 }] {
+                let plain = graph.render(options)?
+                let expected = old.render(options)?
+                assert plain.grid.to_text(.Plain) == expected.grid.to_text(.Plain)
+                assert plain.compacted == expected.compacted && plain.warnings == expected.warnings
+            }
+        }
+    }
+}
+
+test "physical rows preserve quoted markers, whitespace, classes and later statements" {
+    let source = "---\ntitle: Deliver\n---\ngraph LR; In --> G; subgraph G [Work]; A[\"a ] ; %%\n"
+    let rest = "  \\\"quoted\\\" & [b] -->\n\nend  \"]:::ready & B[First\nSecond] -->|ok| C[(One\nTwo)]; end;"
+    let graph = parse_flowchart("$source$rest classDef ready color:#f30; C --> Out %% skip ; D")?
+    assert graph.node_count() == 5 && graph.subgraph_count() == 1 && graph.edge_count() == 4
+    assert graph.items[3].label.lines == ["a ] ; %%", "  \"quoted\" & [b] -->", "", "end  "].to_vec()
+    assert graph.items[3].colour != .Default && graph.items[3].class_line == 7
+    assert graph.items[4].label.lines == ["First", "Second"].to_vec()
+    assert graph.items[4].line == 7 && graph.items[5].line == 8
+    assert graph.edges[1].line == 8 && graph.edges[2].line == 8 && graph.edges[3].line == 9
+    let retained = parse_flowchart("graph; A --> B; B[one\ntwo]@{shape: db}; B --> C")?
+    assert retained.items[2].shape == .Cylinder && retained.items[2].label.lines.len() == 2
+}
+
+test "quoted slants and escaped boxes keep later declarations and comments separate" {
+    let slant = parse_flowchart("graph; A[\\\"a ] ; %%\n[b]\"\\] --> B")?
+    assert slant.items[1].shape == .SlantLeft && slant.items[1].label.lines[1] == "[b]"
+    let paired = parse_flowchart("graph; A[\\\"a ]\nvalue:\"\\] --> B[\"next\"]")?
+    assert paired.items[1].shape == .SlantLeft && paired.items[1].label.lines[1] == "value:"
+    for second in ["[\"/]text\"]", "(\"/]text\")", "[/\"/]text\"/]", "[(\"/]text\")]"] {
+        let separate = parse_flowchart("graph; A[\\\"box]\nB$second")?
+        assert separate.node_count() == 2 && separate.items[1].label.lines[0] == "\"box"
+    }
+    let box = parse_flowchart("graph; A[\\\"box]\n  %% do not display \"/]")?
+    assert box.items[1].shape == .Box && box.items[1].label.lines[0] == "\"box"
+    for next in ["B -- \"/]\" --> C", "B -. \"/]\" .-> C", "B == \"/]\" ==> C",
+                 "subgraph \"/]\"; B; end", "B %% comment \"/]", "B:::c\nclassDef c fill:\"/]\""] {
+        let separate = parse_flowchart("graph; A[\\\"box]\n$next")?
+        assert separate.node_count() >= 2 && separate.items[1].label.lines[0] == "\"box"
+    }
+}
+
+test "brackets in frame titles and CSS values stay on their own source line" {
+    let frame = parse_flowchart("graph; subgraph\tG [(v2) Deploy]; X; end; G --> B")?
+    assert frame.items[1].label.lines[0] == "(v2) Deploy" && frame.edge_count() == 1
+    let css = parse_flowchart("graph; classDef c fill:[\nB[next]\nA:::c")?
+    assert css.node_count() == 2 && css.items[1].label.lines[0] == "next"
+}
+
+test "escaped graph separators keep label rows separate from physical source lines" {
+    let src = "graph LR\\nA[\"line1\\nline2\"] --> B\\nC --> D"
+    let graph = parse_flowchart(src)?
+    assert graph.node_count() == 4 && graph.items[1].label.lines == ["line1", "line2"].to_vec()
+    assert graph.edges[0].line == 1 && graph.edges[1].line == 1
+    let shaped = parse_flowchart("flowchart\\nA>one\\ntwo]\\nB(a\\nb)\\nC{a\\nb}\\nD@{label:'a\\nb'}")?
+    assert shaped.node_count() == 4
+    for i in 1..5 { assert shaped.items[i].label.lines.len() == 2 }
+    let mixed = parse_flowchart("graph LR\\nA[One\nTwo]\\nB --> A\nC\\nD")?
+    assert mixed.items[2].line == 2 && mixed.items[3].line == 3 && mixed.items[4].line == 3
+    let comments = parse_flowchart("graph LR\\n%% note\\nA --> B %% text\\nB --> C")?
+    assert comments.node_count() == 3 && comments.edge_count() == 2
+    assert parse_flowchart("graph LR; A %% comment\\nB")?.node_count() == 1
+    assert parse_flowchart("graph LR\\nA[one\ntwo] %% comment\\nB")?.node_count() == 1
+    assert (try parse_flowchart("graph LR\\nA --> B\\nC -->")) is .Err(e) && e.line == 1 && e.kind == .Edge
+}
+
+test "multiline flowchart diagnostics identify the opening label or the failing physical line" {
+    let errors: Vec<(str, u64, DiagramProblem)> = [
+        ("A[one\ntwo", 2, .Label), ("A[one\nB[next]", 2, .Label),
+        ("A[\"one\n] %% junk\nstill open]", 2, .Label), ("A[[one\ntwo]", 2, .Label),
+        ("A[(one\ntwo]", 2, .Label), ("A([one\ntwo]", 2, .Label),
+        ("A[(one]\ntwo)]", 2, .Label), ("A[[one]\ntwo]]", 2, .Label),
+        ("A[one\ntwo] -->", 3, .Edge), ("A[one\ntwo]:::missing", 3, .Class),
+        ("A[one\ntwo]@{shape: unknown}", 3, .Node),
+        ("A[one\ntwo] --> B[bad\nlabel", 3, .Label),
+        ("A[one\ntwo]; B[three\nfour]; C -->", 4, .Edge),
+        ("A[one\ntwo]\nB -->", 4, .Edge), ("A[one\nbad\u{202e}]", 3, .Control),
+        ("A[one\ntwo] & F\nsubgraph F; X; end", 3, .FrameNode),
+        ("F & A[one\ntwo]\nsubgraph F; X; end", 2, .FrameNode),
+        ("A -->|one\ntwo| B", 2, .Label), ("subgraph G [one\ntwo]; X; end", 2, .Label),
+        ("subgraph G [one\n]; X; end", 2, .Label),
+        ("A@{label:\"one\ntwo\"}", 2, .Label),
+    ]
+    for (body, line, kind) in errors {
+        assert (try parse_flowchart("flowchart TD\n$body")) is .Err(e) && e.line == line && e.kind == kind
+    }
+}
+
+test "multiline node labels have bounded continuation, raw bytes and display rows" {
+    let line = std.text.repeat("x", MAX_DIAGRAM_LABEL - 2)
+    for separator in ["\n", "\r\n"] {
+        let rows = std.text.repeat("a$separator", 31)
+        let exact = parse_flowchart("graph; A[${rows}z] --> B[$line${separator}y]")?
+        assert exact.items[1].label.lines.len() == 32 && exact.items[2].label.width == line.len()
+        let full = rows.clone()
+        full.push(std.text.repeat("b", MAX_DIAGRAM_LABEL - 64))
+        let slant = parse_flowchart("graph; A[\\\"$full\"\\]")?
+        assert slant.items[1].shape == .SlantLeft && slant.items[1].label.lines.len() == 32
+        assert (try parse_flowchart("graph\nA[\\\"${full}x\"\\]")) is .Err(e) && e.kind == .Limit && e.line == 2
+        for text in ["${rows}z${separator}q", "${rows}z\\nq", "$line${separator}yz"] {
+            assert (try parse_flowchart("graph\nA[$text]")) is .Err(e) && e.kind == .Limit && e.line == 2
+        }
+    }
+    let marks = std.text.repeat("\u{301}", 128)
+    assert (try parse_flowchart("graph\nA[one\nx$marks]")) is .Err(e) && e.kind == .Limit && e.line == 2
+    let large = std.text.repeat("x", 16_385)
+    assert (try parse_flowchart("graph\nA[one\n$large]")) is .Err(e) && e.kind == .Limit && e.line == 3
+    let empty = std.text.repeat("\n", 65_534)
+    assert (try parse_flowchart("graph\n${empty}A[x\ny]")) is .Err(e) && e.kind == .Limit && e.line == 65_537
+}

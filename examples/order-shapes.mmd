@@ -1,0 +1,13 @@
+---
+title: |-
+  Order processing
+  From cart to warehouse
+---
+flowchart LR
+    A@{ shape: lean-r, label: "Order" } --> B[Validate] --> C
+    B@{ shape: subproc }
+    C@{ label: "Paid?", shape: hex }
+    C -->|yes| D@{ shape: db, label: Orders } --> E@{ shape: stadium, label: Ship }
+    C -->|no| F@{ shape: odd, label: Review }
+    classDef ready color:#27c187
+    class E ready

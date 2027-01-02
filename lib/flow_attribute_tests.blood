@@ -1,0 +1,110 @@
+namespace glyphbolt
+
+test "flowchart shape names and aliases route exactly like their delimited outlines" {
+    let cases: Vec<(str, str)> = [
+        ("[X]", "rect proc process rectangle"),
+        ("(X)", "rounded event"),
+        ("{X}", "diam decision diamond question"),
+        ("[(X)]", "cyl db database cylinder"),
+        ("[[X]]", "fr-rect subprocess subproc framed-rectangle subroutine"),
+        ("([X])", "stadium terminal pill"),
+        ("((X))", "circle circ"),
+        ("(((X)))", "dbl-circ double-circle doublecircle"),
+        ("{{X}}", "hex hexagon prepare"),
+        (">X]", "odd"),
+        ("[/X/]", "lean-r lean-right in-out"),
+        ("[\\X\\]", "lean-l lean-left out-in"),
+        ("[/X\\]", "trap-b priority trapezoid-bottom trapezoid"),
+        ("[\\X/]", "trap-t manual trapezoid-top inv-trapezoid"),
+    ]
+    for (form, names) in cases {
+        let old = parse_flowchart("graph LR; In --> N$form ==>|ok| Out")?
+        let normal = old.render(.{})?
+        let narrow = FlowOptions { padding: 0, width: 8, ascii: true }
+        let compact = old.render(narrow)?
+        for name in names.split(" ") {
+            let chart = parse_flowchart("flowchart LR; In --> N@{ shape: $name, label: X } ==>|ok| Out")?
+            assert chart.node_count() == 3 && chart.edge_count() == 2
+            assert chart.items[2].shape == old.items[2].shape
+            assert chart.render(.{})?.grid.to_text(.Plain) == normal.grid.to_text(.Plain)
+            let small = chart.render(narrow)?
+            assert small.grid.to_text(.Plain) == compact.grid.to_text(.Plain)
+            assert small.compacted == compact.compacted && small.warnings[0] == compact.warnings[0]
+        }
+    }
+}
+
+test "flowchart attributes update only supplied fields across forward and mixed declarations" {
+    let src = "graph LR; A & B --> C --> D; A[Inputs]@{shape: 'database'}:::hot; B@{shape:rect};"
+    let extra = "C:::hot@{label: Run tests, shape: \"fr-rect\"}; D@{shape: terminal}; classDef hot color:red"
+    let chart = parse_flowchart("$src $extra; C@{label: Check}; A --> D")?
+    assert chart.node_count() == 4 && chart.edge_count() == 4
+    assert chart.items[1].shape == .Cylinder && chart.items[1].label.lines[0] == "Inputs"
+    assert chart.items[2].shape == .Box && chart.items[2].label.lines[0] == "B"
+    assert chart.items[3].shape == .Subroutine && chart.items[3].label.lines[0] == "Check"
+    assert chart.items[4].shape == .Stadium && chart.items[4].label.lines[0] == "D"
+    assert chart.items[1].colour == chart.items[3].colour && chart.items[1].colour != .Default
+    let replaced = parse_flowchart("graph; A@{label: Old, shape: circ}; A[New]; A@{shape: hex}")?
+    assert replaced.items[1].shape == .Hexagon && replaced.items[1].label.lines[0] == "New"
+    let box = parse_flowchart("graph; A@{label: /Keep slashes/}")?
+    assert box.items[1].shape == .Box && box.items[1].label.lines[0] == "/Keep slashes/"
+}
+
+test "flowchart attribute quotes protect punctuation, spaces, escapes and wide label rows" {
+    let a = "A@{label: \"a, } : ; %% \\\"x\\\" --> & ::: \\\\ end\", shape: diam}"
+    let b = "B@{ shape: 'lean-l', label: '  It''s } ; %% \"fine\"  ' }"
+    let c = "C@{shape:hex, label:\"界é\\nY<BR />Z\"}"
+    let chart = parse_flowchart("graph; $a -->|go| $b; $c %% skip ; Extra")?
+    assert chart.node_count() == 3 && chart.edge_count() == 1
+    assert chart.items[1].label.lines[0] == "a, } : ; %% \"x\" --> & ::: \\ end"
+    assert chart.items[2].label.lines[0] == "  It's } ; %% \"fine\"  "
+    assert chart.items[3].label.width == 3 && chart.items[3].label.lines.len() == 3
+    assert chart.items[3].label.lines[2] == "Z"
+    assert chart.edges[0].label == "go"
+    let old = parse_flowchart("graph; A{What's next?}; B[\"@{ shape: cyl }\"]")?
+    assert old.items[1].label.lines[0] == "What's next?"
+    assert old.items[2].label.lines[0] == "@{ shape: cyl }"
+    for separator in ["; ", " --> ", " & "] {
+        let split = parse_flowchart("graph; A[\\\"open]${separator}B@{label:\"/]; %%\", shape:cyl}")?
+        assert split.items[1].shape == .Box && split.items[1].label.lines[0] == "\"open"
+        assert split.items[2].shape == .Cylinder && split.items[2].label.lines[0] == "/]; %%"
+    }
+    let literal = parse_flowchart("graph; A[\\\"a] @{label: 'text'}\"\\] --> B")?
+    assert literal.items[1].shape == .SlantLeft && literal.items[1].label.lines[0] == "a] @{label: 'text'}"
+}
+
+test "flowchart attribute errors keep source lines and reject unsupported or ambiguous data" {
+    let cases: Vec<(str, DiagramProblem)> = [
+        ("@{}", .Node), ("@{shape}", .Node), ("@{shape:}", .Node), ("@{shape: rect", .Node),
+        ("@{shape: rect,}", .Node), ("@{shape: rect, shape: circle}", .Node),
+        ("@{label: one, label: two}", .Node), ("@{shape: db label: text}", .Node),
+        ("@{shape: CIRCLE}", .Node), ("@{shape: flag}", .Node), ("@{shape: lean_left}", .Node),
+        ("::hot", .Edge), (":::hot:::cold", .Edge), (":::", .Class),
+        ("@{shape: rect}@{label: two}", .Node), ("@{label: a, shape: db, img: f}", .Node),
+        ("@{img: 'file:///local'}", .Node), ("@{shape: [rect]}", .Node),
+        ("@{label:}", .Label), ("@{label: ''}", .Label), ("@{label: \"unterminated}", .Label),
+        ("@{label: 'unterminated}", .Label), ("@{label: {nested: text}}", .Label),
+        ("@{label: !include file}", .Label), ("@{label: &ref something}", .Label),
+        ("@{label: *ref}", .Label), ("@{label: \"bad\u{202e}\"}", .Control),
+    ]
+    for (suffix, kind) in cases {
+        let src = "---\ntitle: Example\n---\nflowchart TD\nA --> B\nB$suffix"
+        assert (try parse_flowchart(src)) is .Err(e) && e.line == 6 && e.kind == kind
+    }
+    for field in ["shape: rect", "label: Frame"] {
+        let src = "graph\nX --> F@{$field}\nsubgraph F; Y; end"
+        assert (try parse_flowchart(src)) is .Err(e) && e.kind == .FrameNode && e.line == 2
+    }
+}
+
+test "flowchart attribute labels obey byte, row, grapheme and statement bounds" {
+    let full = std.text.repeat("a", MAX_DIAGRAM_LABEL)
+    assert parse_flowchart("graph; A@{label:$full}")?.items[1].label.width == MAX_DIAGRAM_LABEL
+    let rows = std.text.repeat("X\\n", 32)
+    let marks = std.text.repeat("\u{301}", 128)
+    for raw in ["$full!", "'$full'", "\"$full\"", "$rows!", "X$marks"] {
+        assert (try parse_flowchart("graph\nA@{label:$raw}")) is .Err(e) && e.kind == .Limit && e.line == 2
+    }
+    let repeated = std.text.repeat("A@{shape:rect}\n", 8192)
+    assert (try parse_flowchart("graph\n$repeated A@{shape:cyl}")) is .Err(e) && e.kind == .Limit && e.line == 8194
+}

@@ -45,6 +45,9 @@ class DiagramCLI(unittest.TestCase):
         self.assertIn(b"title: |", help_text)
         self.assertIn(b"examples/orders.mmd", help_text)
         self.assertIn(b"examples/frames.mmd", help_text)
+        self.assertIn(b"@{ shape: cyl", help_text)
+        self.assertIn(b"examples/order-shapes.mmd", help_text)
+        self.assertIn(b"examples/labels.mmd", help_text)
         # A crow's-foot operator like ||--o{ contains two hyphens.
         flags = set(re.findall(rb"(?<!\S)--[a-z][a-z-]*", help_text))
         for shell in ("bash", "zsh"):
@@ -68,6 +71,52 @@ class DiagramCLI(unittest.TestCase):
                 self.assertEqual(art, Path("benchmarks/flowchart.txt").read_bytes())
             else:
                 self.assertIn("▶".encode(), art)
+
+    def test_multiline_nodes_match_escaped_labels_in_files_pipes_and_arguments(self):
+        path = Path("examples/labels.mmd")
+        source = path.read_text()
+        escaped = source.replace("Read\norder", r"Read\norder").replace("Order\nqueue", r"Order\nqueue")
+        escaped = escaped.replace("Pack\nand ship", r"Pack\nand ship")
+        for flags in ((), ("--padding", "0", "--width", "40", "--ascii"),
+                      ("--direction", "BT", "--coordinates", "--colour", "rgb")):
+            expected = self.render(*flags, escaped)
+            self.assertEqual(self.render(*flags, "--input", path), expected)
+            self.assertEqual(self.render(*flags, "--", source), expected)
+            self.assertEqual(self.render(*flags, data=source.replace("\n", "\r\n").encode()), expected)
+            self.assertNotIn(b"\r", expected)
+            self.assertNotIn(b" \n", expected)
+        opts = ("--padding", "0", "--ascii", "--no-colour")
+        self.assertEqual(self.render(*opts, "--width", "80", source), Path("benchmarks/labels.txt").read_bytes())
+        compact = self.render(*opts, "--width", "37", escaped)
+        for name in NAMES:
+            result = run(name, "diagram", *opts, "--width", "36", "--json-errors",
+                         data=source.encode(), start_new_session=True)
+            self.assertEqual((result.returncode, result.stdout), (0, compact))
+            warning = json.loads(result.stderr)
+            self.assertEqual((warning["code"], warning["actual"], warning["target"]),
+                             ("diagram_width", 37, 36))
+
+    def test_graph_statement_separators_preserve_quoted_line_breaks_and_styles(self):
+        src = 'graph LR\nA["界é ] ; %%\nR&D"]:::hot -->|go| B\nclassDef hot color:#f30'
+        for flags in ((), ("--ascii",), ("--colour", "rgb")):
+            actual = self.render(*flags, "--padding", "0", src)
+            self.assertEqual(actual, self.render(*flags, "--padding", "0", src.replace("\n", r"\n")))
+            self.assertIn(b"R&D", actual)
+            self.assertIn(b"] ; %%", actual)
+            self.assertIn(b"???" if "--ascii" in flags else "界é".encode(), actual)
+
+    def test_bracketed_label_errors_keep_physical_lines_after_frontmatter(self):
+        for bad, line, kind in (
+            ('A["one\ntwo]', 5, "label"), ("A[one\nB[other]", 5, "label"),
+            ("A[one\ntwo] -->", 6, "edge"), ("A[one\ntwo]:::missing", 6, "class"),
+            ("A[one\ntwo] --> B[three\nfour]; C -->", 7, "edge"),
+            ("A[one\ntwo]\nB:::missing", 7, "class"),
+            ("A[one\n%% \x1b[2J]", 6, "control"), ("A[one\nbad\rtext]", 6, "control"),
+            ("A[" + "x\n" * 32 + "y]", 5, "limit"), ("A[one\n" + "Y" * 1021 + "]", 5, "limit"),
+            (r"A --> B\nC -->", 5, "edge"),
+        ):
+            src = "---\ntitle: Checks\n---\nflowchart LR\n" + bad
+            self.error("invalid_diagram", data=src.encode(), line=line, kind=kind)
 
     def test_frame_links_match_the_example_and_preserve_styles_at_narrow_widths(self):
         source = Path("examples/frames.mmd")
@@ -213,6 +262,58 @@ class DiagramCLI(unittest.TestCase):
                              ("diagram_width", 13, 12))
         for bad in ("A[(Store)] --> B[[Missing]", "A(((Bad))", "A[//]", "A>Open"):
             self.error("invalid_diagram", data=("graph\n" + bad).encode(), line=2, kind="label")
+
+    def test_named_shapes_match_the_order_example_at_default_exact_and_narrow_widths(self):
+        src = Path("examples/order-shapes.mmd")
+        old = Path("examples/orders.mmd")
+        for flags in ((), ("--padding", "0", "--width", "68", "--ascii", "--no-colour"),
+                      ("--direction", "BT", "--coordinates", "--colour", "rgb")):
+            expected = self.render(*flags, "--input", old)
+            self.assertEqual(self.render(*flags, "--input", src), expected)
+            self.assertEqual(self.render(*flags, data=src.read_bytes()), expected)
+            self.assertEqual(self.render(*flags, "--", src.read_text()), expected)
+        opts = ("--padding", "0", "--ascii", "--no-colour")
+        checked = self.render(*opts, "--input", src, "--width", "80")
+        self.assertEqual(checked, Path("benchmarks/orders.txt").read_bytes())
+        compact = self.render(*opts, "--input", old, "--width", "60")
+        for name in NAMES:
+            result = run(name, "diagram", *opts, "--width", "59", "--json-errors",
+                         data=src.read_bytes(), start_new_session=True)
+            self.assertEqual((result.returncode, result.stdout), (0, compact))
+            warning = json.loads(result.stderr)
+            self.assertEqual((warning["code"], warning["actual"], warning["target"]),
+                             ("diagram_width", 60, 59))
+
+    def test_shape_labels_keep_punctuation_and_styles_inside_named_frames(self):
+        prefix = "graph LR; In --> G --> Out; subgraph G [Stage]; direction TB; "
+        suffix = "; end; classDef hot color:red"
+        src = (prefix + r'A:::hot@{ label: "界é\n\"R&D\", :::", shape: hex }'
+               " -->|ok| B@{ shape: 'pill', label: 'It''s } ; %% ok' }" + suffix)
+        old = prefix + r'''A{{"界é\n\"R&D\", :::"}}:::hot -->|ok| B(["It's } ; %% ok"])''' + suffix
+        for flags in ((), ("--ascii",), ("--colour", "rgb", "--coordinates")):
+            art = self.render("--padding", "0", *flags, src)
+            self.assertEqual(art, self.render("--padding", "0", *flags, old))
+            self.assertIn(b"It's } ; %% ok", art)
+            if "--ascii" in flags:
+                self.assertTrue(art.isascii())
+                self.assertIn(b"???", art)
+            else:
+                self.assertIn("界é".encode(), art)
+
+    def test_invalid_shape_attributes_report_the_line_without_artwork(self):
+        for bad, kind in (
+            ("A@{shape:unknown}", "node"), ("A@{shape: db, shape: rect}", "node"),
+            ("A@{label: one, label: two}", "node"), ("A@{shape: circ,}", "node"),
+            ("A@{img: 'https://example.invalid/test'}", "node"),
+            ("A@{label: !include file}", "label"), ("A@{label: [one, two]}", "label"),
+            ('A@{label:"unterminated}', "label"), ("A@{shape: odd, label: ''}", "label"),
+            ("A@{shape: 'hex', label: 'bad\x1b[2J'}", "control"),
+            ("A@{label:" + "a" * 1025 + "}", "limit"),
+            ("A@{label: '" + "''" * 8100, "label"),
+            ("G@{shape: cyl} --> B\nsubgraph G; C; end", "frame_node"),
+        ):
+            src = f"---\ntitle: Shapes\n---\nflowchart LR\nA --> B\n{bad}".encode()
+            self.error("invalid_diagram", data=src, line=6, kind=kind)
 
     def test_flowchart_width_spacing_orientation_and_rulers(self):
         src = "flowchart LR; A-->B"

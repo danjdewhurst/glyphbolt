@@ -1,6 +1,7 @@
 namespace glyphbolt
 
 priv const MAX_DIAGRAM_LABEL: u64 = 1024
+priv const MAX_DIAGRAM_LABEL_ROWS: u64 = 32
 
 @derive(Copy, Eq)
 pub enum DiagramKind { Flowchart, Sequence, EntityRelationship }
@@ -33,7 +34,7 @@ pub fn DiagramError.message(error: DiagramError) -> str {
         .Unsupported => "Use the renderer for the declared diagram type.",
         .Control => "Control characters are not allowed in diagrams.",
         .Direction => "Use LR, RL, TD, TB or BT for the flowchart direction.",
-        .Node => "Expected a node ID and an optional bracketed label.",
+        .Node => "Use a node ID with an optional label or shape, as in A[Read] or A@{ shape: rect, label: Read }.",
         .Edge => "Check the edge operator, label and endpoints.",
         .Label => "Check the label, its quotes and its closing delimiter.",
         .Class => "Use a defined class name and a valid label colour.",
@@ -116,6 +117,12 @@ priv fn diagram_header(src: str) -> DiagramHeader fails { DiagramError } {
         if text.starts_with("%%") { continue }
         let comment = raw.find("%%") ?? raw.len()
         let cut = raw[..comment].find(";") ?? comment
+        // A graph passed as one shell argument can use literal \n between
+        // statements. These separators do not advance the source line.
+        let separator = 1u64
+        if text.starts_with("graph") || text.starts_with("flowchart") {
+            if (try raw[..cut].find("\\n")) is .Ok(index) { cut = index; separator = 2 }
+        }
         let declaration = raw[..cut].trim()
         let at = 0u64
         let name = script_word(declaration, mut at)
@@ -128,7 +135,7 @@ priv fn diagram_header(src: str) -> DiagramHeader fails { DiagramError } {
         let inline = cut < comment
         return DiagramHeader {
             kind, title: move title, line, declaration: declaration[at..].clone(),
-            body: if inline { start + cut + 1 } else { pos },
+            body: if inline { start + cut + separator } else { pos },
             first_line: if inline { line } else { line + 1 }
         }
     }

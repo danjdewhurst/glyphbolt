@@ -56,6 +56,36 @@ printf 'flowchart TD\nA[Check] --> B{Ready?}\nB -->|yes| C(Ship)\nB -->|no| A\n'
 - Use `subgraph Jobs` or `subgraph id [Jobs]` followed by nodes and `end`. Set a local `direction LR` inside a group. Connect individual nodes across frames or [link the frames](#links-to-named-subgraphs). A nested frame can claim a node named earlier in an outer frame. Among siblings the first frame keeps the node.
 - Apply `classDef hot color:#f30` with `A:::hot` or `class A,B hot`. The `default` class supplies a fallback. Label colours accept `#RGB`, `#RRGGBB` and [named terminal colours](cli.md). Other CSS properties are ignored.
 
+Both `A&B` and `A & B` form a group. Use `A["R&D"]` to show a literal ampersand. Set spacing with `--spacing-x` and `--spacing-y`. Glyphbolt rejects `paddingX` and `paddingY` directives before the header, undefined classes and unmatched delimiters.
+
+### Multiline node labels
+
+The [packing example](../examples/labels.mmd) splits a box, a cylinder and a stadium across physical lines.
+
+```sh
+./gbolt diagram --input examples/labels.mmd --width 40 --padding 0
+```
+
+```text
+flowchart LR
+    A["Read
+order"] -->|valid| B[(Order
+queue)] --> C(["Pack
+and ship"])
+```
+
+Use LF or CRLF inside square-bracketed nodes, including subroutines and the four slanted forms. Quote the label to preserve surrounding spaces, blank rows and literal delimiters. Indentation inside the quotes becomes part of the text. Each physical break counts as one byte towards the 1,024-byte label limit. The 32-row limit includes rows made with `\n` and `<br/>`.
+
+For other node shapes and [attribute blocks](#shape-and-label-attributes), keep the declaration on one source line and use `\n` or `<br/>` inside the label. Keep link labels and subgraph titles on one line.
+
+You can also pass a graph as one shell argument with literal `\n` between statements. Inside a node label, `\n` still starts a display row.
+
+```sh
+./gbolt diagram 'graph LR\nA["Read\norder"] --> B\nB --> C' --padding 0
+```
+
+An escaped statement separator also lets the next `\n` end a `%%` comment on that source line. Otherwise a comment runs to the physical line end. Escaped breaks never change the source line in a diagnostic. An unclosed label reports its opening line. A bad edge after the closing bracket reports the line with the operator.
+
 ### Links to named subgraphs
 
 The [release example](../examples/frames.mmd) links two frames. The first contains a vertical chain. The second contains one isolated node.
@@ -88,7 +118,7 @@ If a crowded graph reports `route`, check the link on the reported line. Try `--
 
 ### Compound node shapes
 
-The [order example](../examples/orders.mmd) uses a slanted input, a subroutine, a hexagon, a cylinder, a stadium and a flag. Try `--direction TD` to fit it into a narrow column.
+The [order example](../examples/orders.mmd) uses a slanted input, a subroutine, a hexagon, a cylinder, a stadium and an asymmetric node. Try `--direction TD` to fit it into a narrow column.
 
 | Node | Outline |
 | --- | --- |
@@ -98,15 +128,51 @@ The [order example](../examples/orders.mmd) uses a slanted input, a subroutine, 
 | `A((Stop))` | Circle |
 | `A(((End)))` | Double circle |
 | `A{{Paid?}}` | Hexagon |
-| `A>Review]` | Asymmetric flag with a left notch |
+| `A>Review]` | Asymmetric outline with a left notch |
 | `A[/Input/]` | Right-leaning parallelogram |
 | `A[\Output\]` | Left-leaning parallelogram |
 | `A[/Sort\]` | Trapezoid with a wider base |
 | `A[\Merge/]` | Trapezoid with a wider top |
 
-The four slanted forms need a slash or backslash at **both** ends. `A[/tmp]` is a box. Write `A["/tmp/"]` to keep both slashes in a box, or `A[/"A; B"/]` to put punctuation inside a parallelogram. The `@{ shape: ... }` syntax is unsupported.
+The four slanted forms need a slash or backslash at **both** ends. `A[/tmp]` is a box. Write `A["/tmp/"]` to keep both slashes in a box, or `A[/"A; B"/]` to put punctuation inside a parallelogram.
+
+An escaped quote in a box and a quoted slanted label can both start with `A[\"`. After a complete box such as `A[\"text]`, Glyphbolt keeps a following comment or quoted declaration separate. Use `\n` inside the slanted label if the next row could read as a separate statement.
 
 Outlines grow to keep labels and padding inside the border. Circles widen for long labels. Arrows touch the visible outline. Curved or slanted sides retain their shape where a line joins them. Corners, the cylinder rim and the ends of the subroutine rails stay clear. Use `--padding 0` for compact nodes. The ASCII and Unicode versions use the same dimensions.
+
+### Shape and label attributes
+
+Put `@{ shape: cyl, label: "Orders" }` after a node ID. The [attribute example](../examples/order-shapes.mmd) produces the same output as the [order example](../examples/orders.mmd), including the labelled branches and colours.
+
+```sh
+./gbolt diagram --input examples/order-shapes.mmd --width 80 --padding 0
+./gbolt diagram 'graph LR; A[Read] --> B; A@{shape: lean-r}; B@{label: "Jobs, queued", shape: db}'
+```
+
+Use `shape`, `label` or both in either order. Each field changes only that property. In the second command, A keeps the text `Read` and B gets its cylinder and label after the link. A new node defaults to a rectangle labelled with its ID. A later bracketed declaration replaces both properties. You can use one attribute block and one `:::class` suffix in either order on each occurrence of a node.
+
+| Shape | Other accepted names | Equivalent node |
+| --- | --- | --- |
+| `rect` | `proc`, `process`, `rectangle` | `A[X]` |
+| `rounded` | `event` | `A(X)` |
+| `diam` | `decision`, `diamond`, `question` | `A{X}` |
+| `cyl` | `db`, `database`, `cylinder` | `A[(X)]` |
+| `fr-rect` | `subprocess`, `subproc`, `framed-rectangle`, `subroutine` | `A[[X]]` |
+| `stadium` | `terminal`, `pill` | `A([X])` |
+| `circle` | `circ` | `A((X))` |
+| `dbl-circ` | `double-circle`, `doublecircle` | `A(((X)))` |
+| `hex` | `hexagon`, `prepare` | `A{{X}}` |
+| `odd` | — | `A>X]` |
+| `lean-r` | `lean-right`, `in-out` | `A[/X/]` |
+| `lean-l` | `lean-left`, `out-in` | `A[\X\]` |
+| `trap-b` | `priority`, `trapezoid-bottom`, `trapezoid` | `A[/X\]` |
+| `trap-t` | `manual`, `trapezoid-top`, `inv-trapezoid` | `A[\X/]` |
+
+These lowercase names follow Mermaid 12.4.1 for the 14 supported outlines. Use `odd` for the asymmetric notch. Mermaid's `flag` is a separate paper-tape shape and is unsupported.
+
+Keep each block on one source line. Quote punctuation such as commas, braces, semicolons or `%%`. Write `label: "Say \"yes\""` or `label: 'It''s ready'`. Use `\\` for one backslash and `\n` or `<br/>` for a new label row. Quote marks count towards the 1,024-byte field limit.
+
+Glyphbolt parses these fields without a YAML loader. It rejects empty blocks, repeated keys, unknown shapes, other fields and nested values. A quoted path or URL stays text. No attribute reads a file or opens a URL. Use a bare ID for [links to subgraphs](#links-to-named-subgraphs).
 
 ## Sequence diagrams
 
