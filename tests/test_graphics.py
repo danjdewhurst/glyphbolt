@@ -8,10 +8,13 @@ from pathlib import Path
 import pty
 import random
 import re
+import select
+import signal
 import struct
 import subprocess
 import tempfile
 import termios
+import time
 import unittest
 import zlib
 
@@ -397,7 +400,7 @@ class GraphicsCLI(unittest.TestCase):
             expected = self.render(protocol, data=WHITE) + b"\r\n"
             self.assertEqual(self.terminal(env, "--graphics", "auto"), expected)
             self.assertNotEqual(self.terminal(env), expected)
-            for extra in [{"NO_COLOR": "yes"}, {"TMUX": "1"}, {"STY": "test"},
+            for extra in [{"NO_COLOR": "yes"}, {"TMUX": "1"}, {"STY": "test"}, {"ZELLIJ": "0"},
                           {"TERM": "dumb"}, {"TERM": "unknown"}]:
                 self.assertEqual(self.terminal(env | extra, "--graphics", "auto"), self.terminal(env | extra))
             for flags in [("--width", "5"), ("--no-colour",), ("--ascii",), ("--symbols", "blocks")]:
@@ -416,13 +419,57 @@ class GraphicsCLI(unittest.TestCase):
         self.assertEqual(self.terminal(KITTY, "--graphics", "auto", data=data, dims=dims),
                          self.terminal(KITTY, data=data, dims=dims))
 
+    def test_interrupt_cancels_a_partial_terminal_command(self):
+        # A transfer larger than the PTY queue cannot finish before the signal.
+        # Keep draining while the runtime writes its cleanup bytes.
+        data = b"P6\n512 400\n255\n" + random.Random(42).randbytes(512 * 400 * 3)
+        for protocol, via in [("kitty", "none"), ("iterm2", "tmux"), ("sixel", "screen")]:
+            with self.subTest(protocol=protocol), tempfile.TemporaryFile() as source:
+                source.write(data)
+                source.seek(0)
+                master, slave = pty.openpty()
+                try:
+                    before = termios.tcgetattr(slave)
+                    flags = fcntl.fcntl(slave, fcntl.F_GETFL)
+                    args = ["./gbolt", "image", "--graphics", protocol, "--passthrough", via]
+                    with subprocess.Popen(args, start_new_session=True, stdin=source,
+                                          stdout=slave, stderr=subprocess.PIPE) as proc:
+                        try:
+                            self.assertTrue(select.select([master], [], [], 3)[0])
+                            out = bytearray(os.read(master, 4096))
+                            proc.send_signal(signal.SIGINT)
+                            deadline = time.monotonic() + 3
+                            while time.monotonic() < deadline:
+                                if select.select([master], [], [], 0.02)[0]:
+                                    out.extend(os.read(master, 65536))
+                                elif proc.poll() is not None:
+                                    break
+                            self.assertIn(proc.wait(timeout=1), (-signal.SIGINT, 130))
+                            self.assertEqual(proc.stderr.read(), b"")
+                        finally:
+                            if proc.poll() is None:
+                                proc.kill()
+                    self.assertIn(b"\x18" + ST, out)
+                    self.assertTrue(out.endswith(ST))
+                    if protocol == "kitty":
+                        self.assertTrue(out.endswith(b"a=d,d=p,x=1000000,y=1000000,q=2" + ST))
+                    self.assertEqual(before, termios.tcgetattr(slave))
+                    self.assertEqual(flags, fcntl.fcntl(slave, fcntl.F_GETFL))
+                finally:
+                    os.close(master)
+                    os.close(slave)
+
     def test_forced_protocol_on_a_tty_and_closed_pipe(self):
         data = rgba(1, 33, b"\x80\x00\x80\xff" * 33)
         for protocol in ("kitty", "iterm2", "sixel"):
             flags = ("--passthrough", "tmux")
             wire = self.render(protocol, *flags, data=data)
             self.assertEqual(self.terminal({"TERM": "dumb"}, "--graphics", protocol, *flags, data=data),
-                             wire + b"\r\n" * 3)
+                             b"\r\n" * 3 + b"\x1b[3A" + wire + b"\r\n" * 3)
+            for dims, rows in [((2, 10, 80, 32), 1), ((1, 10, 80, 16), 0), ((5, 10, 0, 0), 0)]:
+                prefix = b"\r\n\x1b[1A" if rows else b""
+                self.assertEqual(self.terminal({}, "--graphics", protocol, *flags, data=data, dims=dims),
+                                 prefix + wire + b"\r\n")
             reader, writer = os.pipe()
             os.close(reader)
             with os.fdopen(writer, "wb") as dest:

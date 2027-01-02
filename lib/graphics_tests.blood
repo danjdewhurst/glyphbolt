@@ -85,3 +85,12 @@ test "graphics ANSI repeats preserve style boundaries, width, clusters and plain
     let mixed = layout("aaaaaa\x1b[32maaaaaa  ", width: 20, preserve_colour: true)?
     assert mixed.to_text(.Ansi, .Rgb, true) == "a\x1b[5b\x1b[32ma\x1b[5b\x1b[0m\n"
 }
+
+test "graphics interruption closes passthrough and aborts a pending Kitty upload" {
+    assert GraphicsProtocol.Sixel.cancel_bytes() == "\x18\x1b\\"
+    let screen = GraphicsProtocol.ITerm2.cancel_bytes(.Screen)
+    assert screen == "\x18\x1b\\\x1bP\x1b\x18\x1b\x1b\\\x1bP\\\x1b\\"
+    let tmux = GraphicsProtocol.Kitty.cancel_bytes(.Tmux)
+    assert tmux.starts_with("\x18\x1b\\\x1bPtmux;\x1b\x1b\x18\x1b\x1b\\\x1b\\")
+    assert tmux.ends_with("\x1bPtmux;\x1b\x1b_Ga=d,d=p,x=1000000,y=1000000,q=2\x1b\x1b\\\x1b\\")
+}

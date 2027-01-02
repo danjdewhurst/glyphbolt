@@ -112,6 +112,8 @@ let grid = pixels.to_grid(width: 80, symbols: .Half, palette: .Rgb)?
 let repeated = grid.to_text(.Indexed, .Rgb, true)
 ```
 
+For a partial write on a terminal, `GraphicsProtocol.cancel_bytes` returns recovery bytes for the selected passthrough mode. Only send them on interruption. A normal write needs no extra bytes.
+
 `GraphicsOptions` defaults to `.None` for passthrough and `true` for optional Kitty and Sixel compression. iTerm2 always uses PNG. The third argument to `Grid.to_text` enables ANSI REP and defaults to `false`. Plain text never uses REP.
 
 Catch `GraphicsError` for an invalid raster, pixel limit, output limit, tmux packet limit or PNG encoding failure. The [protocol limits and alpha rules](images.md#terminal-graphics) apply before any stream is returned. Automatic detection and character fallback belong to the CLI.

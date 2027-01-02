@@ -192,7 +192,7 @@ fewer opacity layers.
                       matching environment and reported pixel space.
                       No probes. See the terminal hints below.
                       Fall back to characters for pipes, saves, NO_COLOR,
-                      multiplexers, missing hints or any character options.
+                      tmux, screen, Zellij, missing hints or character options.
                       Explicit protocols send one still at source size to stdout,
                       even in a pipe. Omit --files-from, --output and cell options.
   --passthrough MODE  With explicit graphics: none (default), tmux or screen.
