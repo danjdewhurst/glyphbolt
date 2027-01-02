@@ -274,6 +274,24 @@ class ExportTests(unittest.TestCase):
                 self.assertEqual(pixels.splitlines(), [b"................#......."] * 14 +
                                  [b".......##.......####...."] * 2)
 
+    def test_font_takes_priority_over_fallback_dots(self):
+        # Map each dot to L, whose shape differs from the built-in mark.
+        face = bytearray(FONT.read_bytes())
+        last = face.index(struct.pack(">III", 0x154, 0x154, 13))
+        accent = face.index(struct.pack(">III", 0xe9, 0xe9, 12))
+        struct.pack_into(">III", face, accent, 0xb7, 0xb7, 6)
+        struct.pack_into(">III", face, last, 0x2022, 0x2022, 6)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "dots.ttf"
+            path.write_bytes(face)
+            for fmt in ("png", "tga"):
+                flags = ("--format", fmt, "--raster-font", path)
+                dots = self.both("text", "·•", *flags)
+                self.assertEqual(dots, self.both("text", "LL", *flags))
+                fallback = self.both("text", "·•", "--format", fmt)
+                self.assertNotEqual(dots, fallback)
+                self.assertEqual(fallback, self.both("text", "·•", "--format", fmt, "--raster-font", FONT))
+
     def test_raster_dimensions_alpha_and_round_trip(self):
         source = b"P6\n1 2\n255\n\xff\0\0\0\0\xff"
         expected = b"\x1b[38;2;255;0;0;48;2;0;0;255m\xe2\x96\x80\x1b[0m\n"

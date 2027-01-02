@@ -51,6 +51,8 @@ An ANSI terminal plays inline by default. Use `--alternate-screen` to return to 
 
 Only `simulate fire --interactive` reads stdin. It requires terminal input and ANSI terminal output. Up and Down change the intensity by 5 within the allowed range. Ctrl+C stops playback. On a shell with job control, Ctrl+Z suspends playback and `fg` resumes it. The player restores the input mode, cursor, colours and alternate screen on exit and suspension. It allows up to 60 seconds to write one frame. Blocked or disconnected output can prevent the terminal from receiving the screen restoration commands.
 
+In interactive mode, typed Ctrl+C and Ctrl+Z signal only Glyphbolt. Run it directly from a job-control shell or use `exec` in a wrapper. A wrapper that waits for Glyphbolt can keep waiting after Ctrl+Z or continue to another command after Ctrl+C.
+
 Unset dimensions follow the output terminal at the next frame after a resize. Each explicit dimension stays fixed. With `--ignore-terminal`, redirected output or a saved file, unset dimensions default to 80 columns and 24 rows. After a resize, inline playback starts below the old picture because the terminal may have rewrapped it. The alternate screen can redraw in place. For reproducible snapshots, specify both dimensions and omit `--interactive`.
 
 ## Limits
