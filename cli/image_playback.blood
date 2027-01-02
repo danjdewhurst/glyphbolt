@@ -93,7 +93,7 @@ priv fn image_animation_error(error: glyphbolt.ImageError, json: bool) -> u8 nee
 }
 
 priv fn image_animation(req: Request, move options: glyphbolt.ImageOptions, mode: glyphbolt.ColourMode,
-                        terminal: bool, json: bool) -> u8
+                        terminal: bool, raster: Option<glyphbolt.RasterFont>, json: bool) -> u8
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } fails { Usage } {
     let remaining = glyphbolt.MAX_IMAGE_BYTES
     let bytes = try { read_image_bytes(req.input, mut remaining)? } catch {
@@ -119,6 +119,7 @@ priv fn image_animation(req: Request, move options: glyphbolt.ImageOptions, mode
             report(json, "image_layout", e.message())
             return 2
         } }
+        if req.format.is_some() { return publish_grid(req, grid, mode, raster, json) }
         return publish(req, frame_text(grid, mode, play.newline, req.quantisation), json)
     }
     let count = play_count(req, info.frame_count, info.plays()) ?? return playback_limit(json)

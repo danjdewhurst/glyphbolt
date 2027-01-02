@@ -1,5 +1,11 @@
 namespace glyphbolt
 
+priv fn mask_coverage(mut sink: MaskSink) -> u32 {
+    let areas = [0u64; 32]
+    mask_areas(mut sink, mut areas, 8)
+    shape_mask(areas)
+}
+
 // Coordinates in a synthetic 32×64 cell, baseline at its bottom edge.
 priv fn mask_rectangle(mut sink: MaskSink, left: f32, right: f32, bottom: f32, top: f32) {
     text.font.OutlineSink.move_to(mut sink, left, bottom)

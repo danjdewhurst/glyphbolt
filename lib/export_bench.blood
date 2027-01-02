@@ -1,0 +1,18 @@
+namespace glyphbolt
+
+// Encode the same coloured grid each time. Exclude source generation,
+// sampling, process startup and filesystem I/O from these measurements.
+priv fn bench_grid_export(mut b: std.perf.Bencher, format: ExportFormat) -> u64 {
+    let grid = bench_image_source().to_grid(width: 80, symbols: .Half, palette: .Rgb) ?? return 0
+    let total = 0u64
+    while b.step() {
+        let data = grid.export(format) ?? return 0
+        total += data.len().black_box()
+    }
+    total
+}
+
+pub fn bench_export_svg(mut b: std.perf.Bencher) -> u64 { bench_grid_export(mut b, .Svg) }
+pub fn bench_export_html(mut b: std.perf.Bencher) -> u64 { bench_grid_export(mut b, .Html) }
+pub fn bench_export_png(mut b: std.perf.Bencher) -> u64 { bench_grid_export(mut b, .Png) }
+pub fn bench_export_tga(mut b: std.perf.Bencher) -> u64 { bench_grid_export(mut b, .Tga) }

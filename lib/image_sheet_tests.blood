@@ -155,3 +155,38 @@ test "slides use a shared extent with labels, margins and different image height
     grid.add(still(1, 1, [255]))?
     assert (try grid.slide_size()) is .Err(.InvalidLayout)
 }
+
+test "image sheet into_grid checks completion and preserves all tile offsets" {
+    let early = ImageSheet.new(1, ImageOptions { width: 4 })?
+    assert (try early.into_grid()) is .Err(.InvalidLayout)
+    for columns in [0u64, 1, 2, 3] {
+        let opts = ImageOptions { width: 29, height: 23, symbols: .Half }
+        let layout = ImageLayout { columns, frame: true, labels: true, centre_x: true, centre_y: true,
+                                   margin_x: 1, margin_y: 1 }
+        let sheet = ImageSheet.new(3, opts, layout)?
+        sheet.add(still(3, 1, [255, 0, 255]), "界é")?
+        sheet.add(still(1, 3, [255, 0, 255]), "B")?
+        sheet.add(PixelImage { width: 1, height: 1, rgba: [255, 0, 255, 0] }, "longer name")?
+        let plain = sheet.to_text(.Plain)?
+        let rgb = sheet.to_text(.Truecolour)?
+        let grid = sheet.into_grid()?
+        assert grid.to_text(.Plain) == plain && grid.to_text(.Truecolour) == rgb
+        let height = if columns == 0 { 71u64 } else if columns == 1 { 22u64 } else { 23u64 }
+        assert grid.height() == height
+    }
+}
+
+test "image sheet into_grid keeps single images and omits terminal links" {
+    let opts = ImageOptions { width: 4, height: 1, stretch: true }
+    let solo = ImageSheet.new(1, opts.clone())?
+    solo.add(still(1, 1, [255]))?
+    let grid = solo.into_grid()?
+    assert grid.width() == 4 && grid.height() == 1 && grid.to_text(.Plain) == "@@@@\n"
+    let sheet = ImageSheet.new(1, ImageOptions { width: 8 }, labels: true)?
+    sheet.add(still(2, 1, [0, 255]), "label", "/test/label")?
+    let expected = sheet.to_text(.Plain)?
+    assert sheet.to_text(.Indexed)?.contains("\x1b]8;;")
+    let linked = sheet.into_grid()?
+    assert linked.to_text(.Plain) == expected
+    assert !linked.to_text(.Indexed).contains("\x1b]")
+}

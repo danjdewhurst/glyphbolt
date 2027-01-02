@@ -1,0 +1,205 @@
+namespace glyphbolt
+
+// Coordinates in display pixels, relative to the top-left of the document.
+@derive(Copy)
+priv struct GraphicRun {
+    x: u64
+    y: u64
+    width: u64
+    fg: u32
+    bg: Colour
+    bar: bool
+}
+
+priv fn svg_rect(mut out: std.bytes.Bytes, rgb: u32, x: u64, y: u64, w: u64, h: u64) {
+    out.push_str("<rect x=\"$x\" y=\"$y\" width=\"$w\" height=\"$h\" fill=\"")
+    push_rgb(mut out, rgb)
+    out.push_str("\"/>")
+}
+
+priv fn ps_ink(mut out: std.bytes.Bytes, rgb: u32) {
+    let r = rgb >> 16
+    let g = (rgb >> 8) & 255
+    let b = rgb & 255
+    out.push_str("$r $g $b c ")
+}
+
+priv fn graphic_header(mut out: std.bytes.Bytes, format: ExportFormat, w: u64, h: u64) {
+    if format is .Html {
+        out.push_str("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">
+<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
+<title>Glyphbolt</title><style>
+body,pre{margin:0;background:#000;color:#fff}
+pre{font:13px/16px monospace;font-variant-ligatures:none;white-space:pre;width:${w}px;height:${h}px}
+span,svg{display:inline-block;vertical-align:top;overflow:hidden}
+span{height:16px;letter-spacing:calc(8px - 1ch);unicode-bidi:bidi-override}
+</style></head><body><pre><span></span>")
+    } else if format is .Svg {
+        out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"$w\" height=\"$h\" viewBox=\"0 0 $w $h\" font-family=\"monospace\" font-size=\"13\" xml:space=\"preserve\">\n")
+        out.push_str("<style>text{white-space:pre;font-variant-ligatures:none;unicode-bidi:bidi-override}</style>")
+        svg_rect(mut out, 0, 0, 0, w, h)
+    } else {
+        // Fixed PostScript operators and hex strings only. User data never
+        // appears in a comment, literal name or executable token.
+        out.push_str("%!PS-Adobe-3.0
+%%BoundingBox: 0 0 $w $h
+%%Pages: 1
+%%LanguageLevel: 2
+%%EndComments
+/c { 3 { 255 div 3 1 roll } repeat setrgbcolor } bind def
+/r { rectfill } bind def
+%%Page: 1 1
+<< /PageSize [$w $h] >> setpagedevice
+0 $h translate 1 -1 scale
+/Courier findfont [13.333333 0 0 -13.333333 0 0] makefont setfont
+0 0 $w $h r
+")
+    }
+}
+
+priv fn graphic_run(mut out: std.bytes.Bytes, format: ExportFormat, run: GraphicRun, text: view str)
+    fails { ExportError } {
+    let html = format is .Html
+    let ps = format is .PostScript
+    let x = if html { 0u64 } else { run.x }
+    let y = if html { 0u64 } else { run.y }
+    let w = run.width
+    let bg = export_rgb(run.bg, 0)
+    let ink = run.fg
+    if ps {
+        if !(run.bg is .Default) {
+            ps_ink(mut out, bg)
+            out.push_str("$x $y $w 16 r\n")
+        }
+        ps_ink(mut out, ink)
+    } else if !html && !(run.bg is .Default) {
+        svg_rect(mut out, bg, x, y, w, CELL_HEIGHT)
+    }
+    let opened = false
+    if text.byte(0) > 127 && (w == CELL_WIDTH || run.bar) {
+        let end = if run.bar { 3u64 } else { text.len() }
+        let shape = cell_shapes(text[..end]) { dx, dy, part, height =>
+            let width = if run.bar { w } else { part }
+            if ps {
+                out.push_str("${x + dx} ${y + dy} $width $height r\n")
+            } else {
+                if !opened {
+                    if html {
+                        out.push_str("<svg width=\"$w\" height=\"16\"><title>")
+                        // Only known geometric Unicode symbols reach here.
+                        out.push_str(text)
+                        out.push_str("</title>")
+                        if !(run.bg is .Default) { svg_rect(mut out, bg, 0, 0, w, 16) }
+                    }
+                    out.push_str("<path fill=\"")
+                    push_rgb(mut out, ink)
+                    out.push_str("\" d=\"")
+                    opened = true
+                }
+                out.push_str("M${x + dx} ${y + dy}h${width}v${height}h-$width")
+                out.push_byte('Z')
+            }
+        }
+        if opened {
+            out.push_str("\"/>")
+            if html { out.push_str("</svg>") }
+        }
+        if shape && (opened || ps) { return }
+    }
+    let baseline = y + 12
+    if ps {
+        if text.byte(0) > 127 && std.text.is_whitespace(std.text.decode_char(text, 0).c) { return }
+        out.push_str("$x $baseline moveto <")
+        // Courier has no general Unicode coverage. A missing grapheme
+        // occupies its original advance even if the fallback is narrow.
+        if std.text.is_ascii(text) {
+            for i in 0..text.len() {
+                if i > 0 && i % 64 == 0 { out.push_byte('\n') }
+                out.push_hex(text.byte(i).to_u64(), 2, .Lower)
+            }
+        } else { out.push_str("3f") }
+        out.push_str("> show\n")
+    } else if html {
+        out.push_str("<span style=\"width:${w}px;color:")
+        push_rgb(mut out, ink)
+        if !(run.bg is .Default) {
+            out.push_str(";background-color:")
+            push_rgb(mut out, bg)
+        }
+        out.push_str("\">")
+        markup_text(mut out, text, false)?
+        out.push_str("</span>")
+    } else {
+        out.push_str("<text x=\"$x\" y=\"$baseline\" textLength=\"$w\" lengthAdjust=\"spacingAndGlyphs\" fill=\"")
+        push_rgb(mut out, ink)
+        out.push_str("\">")
+        markup_text(mut out, text, false)?
+        out.push_str("</text>")
+    }
+}
+
+// Batch ordinary ASCII, but let each Unicode grapheme own its complete
+// advance. A fallback font with different metrics cannot move its neighbour.
+priv fn graphic_row(mut out: std.bytes.Bytes, format: ExportFormat, row: Row,
+                    left: u64, y: u64, opts: ExportOptions) fails { ExportError } {
+    let x = (left + row.left) * CELL_WIDTH
+    if format is .Html && x > 0 && !row.runs.is_empty() {
+        out.push_str("<span style=\"width:${x}px\">")
+        for _ in 0..left + row.left { out.push_byte(' ') }
+        out.push_str("</span>")
+    }
+    for run in row.runs {
+        let style = export_style(run.style, opts)
+        let ink = export_ink(style.fg, export_rgb(style.bg, 0))
+        let at = 0u64
+        while at < run.text.len() {
+            let start = at
+            at = std.text.next_grapheme(run.text, at)
+            let glyph: view str = run.text[start..at]
+            let width = std.text.grapheme_width(glyph)
+            if width == 0 { continue }
+            // Repeated full and half blocks with one colour pair form
+            // a single horizontal bar. Never split a combining sequence.
+            let bar = glyph is "█" | "▀" | "▄"
+            if bar {
+                while at < run.text.len() {
+                    let next = std.text.next_grapheme(run.text, at)
+                    if run.text[at..next] != glyph { break }
+                    width += 1
+                    at = next
+                }
+            } else if at == start + 1 {
+                while at < run.text.len() && run.text.byte(at) < 128 &&
+                      (at + 1 == run.text.len() || run.text.byte(at + 1) < 128) {
+                    width += 1
+                    at += 1
+                }
+            }
+            let item = GraphicRun {
+                x, y, width: width * CELL_WIDTH, fg: ink, bg: style.bg, bar,
+            }
+            graphic_run(mut out, format, item, run.text[start..at])?
+            if out.len() > MAX_EXPORT_BYTES { fail .Limit }
+            x += item.width
+        }
+    }
+}
+
+priv fn export_graphics(grid: Grid, format: ExportFormat, opts: ExportOptions)
+    -> Vec<u8> fails { ExportError } {
+    let (width, height) = export_size(grid, MAX_IMAGE_PIXELS)?
+    let out = std.bytes.Bytes.new()
+    graphic_header(mut out, format, width, height)
+    let top = grid.above + grid.top
+    for y in 0..grid.above + grid.lines {
+        if y >= top && y - top < grid.rows.len() {
+            graphic_row(mut out, format, grid.rows[y - top], grid.left, y * CELL_HEIGHT, opts)?
+        }
+        if !(format is .PostScript) { out.push_byte('\n') }
+    }
+    if format is .Html { out.push_str("</pre></body></html>\n") }
+    else if format is .Svg { out.push_str("</svg>\n") }
+    else { out.push_str("showpage\n%%EOF\n") }
+    out.into_vec()
+}

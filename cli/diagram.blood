@@ -22,6 +22,7 @@ Use classDef for node label colours or box and rect for sequence frames.
   --colour MODE      auto (plain when redirected), none, 16, 256 or rgb.
   --no-colour        Same as --colour none.
   --input FILE       Read a regular file instead of stdin.
+${export_help()}
   --output FILE      Save instead of writing to stdout. Create only by default.
   --overwrite        Allow replacement of a different regular file.
   --json-errors      Write JSON diagnostics on stderr, one object per line.
@@ -100,7 +101,8 @@ priv fn diagram_error(json: bool, error: glyphbolt.DiagramError) needs { std.sys
     }
 }
 
-priv fn diagram_command(req: Request, input: str, opts: glyphbolt.Options, json: bool)
+priv fn diagram_command(req: Request, input: str, opts: glyphbolt.Options,
+                        raster: Option<glyphbolt.RasterFont>, json: bool)
     -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Usage, glyphbolt.DiagramError } {
     let args = req.diagram
     let diagram = glyphbolt.parse_diagram(input)?
@@ -126,7 +128,7 @@ priv fn diagram_command(req: Request, input: str, opts: glyphbolt.Options, json:
             })?
         },
     }
-    let status = publish(req, art.grid.to_text(opts.colour), json)
+    let status = publish_grid(req, art.grid, opts.colour, raster, json)
     if status != 0 { return status }
     for warning in art.warnings {
         match warning {

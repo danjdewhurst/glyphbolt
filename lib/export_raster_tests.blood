@@ -1,0 +1,108 @@
+namespace glyphbolt
+
+priv fn raster_pixel(image: PixelImage, x: u64, y: u64) -> u32 {
+    std.bytes.load_u32_be(image.rgba, 4 * (image.width * y + x))
+}
+
+test "export PNG and TGA preserve sampled halves and decoded RGBA pixels" {
+    let src = PixelImage { width: 1, height: 2, rgba: [255, 0, 0, 255, 0, 0, 255, 255] }
+    let grid = src.to_grid(width: 1, symbols: .Half, palette: .Rgb)?
+    for format in [ExportFormat.Png, .Tga] {
+        let encoded = grid.export(format)?
+        let result = decode_image(encoded)?
+        assert result.width == 8 && result.height == 16
+        for y in 0..result.height {
+            for x in 0..result.width {
+                let expected = if y < 8 { 0xff0000ffu32 } else { 0x0000ffffu32 }
+                assert raster_pixel(result, x, y) == expected
+            }
+        }
+        let mono = decode_image(grid.export(format, colour: .Plain, raster_background: .Some(0))?)?
+        assert raster_pixel(mono, 3, 7) == 0xffffffff
+        assert raster_pixel(mono, 3, 8) == 0
+        assert grid.export(format)?.view_of().eq(encoded)
+    }
+}
+
+test "export raster places wide characters, following blocks and painted blanks once" {
+    let grid = layout("\x1b[44m界\x1b[91;49m█\x1b[42m \x1b[0m    ", width: 6, height: 2,
+                      preserve_colour: true, keep_painted_spaces: true, text_anchor: .SE,
+                      viewport_width: 7, viewport_height: 3, canvas_anchor: .SE)?
+    let opts = ExportOptions { raster_background: .Some(0xabcdef78) }
+    let trimmed = grid.clone().filtered([.Crop])?
+    for format in [ExportFormat.Png, .Tga] {
+        let result = decode_image(grid.export(format, opts)?)?
+        assert result.width == 56 && result.height == 48
+        assert raster_pixel(result, 54, 31) == 0xabcdef78
+        assert raster_pixel(result, 23, 34) == 0xabcdef78
+        assert raster_pixel(result, 24, 32) == 0x000080ff
+        assert raster_pixel(result, 39, 47) == 0x000080ff
+        assert raster_pixel(result, 40, 32) == 0xff0000ff
+        assert raster_pixel(result, 47, 47) == 0xff0000ff
+        assert raster_pixel(result, 55, 47) == 0x008000ff
+        let cropped = decode_image(trimmed.export(format, opts)?)?
+        assert cropped.width == 40 && cropped.height == 32
+        assert raster_pixel(cropped, 39, 31) == 0x008000ff
+    }
+}
+
+test "export raster blends antialiased edges without dark fringes or hidden RGB" {
+    assert raster_over(0xff0000ff, 0x00ff00ff, 0) == 0x00ff00ff
+    assert raster_over(0xff0000ff, 0x00ff00ff, 8) == 0x808000ff
+    assert raster_over(0xff0000ff, 0x00ff0080, 8) == 0xaa5500c0
+    assert raster_over(0xff0000ff, 0x00ff0000, 8) == 0xff000080
+    assert raster_over(0xff0000ff, 0x00ff0000, 16) == 0xff0000ff
+    let grid = layout("█ ", width: 2)?
+    let light = decode_image(grid.export(.Png, raster_background: .Some(0xffffffff))?)?
+    assert raster_pixel(light, 7, 0) == 0x000000ff
+    assert raster_pixel(light, 8, 0) == 0xffffffff
+}
+
+test "export raster rejects oversized surfaces and invalid or misplaced font settings" {
+    let grid = layout("x", width: 1)?
+    let huge = layout("x", width: 512, height: 65)?
+    let empty = layout(" ", width: 8)?.filtered([.Crop])?
+    assert (try RasterFont.from_bytes(b"bad font")) is .Err(.InvalidFont)
+    for format in [ExportFormat.Png, .Tga] {
+        assert (try huge.export(format)) is .Err(.Limit)
+        assert (try empty.export(format)) is .Err(.Empty)
+    }
+    assert (try grid.export(.Svg, raster_background: .Some(0))) is .Err(.InvalidOptions)
+    assert (try grid.export(.Irc, raster_background: .Some(0))) is .Err(.InvalidOptions)
+}
+
+test "export uses readable default ink without replacing explicit foreground colours" {
+    let grid = layout("\x1b[107m█\x1b[97m█", width: 2, preserve_colour: true)?
+    let svg = exported(grid, .Svg)?
+    assert svg.contains("<path fill=\"#000000\" d=\"M0 0")
+    assert svg.contains("<path fill=\"#ffffff\" d=\"M8 0")
+    let html = exported(grid, .Html)?
+    assert html.contains("<path fill=\"#000000\"")
+    let result = decode_image(grid.export(.Png)?)?
+    assert raster_pixel(result, 0, 0) == 0x000000ff
+    assert raster_pixel(result, 8, 0) == 0xffffffff
+}
+
+test "export renders Unicode space advances as blank cells" {
+    let grid = layout("\u{a0}\u{3000}█", width: 4)?
+    let image = decode_image(grid.export(.Png, raster_background: .Some(0))?)?
+    for y in 0..image.height {
+        for x in 0..24 { assert raster_pixel(image, x, y) == 0 }
+        assert raster_pixel(image, 24, y) == 0xffffffff
+    }
+    assert !exported(grid, .PostScript)?.contains("<3f> show")
+}
+
+test "export paints all block elements without a font" {
+    let grid = layout("▀▁▂▃▄▅▆▇█▉▊▋▌▍▎▏▐░▒▓▔▕▖▗▘▙▚▛▜▝▞▟", width: 32)?
+    assert !exported(grid, .Svg)?.contains("<text ")
+    let art = decode_image(grid.export(.Png)?)?
+    for i in 1u64..9 {
+        for y in 0u64..16 {
+            assert (raster_pixel(art, i * 8 + 4, y) == 0xffffffff) == (y >= 16 - 2 * i)
+        }
+        for x in 0u64..8 {
+            assert (raster_pixel(art, (16 - i) * 8 + x, 7) == 0xffffffff) == (x < i)
+        }
+    }
+}

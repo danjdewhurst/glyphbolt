@@ -24,7 +24,7 @@ priv fn play_text(mut movie: glyphbolt.TextSequence, mode: glyphbolt.ColourMode,
 }
 
 priv fn animate_command(req: Request, grid: glyphbolt.Grid, mode: glyphbolt.ColourMode,
-                        input_bytes: u64, terminal: bool, json: bool)
+                        input_bytes: u64, terminal: bool, raster: Option<glyphbolt.RasterFont>, json: bool)
     -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } {
     let play: view Playback = req.playback
     if grid.width() == 0 || grid.height() == 0 {
@@ -46,6 +46,7 @@ priv fn animate_command(req: Request, grid: glyphbolt.Grid, mode: glyphbolt.Colo
             report(json, "animation_error", e.message())
             return 2
         } }
+        if req.format.is_some() { return publish_grid(req, frame.grid, mode, raster, json) }
         return publish(req, frame_text(frame.grid, mode, play.newline), json)
     }
     let (cols, rows) = movie.extent()

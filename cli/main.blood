@@ -25,7 +25,7 @@ priv fn diagnostic(line: str) needs { std.sys.Stdio } {
     }
 }
 
-priv fn stdout(text: str, json: bool) -> u8 needs { std.sys.Stdio } {
+priv fn stdout(text: [u8], json: bool) -> u8 needs { std.sys.Stdio } {
     try {
         std.sys.Stdio.write_out_no_sigpipe(text)?
     } catch {
@@ -42,7 +42,7 @@ priv fn stdout(text: str, json: bool) -> u8 needs { std.sys.Stdio } {
 priv fn resolve_options(req: Request) -> glyphbolt.Options
     needs { std.sys.Stdio, std.sys.Env, std.os.Libc } fails { glyphbolt.RenderError } {
     let o = req.options
-    let tty = req.output.is_empty() && std.sys.Stdio.is_tty(1)
+    let tty = req.format.is_none() && req.output.is_empty() && std.sys.Stdio.is_tty(1)
     if tty && !req.ignore_terminal && o.viewport_width == 0 {
         let size: Option<std.sys.Winsize> = try std.os.term_winsize(1)
         if size is .Some(dims) {
@@ -110,6 +110,11 @@ priv fn run(args: Vec<str>, json: bool) -> u8
     let req = parse(args)?
     if req.help { return stdout(help_text(req.command), json) }
     if req.command is .Default | .Version { return stdout(startup_message(), json) }
+    if req.command is .Exports {
+        let names = std.text.join(EXPORT_NAMES.split(" "), "\n")
+        names.push("\n")
+        return stdout(names, json)
+    }
     if req.command is .Completions {
         return stdout(completions(req.operand ?? "")?, json)
     }
@@ -164,8 +169,14 @@ priv fn render_request(req: Request, json: bool) -> u8
     let terminal = playing && playback_terminal(req.playback)?
     let opts = resolve_options(req)?
     if req.command is .Fonts { return stdout(font_command(req, opts)?, json) }
-    if req.command is .Image { return image_command(req, opts, terminal, json)? }
     if req.repl { return draw_repl(opts, json)? }
+    if req.format is .Some(.Png | .Tga) && req.output.is_empty() && std.sys.Stdio.is_tty(1) {
+        fail Usage { message: "Binary output needs --output FILE or redirected stdout." }
+    }
+    // Reject a bad face before waiting on an input pipe.
+    let data = read_raster_font(req.raster_font)?
+    let raster = parse_raster_font(req.raster_font, data.view_of())?
+    if req.command is .Image { return image_command(req, opts, terminal, raster, json)? }
     let font: Option<glyphbolt.FigFont> = if req.font.is_empty() { .None } else { .Some(load_font(req.font, req.entry)?) }
     let control = if req.control.is_empty() { std.bytes.Bytes.new() } else {
         try {
@@ -204,7 +215,7 @@ priv fn render_request(req: Request, json: bool) -> u8
         },
         _ => ?
     }
-    if req.command is .Diagram { return diagram_command(req, input, opts, json)? }
+    if req.command is .Diagram { return diagram_command(req, input, opts, raster, json)? }
     // A border, crop or rotation can change both dimensions. Defer the
     // viewport offset and its area check until the final canvas is known.
     let anchor = opts.canvas_anchor
@@ -237,15 +248,22 @@ priv fn render_request(req: Request, json: bool) -> u8
         }
         grid = grid.in_viewport(opts.viewport_width, opts.viewport_height, anchor)?
     }
-    if req.command is .Animate { return animate_command(req, grid, opts.colour, input.len(), terminal, json) }
-    publish(req, grid.to_text(opts.colour), json)
+    if req.command is .Animate { return animate_command(req, grid, opts.colour, input.len(), terminal, raster, json) }
+    // Automatic text width is a wrapping limit. Keep an explicitly sized
+    // or anchored canvas intact, including the bounds of a drawing.
+    if req.format is .Some(.Html | .Svg | .PostScript | .Png | .Tga) && req.command is .Text | .Banner &&
+       req.options.width == 0 && opts.viewport_width == 0 && opts.text_anchor is .NW && anchor is .NW {
+        grid = grid.fit_width()
+    }
+    publish_grid(req, grid, opts.colour, raster, json)
 }
 
-priv fn publish(req: Request, output: str, json: bool, images: [str] = []) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+priv fn publish(req: Request, output: [u8], json: bool, images: [str] = []) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
     if req.output.is_empty() { return stdout(output, json) }
     try {
         if req.overwrite {
             if !req.font.is_empty() { let _ = can_replace(req.output, req.font)? }
+            if !req.raster_font.is_empty() { let _ = can_replace(req.output, req.raster_font)? }
             if !req.control.is_empty() { let _ = can_replace(req.output, req.control)? }
             for path in images {
                 if path != req.input { let _ = can_replace(req.output, path)? }

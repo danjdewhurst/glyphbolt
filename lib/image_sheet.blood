@@ -212,6 +212,64 @@ pub fn ImageSheet.to_text(sheet: ImageSheet, mode: ColourMode, quantisation: Qua
     move out
 }
 
+// Consume a tile row. Leave outer margins implicit and move each run once.
+// Only the gap between neighbouring tiles needs actual space characters.
+priv fn join_sheet_row(mut dst: Row, used: u64, x: u64, move row: Row) -> u64 {
+    if row.runs.is_empty() { return used }
+    let end = x + row.left
+    if dst.runs.is_empty() { dst.left = end }
+    else if end > used { append_run(mut dst, std.text.repeat(" ", end - used), .{}) }
+    for run in move row.runs {
+        end += std.text.str_width(run.text)
+        dst.runs.push(move run)
+    }
+    end
+}
+
+/// Consume the complete sheet for filters and file encoders. Keep the
+/// layout and plain labels. Terminal links are not part of a grid.
+pub fn ImageSheet.into_grid(move sheet: ImageSheet) -> Grid fails { ImageRenderError } {
+    if sheet.tiles.len() != sheet.count { fail .InvalidLayout }
+    let layout = sheet.layout
+    let cols = 2 * layout.margin_x + sheet.columns * (sheet.width + 1) - 1
+    if sheet.count == 1 && cols == sheet.tiles[0].grid.columns && sheet.height == sheet.tiles[0].grid.lines {
+        let tile = sheet.tiles.pop() ?? fail .InvalidLayout
+        return move tile.grid
+    }
+    let out = Grid { columns: cols, lines: sheet.height, rows: Vec.filled<Row>(sheet.height, .{}) }
+    let used = Vec.filled<u64>(sheet.height, 0)
+    let first = layout.margin_y
+    let index = 0u64
+    for tile in move sheet.tiles {
+        let column = index % sheet.columns
+        let height = sheet.heights[index / sheet.columns]
+        let x = layout.margin_x + column * (sheet.width + 1)
+        let y = first + if layout.centre_y { (height - tile.grid.lines) / 2 } else { 0u64 }
+        let left = x + if layout.centre_x { (sheet.width - tile.grid.columns) / 2 } else { 0u64 }
+        if layout.labels {
+            let name = tile_label(tile.label, sheet.width, layout.ascii)
+            let offset = if layout.centre_x { (sheet.width - std.text.str_width(name)) / 2 } else { 0u64 }
+            let label = Row { runs: [Run { text: move name, style: .{} }] }
+            let at = y + tile.grid.lines
+            let end = join_sheet_row(mut out.rows[at], used[at], x + offset, move label)
+            used[at] = end
+        }
+        y += tile.grid.top
+        for row in move tile.grid.rows {
+            let end = join_sheet_row(mut out.rows[y], used[y], left, move row)
+            used[y] = end
+            y += 1
+        }
+        if column + 1 == sheet.columns {
+            first += height + 1
+            if layout.labels { first += 1 }
+            if layout.columns == 0 { first += 2 * layout.margin_y }
+        }
+        index += 1
+    }
+    move out
+}
+
 /// A slideshow uses the widest and tallest tile for every frame. Use a
 /// stack (columns = 0) and finish adding the images before playing them.
 pub fn ImageSheet.slide_size(sheet: ImageSheet) -> (u64, u64) fails { ImageRenderError } {

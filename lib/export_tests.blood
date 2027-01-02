@@ -1,0 +1,159 @@
+namespace glyphbolt
+
+priv fn exported(grid: Grid, format: ExportFormat, opts: ExportOptions = ExportOptions {})
+    -> str fails { ExportError, std.Malformed } {
+    std.bytes.to_str(grid.export(format, opts)?)?
+}
+
+test "export reuses one grid without leaking the selected palette or markup" {
+    let grid = layout("\x1b[38;2;252;1;1;44m,12<&[x]\x1b[0m!", width: 12, preserve_colour: true)?
+    let original = grid.to_text(.Truecolour)
+    assert exported(grid, .Plain)? == grid.to_text(.Plain)
+    assert exported(grid, .Ansi)? == original
+    assert exported(grid, .Irc)? == "\x0304,02,12<&[x]\x0f!\n"
+    assert exported(grid, .Irc, colour: .Plain)? == grid.to_text(.Plain)
+    let bb = exported(grid, .BBCode)?
+    assert bb.contains("[bgcolor=#000080][color=#fc0101],12&lt;&amp;&#91;x&#93;[/color][/bgcolor]!")
+    let html = exported(grid, .Html, colour: .Ansi)?
+    assert html.contains("color:#ff0000;background-color:#000080")
+    assert html.contains(",12&lt;&amp;[x]")
+    let svg = exported(grid, .Svg, colour: .Indexed, quantisation: .Din99d)?
+    assert svg.contains("fill=\"#ff0000\"")
+    assert exported(grid, .Svg)?.contains("fill=\"#fc0101\"")
+    assert exported(grid, .Ansi)? == original
+    assert (try grid.export(.Ansi, colour: .Plain)) is .Err(.InvalidOptions)
+}
+
+test "export keeps wide grapheme advances and the full positioned canvas" {
+    let grid = layout("界e\u{301}!", width: 5, height: 2, text_anchor: .SE,
+                      viewport_width: 8, viewport_height: 4, canvas_anchor: .SE)?
+    let svg = exported(grid, .Svg)?
+    assert svg.contains("viewBox=\"0 0 64 64\"")
+    assert svg.contains("x=\"32\" y=\"60\" textLength=\"16\"")
+    assert svg.contains("x=\"48\" y=\"60\" textLength=\"8\"")
+    assert svg.contains("x=\"56\" y=\"60\" textLength=\"8\"")
+    assert svg.contains(">界</text>") && svg.contains(">e\u{301}</text>")
+    assert exported(grid, .PostScript)?.contains("56 60 moveto <21> show")
+    assert exported(grid, .Irc)? == "\n\n\n    界e\u{301}!\n"
+}
+
+test "export retains painted margins through crop, style reset, wrap and reflection" {
+    let text = "  A\x1b[44m  \x1b[49m   \n\x1b[42m \x1b[49m \n  "
+    let grid = layout(text, width: 5, preserve_colour: true, keep_painted_spaces: true)?
+    assert grid.to_text(.Truecolour) == "  A\x1b[44m  \x1b[0m\n\x1b[42m \x1b[0m\n\n"
+    let cropped = grid.filtered([.Mirror, .Crop])?
+    let svg = exported(cropped, .Svg)?
+    assert svg.contains("viewBox=\"0 0 40 32\"")
+    assert svg.contains("x=\"0\" y=\"0\" width=\"16\" height=\"16\" fill=\"#000080\"")
+    assert svg.contains("x=\"32\" y=\"16\" width=\"8\" height=\"16\" fill=\"#008000\"")
+    let bg = Style { bg: .Indexed(4) }
+    assert layout("A  ", width: 2, style: bg, keep_painted_spaces: true)?.height() == 2
+    assert layout("A  ", width: 2, style: bg)?.height() == 1
+    assert render("  ", width: 2, style: bg, colour: .Truecolour)? == "\n"
+}
+
+test "export checks viewport area, graphics dimensions and empty crops before output" {
+    let tall = layout("A", width: 80, viewport_height: MAX_HEIGHT, canvas_anchor: .SW)?
+    assert (try tall.export(.Irc)) is .Err(.Limit)
+    let huge = layout("A", width: 1024, height: 129)?
+    let empty = layout(" ", .{})?.filtered([.Crop])?
+    for format in [ExportFormat.Html, .Svg, .PostScript] {
+        assert (try huge.export(format)) is .Err(.Limit)
+        assert (try empty.export(format)) is .Err(.Empty)
+    }
+    assert exported(empty, .Plain)? == ""
+}
+
+test "export maps every sampled octant, sextant and Braille mask to its own subcells" {
+    for rows in [3u64, 4u64] {
+        for mask in 1u32..(1u32 << (rows * 2).to_u32()) {
+            let code = if rows == 3 { sextant(mask) } else { OCTANTS[mask] }
+            let bits = 0u32
+            let known = cell_shapes(std.text.from_scalar(code)) { x, y, w, h =>
+                assert x + w <= CELL_WIDTH && y + h <= CELL_HEIGHT
+                for i in 0..rows * 2 {
+                    let u = i % 2 * 4 + 2
+                    let v = (i / 2 * 16 + 8) / rows
+                    if u >= x && u < x + w && v >= y && v < y + h { bits |= 1u32 << i.to_u32() }
+                }
+            }
+            assert known && bits == mask
+        }
+    }
+    for mask in 0u32..256 {
+        let dots = 0u32
+        let known = cell_shapes(std.text.from_scalar(0x2800 + mask)) { x, y, w, h =>
+            assert w == 2 && h == 2 && x + w <= CELL_WIDTH && y + h <= CELL_HEIGHT
+            dots |= BRAILLE_BITS[y / 4 * 2 + x / 4]
+        }
+        assert known && dots == mask
+    }
+}
+
+test "export coalesces identical half blocks without losing marks or style boundaries" {
+    let grid = layout("▀▀▀▄██▀\u{301}\x1b[31m█", width: 8, preserve_colour: true)?
+    let svg = exported(grid, .Svg)?
+    assert svg.contains("M0 0h24v8h-24Z")
+    assert svg.contains("M24 8h8v8h-8Z")
+    assert svg.contains("M32 0h16v16h-16Z")
+    assert svg.contains(">▀\u{301}</text>")
+    assert svg.contains("fill=\"#800000\" d=\"M56 0h8v16h-8Z")
+    let html = exported(grid, .Html)?
+    assert html.contains("<svg width=\"24\" height=\"16\"><title>▀▀▀</title>")
+    assert html.contains(">▀\u{301}</span>")
+}
+
+test "export keeps painted delimiters through FIGlet wrapping and paragraph joining" {
+    let font = identity_font()?
+    let opts = Options { width: 2, preserve_colour: true, keep_painted_spaces: true }
+    let data = "A\x1b[44m  \x1b[0m"
+    let wrapped = "A\x1b[44m \x1b[0m\n\x1b[44m \x1b[0m\n"
+    assert layout_figfont(data, font, opts)?.to_text(.Truecolour) == wrapped
+    assert layout(data, opts)?.to_text(.Truecolour) == wrapped
+    for width in [1u64, 2, 3, 4, 5, 6, 16] {
+        opts.width = width
+        for sample in [data.clone(), "A\x1b[44m B CD", "A \x1b[44m   B", "A\x1b[44m\tB",
+                       "\x1b[44m \t\t\x1b[0m", "\x1b[44mA\t  \x1b[0mD"] {
+            assert layout_figfont(sample, font, opts)?.to_text(.Truecolour) == layout(sample, opts)?.to_text(.Truecolour)
+        }
+    }
+    opts.paragraphs = true
+    let joined = "A\x1b[44m  \x1b[0m\n  \x1b[42m  \x1b[0mB"
+    let ansi = "A\x1b[44m  \x1b[0m \x1b[42m  \x1b[0mB\n"
+    assert layout(joined, opts)?.to_text(.Truecolour) == ansi
+    assert layout_figfont(joined, font, opts)?.to_text(.Truecolour) == ansi
+    opts.keep_painted_spaces = false
+    assert layout(joined, opts)?.to_text(.Truecolour) == "A B\n"
+    assert layout_figfont(joined, font, opts)?.to_text(.Truecolour) == "A B\n"
+}
+
+test "export stops ANSI work after the first over-limit row" {
+    let grid = layout("\x1b[31mA\nB\nC", width: 1, preserve_colour: true)?
+    let first = "\x1b[31mA\x1b[0m\n"
+    let text = ""
+    assert !write_grid_text(mut text, grid, .Truecolour, .Rgb, first.len() - 1)
+    assert text == first
+    let expected = grid.to_text(.Truecolour)
+    text = ""
+    assert write_grid_text(mut text, grid, .Truecolour, .Rgb, expected.len())
+    assert text == expected
+}
+
+test "export draws diagram connectors, borders and arrowheads within their cells" {
+    let shapes = "─━│┃┆┈┊┌┏┐┓└┗┘┛├┠┣┤┨┫┬┳┴┻┼╂╋═║╔╗╚╝╪╫╭╮╯╰╱╲╳▲▶▷▼◀◁○●✕"
+    let at = 0u64
+    while at < shapes.len() {
+        let end = std.text.next_grapheme(shapes, at)
+        let calls = 0u64
+        let valid = true
+        let shape = cell_shapes(shapes[at..end]) { x, y, w, h =>
+            if w == 0 || h == 0 || x + w > 8 || y + h > 16 { valid = false }
+            calls += 1
+        }
+        assert shape && valid && calls > 0
+        at = end
+    }
+    let grid = layout(shapes, width: 60)?
+    assert !exported(grid, .Svg)?.contains("<text ")
+    assert !exported(grid, .PostScript)?.contains("<3f>")
+}

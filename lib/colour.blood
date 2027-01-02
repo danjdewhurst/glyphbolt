@@ -170,6 +170,13 @@ priv fn skip_control(src: str, at: u64, preserve: bool, mut style: Style) -> u64
 @derive(Copy)
 priv struct StyleChange { at: u64, style: Style }
 
+priv fn advance_style(at: u64, changes: [StyleChange], mut index: u64, mut style: Style) {
+    while index < changes.len() && changes[index].at <= at {
+        style = changes[index].style
+        index += 1
+    }
+}
+
 // Remove controls before finding grapheme boundaries. A style change inside
 // a cluster starts at the next whole glyph, even across a variation selector.
 priv fn clean_text(src: str, preserve: bool, initial: Style, mut changes: Vec<StyleChange>) -> str {

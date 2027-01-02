@@ -149,6 +149,8 @@ def main():
                     ("animate", "--input", "benchmarks/banner.txt", "--width", "40", "--height", "9",
                      "--text-anchor", "s", "--frames", "6", "--effect", "rain,pour", "--loops", "2",
                      "--seed", "7", "--no-colour")),
+        "svg-export": ("PNG to SVG (8 × 2)", ("examples/ridge.png",),
+                       ("image", "examples/ridge.png", "--width", "8", "--format", "svg")),
         "image": ("PNG to ASCII (80 × 20)", ("examples/ridge.png",),
                   ("image", "examples/ridge.png", "--width", "80", "--ascii", "--no-colour")),
         "flight": ("APNG playback (32 × 7, 8 frames)", ("examples/flight.png",),

@@ -88,7 +88,7 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 - [ ] Add Kitty, iTerm2 and Sixel output, multiplexer passthrough, bounded capability probes and escape compression. Fall back to character output when graphics are unavailable. [130–135]
 - [ ] Control CPU threads, effort, cursor movement, polite mode, clearing, viewport size and preprocessing. [136–142]
 - [x] Ship completion scripts for image options using milestone 1’s generator. [143]
-- [ ] List export formats. Add HTML, IRC colours, banner SVG and TGA, PostScript, troff and BBCode. Reuse SVG output for images. Add PNG and configurable raster fonts and backgrounds. [39–42, 127–129]
+- [x] List export formats. Add HTML, IRC colours, banner SVG and TGA, PostScript, troff and BBCode. Reuse SVG output for images. Add PNG and configurable raster fonts and backgrounds. [39–42, 127–129]
 
 **Exit check.** Test supported terminals directly and through tmux and screen. Capture fallback output without a TTY. Open exported files in independent readers and check dimensions, colours, transparency and escaping. Compare output byte counts before and after compression.
 

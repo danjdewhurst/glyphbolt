@@ -3,7 +3,7 @@ namespace glyphbolt
 @derive(Copy, Eq)
 pub enum ShapeFontError { Invalid, Unsupported, Limit, Glyphs }
 
-// Sample each of the 4×8 mask cells at 8×8 subpixel centres. Each edge
+// Sample a glyph at 32×64 subpixel centres. Each edge
 // deposits signed crossings. A prefix sum then applies the nonzero winding
 // rule, including holes and overlapping contours in composite glyphs.
 @derive(Copy)
@@ -81,18 +81,20 @@ impl text.font.OutlineSink for MaskSink {
     }
 }
 
-priv fn mask_coverage(mut sink: MaskSink) -> u32 {
-    let areas = [0u64; 32]
+// Image matching uses 8×8 samples per subcell. Raster output uses 4×4
+// per pixel. Clear the crossings while reading so the next glyph can
+// reuse the same storage.
+priv fn mask_areas(mut sink: MaskSink, mut areas: [u64], samples: u64) {
+    let stride = 32 / samples
     for y in 0u64..64 {
         let winding = 0i32
         for x in 0u64..32 {
             let i = y * 32 + x
             winding += sink.delta[i]
             sink.delta[i] = 0
-            if winding != 0 { areas[y / 8 * 4 + x / 8] += 1 }
+            if winding != 0 { areas[y / samples * stride + x / samples] += 1 }
         }
     }
-    shape_mask(areas)
 }
 
 priv fn shape_font_error(error: text.font.Error) -> ShapeFontError {
@@ -103,12 +105,20 @@ priv fn shape_font_error(error: text.font.Error) -> ShapeFontError {
     }
 }
 
-/// Import TrueType silhouettes from a standalone font or the first face
-/// in a collection. Position each outline by its bearing, advance and
-/// baseline. The returned shapes own their masks and retain no font bytes.
-pub fn ImageShapes.from_truetype(data: [u8], characters: str) -> ImageShapes fails { ShapeFontError } {
+/// A validated TrueType face. Keep the source bytes alive while using it.
+/// Each export has independent scratch storage and an outline work budget.
+pub struct RasterFont {
+    priv face: text.font.Face
+    priv advances: u64
+}
+
+priv struct OutlineSampler {
+    sink: MaskSink
+    scratch: text.font.Scratch = text.font.Scratch.new()
+}
+
+priv fn parse_outline_font(data: [u8]) -> RasterFont from { data } fails { ShapeFontError } {
     if data.len() > MAX_FONT_ZIP_BYTES { fail .Limit }
-    let codes = shape_codes(characters) ?? fail .Glyphs
     let face = text.font.Face.from_bytes(data) catch { e => fail shape_font_error(e) }
     if !(face.outline_format() is .TrueType) { fail .Unsupported }
     let metrics = face.metrics()
@@ -118,31 +128,61 @@ pub fn ImageShapes.from_truetype(data: [u8], characters: str) -> ImageShapes fai
     // Pair the stored bounds with the same glyph's own hmtx bearing,
     // including any accent extending to the left of the base letter.
     let .Some(hhea) = face.table_bytes(text.font.Tag.from_bytes(b"hhea")) else { fail .Invalid }
-    let .Some(hmtx) = face.table_bytes(text.font.Tag.from_bytes(b"hmtx")) else { fail .Invalid }
     if hhea.len() < 36 { fail .Invalid }
     let advances = std.bytes.load_u16_be(hhea, 34).to_u64()
     if advances == 0 || advances > face.glyph_count().to_u64() { fail .Invalid }
+    RasterFont { face: move face, advances }
+}
+
+/// Parse a standalone TrueType font or the first face of a collection.
+/// Individual glyphs are checked when the grid needs them.
+pub fn RasterFont.from_bytes(data: [u8]) -> RasterFont from { data } fails { ExportError } {
+    parse_outline_font(data) catch {
+        ShapeFontError.Limit => fail .FontLimit, _ => fail .InvalidFont,
+    }
+}
+
+priv fn outline_sampler(font: RasterFont) -> OutlineSampler {
+    let metrics = font.face.metrics()
+    let height = metrics.ascent - metrics.descent
     let sink = MaskSink { ascent: metrics.ascent.to_f64(), sy: 64.0 / height.to_f64() }
-    let scratch = text.font.Scratch.new()
+    OutlineSampler { sink: move sink }
+}
+
+priv fn sample_outline(font: RasterFont, mut sampler: OutlineSampler, code: u32, mut areas: [u64], samples: u64)
+    fails { ShapeFontError } {
+    let .Some(id) = font.face.glyph_id(code) else { fail .Glyphs }
+    if id == text.font.GlyphId.NOTDEF { fail .Glyphs }
+    let width = font.face.advance_width(id)
+    if width == 0 { fail .Invalid }
+    let bounds = font.face.glyph_bounds(id) catch { e => fail shape_font_error(e) }
+    if bounds is .Some(box) {
+        // Advances stop after numberOfHMetrics. Bearings continue.
+        let .Some(hmtx) = font.face.table_bytes(text.font.Tag.from_bytes(b"hmtx")) else { fail .Invalid }
+        let index = id.to_u32().to_u64()
+        let offset = 2 * (index + std.num.min(index + 1, font.advances))
+        if offset + 2 > hmtx.len() { fail .Invalid }
+        sampler.sink.origin = box.x_min.to_f64() - std.bytes.load_i16_be(hmtx, offset).to_f64()
+        sampler.sink.sx = 32.0 / width.to_f64()
+        font.face.outline_into(id, mut sampler.scratch, mut sampler.sink) catch { e => fail shape_font_error(e) }
+        if sampler.sink.remaining == 0 { fail .Limit }
+        mask_areas(mut sampler.sink, mut areas, samples)
+    }
+}
+
+/// Import TrueType silhouettes from a standalone font or the first face
+/// in a collection. Position each outline by its bearing, advance and
+/// baseline. The returned shapes own their masks and retain no font bytes.
+pub fn ImageShapes.from_truetype(data: [u8], characters: str) -> ImageShapes fails { ShapeFontError } {
+    if data.len() > MAX_FONT_ZIP_BYTES { fail .Limit }
+    let codes = shape_codes(characters) ?? fail .Glyphs
+    let font = parse_outline_font(data)?
+    let sampler = outline_sampler(font)
     let set = ImageShapes {}
     for code in codes {
-        let .Some(id) = face.glyph_id(code) else { fail .Glyphs }
-        if id == text.font.GlyphId.NOTDEF { fail .Glyphs }
-        let width = face.advance_width(id)
-        if width == 0 { fail .Invalid }
-        let bounds = face.glyph_bounds(id) catch { e => fail shape_font_error(e) }
-        let mask = 0u32
-        if bounds is .Some(box) {
-            // Advances stop after numberOfHMetrics. Bearings continue.
-            let index = id.to_u32().to_u64()
-            let offset = 2 * (index + std.num.min(index + 1, advances))
-            if offset + 2 > hmtx.len() { fail .Invalid }
-            sink.origin = box.x_min.to_f64() - std.bytes.load_i16_be(hmtx, offset).to_f64()
-            sink.sx = 32.0 / width.to_f64()
-            face.outline_into(id, mut scratch, mut sink) catch { e => fail shape_font_error(e) }
-            if sink.remaining == 0 { fail .Limit }
-            mask = mask_coverage(mut sink)
-        }
+        let areas = [0u64; 32]
+        sample_outline(font, mut sampler, code, mut areas, 8)?
+        let mask = shape_mask(areas)
         if (mask == 0) != (code == 32) { fail .Glyphs }
         set.glyphs.push(ShapeGlyph { code, mask })
     }

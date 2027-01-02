@@ -100,6 +100,7 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
     }
     for flag in seen.items_view() {
         if flag is "--no-orient" | "--input" | "--output" | "--overwrite" | "--ignore-terminal" |
+                   "--format" | "--raster-font" | "--raster-bg" |
                    "--files-from" | "--null" | "--grid" | "--margin" | "--centre-x" | "--centre-y" |
                    "--frame" | "--labels" | "--links" |
                    "--play" | "--slideshow-ms" | "--frames" | "--fps" | "--speed" | "--snapshot" |

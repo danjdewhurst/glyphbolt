@@ -20,11 +20,14 @@ priv fn terminal_rgb(index: u8) -> u32 {
         cube_value(value % 6).to_u32()
 }
 
-priv fn ansi_rgb(rgb: u32) -> u8 {
+priv fn ansi_rgb(rgb: u32) -> u8 { nearest_16(rgb, ANSI_RGB) }
+
+@inline
+priv fn nearest_16(rgb: u32, palette: [u32; 16]) -> u8 {
     let best = 0u8
     let nearest = 3i32 * 255 * 255 + 1
     for i in 0u8..16 {
-        let p = ANSI_RGB[i]
+        let p = palette[i]
         let distance = square((rgb >> 16).to_i32() - (p >> 16).to_i32()) +
             square(((rgb >> 8) & 255).to_i32() - ((p >> 8) & 255).to_i32()) +
             square((rgb & 255).to_i32() - (p & 255).to_i32())

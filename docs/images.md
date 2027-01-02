@@ -85,6 +85,8 @@ printf '%s\0' examples/ridge.png tests/images/f.bmp | ./gbolt image --files-from
 - Use `--labels` to print the filename directly below each image. A piped image gets the label `stdin`. Glyphbolt escapes control characters, keeps combining accents with their base and clips long names at a display-column boundary. `--centre-x` centres each label. `--centre-y` centres the image and label together. `--ascii` selects ASCII borders and replaces non-ASCII label characters with `?`.
 - Add `--links` to `--labels` for terminal hyperlinks. Glyphbolt uses OSC 8 with a percent-encoded, resolved local `file://` path. It omits links for stdin, paths it cannot resolve, plain output, pipes and saved files. Even forced ANSI output to a file contains no links.
 
+See [still exports](exports.md) to save a single image, a complete sheet or one `--snapshot` as a document or graphic. File exports omit terminal links. Leave out `--links` when using `--format`.
+
 ## Choosing colours
 
 ```sh
@@ -105,7 +107,7 @@ printf '%s\0' examples/ridge.png tests/images/f.bmp | ./gbolt image --files-from
 - Use `--symbols match` for lines and silhouettes. Glyphbolt compares a 4×8 sample of each cell with up to 128 shapes. A brightness range below 32 uses a separate `--fill` ramp, default `' .:-=+*#%@'`. Fully visible cells also use this ramp when the nearest shape misses a sparse highlight. Matching supports colour, manual adjustments and automatic contrast. Turn off outlines and dithering.
 - Select shape classes with `--classes ascii,lines,blocks` (the default). The `ascii` class combines `letters`, `digits` and `punctuation`. Use `--exclude` to subtract classes. With `--ascii` the default is just `ascii`. All shape options imply `--symbols match`.
 - To import silhouettes, replace the class options with `--font FILE --glyphs TEXT`. Supply 1–64 printable single-column characters, each a single Unicode scalar. Each non-space character must draw ink. The source font determines which character matches. The terminal font determines how that character looks.
-- For a [FIGlet or TOIlet font](banners.md#external-fonts), choose a font in a ZIP with `--font-entry NAME`. For TrueType, pass the font file directly. Glyphbolt reads `glyf` outlines from the first face, up to 16 MiB. It uses the advance width and baseline, clips overhangs to the cell and skips hinting. The selected outlines must total fewer than 131,072 line segments, with 16 segments per quadratic curve. CFF, CFF2 and bitmap fonts are unsupported. TrueType is available for image matching only.
+- For a [FIGlet or TOIlet font](banners.md#external-fonts), choose a font in a ZIP with `--font-entry NAME`. For TrueType, pass the font file directly. Glyphbolt reads `glyf` outlines from the first face, up to 16 MiB. It uses the advance width and baseline, clips overhangs to the cell and skips hinting. The selected outlines must total fewer than 131,072 line segments, with 16 segments per quadratic curve. CFF, CFF2 and bitmap fonts are unsupported. Use [`--raster-font`](exports.md#raster-fonts-and-backgrounds) to draw the final grid with a TrueType face in PNG or TGA.
 
 Try the [small test font](../tests/images/shapes.ttf) or substitute a local monospace font. The fixture contains original shapes under the [MIT licence](../LICENSE). It is for testing without installation.
 

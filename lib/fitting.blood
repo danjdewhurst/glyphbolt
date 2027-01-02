@@ -304,7 +304,7 @@ pub fn FigBanner.stack(mut banner: FigBanner, move line: FigLine, left: u64) fai
 }
 
 @derive(Copy)
-priv struct FigOutput { show_hardblank: bool = false, ascii: bool = false }
+priv struct FigOutput { show_hardblank: bool = false, ascii: bool = false, keep_painted_spaces: bool = false }
 
 pub fn FigBanner.into_rows(move banner: FigBanner, output: FigOutput) -> Vec<Row> {
     let result = Vec.with_capacity<Row>(banner.height())
@@ -322,7 +322,7 @@ pub fn FigBanner.into_rows(move banner: FigBanner, output: FigOutput) -> Vec<Row
                 append_run(mut row, cell.text, cell.style)
             }
         }
-        trim_row(mut row)
+        trim_row(mut row, if output.keep_painted_spaces { .Truecolour } else { .Plain })
         result.push(move row)
     }
     result

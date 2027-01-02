@@ -1,0 +1,129 @@
+namespace glyphbolt
+
+// The uncompressed RGBA8 surface fits in 16 MiB. Bound font work
+// independently of the number of cells that reuse the same glyph.
+pub const MAX_RASTER_PIXELS: u64 = MAX_EXPORT_BYTES / 4
+priv const MAX_RASTER_GLYPHS: u64 = 512
+
+priv struct RasterMask { alpha: [u8; 128] = [0u8; 128] }
+
+// Use a precomposed glyph when the face can represent a sequence such
+// as e + acute. Keep one advance even when a cluster needs shaping.
+priv fn raster_scalar(text: view str) -> u32 {
+    let first = std.text.decode_char(text, 0)
+    let code = first.c
+    let at = first.len
+    while at < text.len() {
+        let next = std.text.decode_char(text, at)
+        let .Some(composite) = std.text.compose(code, next.c) else { break }
+        code = composite
+        at += next.len
+    }
+    let scalar: u32 = code
+    scalar
+}
+
+priv fn raster_masks(grid: Grid, font: RasterFont) -> std.BTreeMap<u32, RasterMask> fails { ExportError } {
+    let sampler = outline_sampler(font)
+    let codes = Set.new<u32>()
+    walk_grid(grid, false, false) { _x, _y, text, _width, _style =>
+        if codes.len() <= MAX_RASTER_GLYPHS && !std.text.is_whitespace(std.text.decode_char(text, 0).c) &&
+           !cell_shapes(text, { _a, _b, _c, _d => () }) {
+            let _ = codes.insert(raster_scalar(text))
+        }
+    }
+    if codes.len() > MAX_RASTER_GLYPHS { fail .FontLimit }
+    let result = std.BTreeMap.new<u32, RasterMask>()
+    for code in codes.items_view() {
+        let areas = [0u64; 128]
+        sample_outline(font, mut sampler, code, mut areas, 4) catch {
+            ShapeFontError.Glyphs => continue,
+            ShapeFontError.Limit => fail .FontLimit, _ => fail .InvalidFont,
+        }
+        let mask = RasterMask {}
+        for i in 0..areas.len() { mask.alpha[i] = areas[i].to_u8() }
+        result.insert(code, move mask)
+    }
+    result
+}
+
+// Straight alpha, including partially covered edges on a translucent
+// background. Avoid mixing hidden RGB into the ink on a transparent canvas.
+priv fn raster_over(ink: u32, bg: u32, area: u8) -> u32 {
+    if area == 16 { return ink }
+    if area == 0 { return bg }
+    let fg_weight = 255 * area.to_u32()
+    let bg_weight = (bg & 255) * (16 - area.to_u32())
+    let weight = fg_weight + bg_weight
+    let result = (weight + 8) / 16
+    for shift in [8u32, 16u32, 24u32] {
+        let value = ((ink >> shift) & 255) * fg_weight + ((bg >> shift) & 255) * bg_weight
+        result |= ((value + weight / 2) / weight) << shift
+    }
+    result
+}
+
+priv fn paint_rect(mut dst: [u8], stride: u64, x: u64, y: u64, w: u64, h: u64, rgba: u32) {
+    for row in y..y + h {
+        let start = row * stride + x
+        for i in start..start + w { std.bytes.store_u32_be_slice(mut dst, i * 4, rgba) }
+    }
+}
+
+priv fn raster_character(mut dst: [u8], stride: u64, x: u64, y: u64, width: u64, text: view str,
+                         ink: u32, bg: u32, masks: std.BTreeMap<u32, RasterMask>) {
+    let first = std.text.decode_char(text, 0)
+    if std.text.is_whitespace(first.c) { return }
+    if width == 1 && cell_shapes(text, { dx, dy, w, h =>
+        paint_rect(mut dst, stride, x + dx, y + dy, w, h, ink)
+    }) { return }
+    if masks.len() > 0 && masks.get_view(raster_scalar(text)) is .Some(mask) {
+        for row in 0..CELL_HEIGHT {
+            for col in 0..CELL_WIDTH {
+                let alpha = mask.alpha[row * CELL_WIDTH + col]
+                if alpha != 0 {
+                    let rgba = raster_over(ink, bg, alpha)
+                    paint_rect(mut dst, stride, x + col * width, y + row, width, 1, rgba)
+                }
+            }
+        }
+        return
+    }
+    // Centre one copy of the built-in glyph within the original advance,
+    // including both cells of a wide character missing from the chosen face.
+    let c = if first.c < 128 { first.c.to_u8() } else { '?' }
+    let cols = glyph_width(c)
+    let scale = if cols <= 3 { 2u64 } else { 1u64 }
+    let left = x + (CELL_WIDTH * width - cols * scale) / 2
+    let top = y + (CELL_HEIGHT - 2 * FONT_HEIGHT) / 2
+    for row in 0..FONT_HEIGHT {
+        let bits: view str = GLYPHS[glyph_index(c)][row]
+        for col in 0..cols {
+            if bits.byte(col) != ' ' { paint_rect(mut dst, stride, left + col * scale, top + row * 2, scale, 2, ink) }
+        }
+    }
+}
+
+priv fn export_raster(grid: Grid, format: ExportFormat, opts: ExportOptions)
+    -> Vec<u8> fails { ExportError } {
+    let (width, height) = export_size(grid, MAX_RASTER_PIXELS)?
+    let masks = if opts.raster_font is .Some(font) { raster_masks(grid, font)? } else { std.BTreeMap.new() }
+    let canvas = opts.raster_background ?? 0x000000ff
+    let rgba = Vec.filled<u8>(width * height * 4, 0)
+    if canvas != 0 { paint_rect(mut rgba, width, 0, 0, width, height, canvas) }
+    walk_grid(grid, false, false) { x, y, text, advance, style =>
+        let left = (x + grid.left) * CELL_WIDTH
+        let top = (y + grid.above) * CELL_HEIGHT
+        let colours = export_style(style, opts)
+        let bg = canvas
+        if !(colours.bg is .Default) {
+            bg = (export_rgb(colours.bg, 0) << 8) | 255
+            paint_rect(mut rgba, width, left, top, advance * CELL_WIDTH, CELL_HEIGHT, bg)
+        }
+        let ink = (export_ink(colours.fg, if bg & 255 == 0 { 0 } else { bg >> 8 }) << 8) | 255
+        raster_character(mut rgba, width, left, top, advance, text, ink, bg, masks)
+    }
+    let src = image.Image { w: width.to_u32(), h: height.to_u32(), pixels: move rgba }
+    if format is .Png { image.png_encode(src) ?? fail .Limit }
+    else { image.tga_encode(src, compression: .Rle, origin: .TopLeft) ?? fail .Limit }
+}

@@ -63,9 +63,13 @@ sheet.add(a, "first.png")?
 let b = sheet.decode(second)?
 sheet.add(b, "second.png")?
 let pair = sheet.to_text(.Plain)?
+let grid = sheet.into_grid()?
+let svg = grid.export(.Svg)?
 ```
 
 Add 1–64 images in row order. Each call borrows the pixels and stores a sampled grid. Use `sheet.decode(bytes)?` to sample small SVGs for the tile size and check the remaining pixel and SVG work budgets before allocating a raster. The decoder charges SVG drawing work when it runs. `sheet.add` counts the pixels against the 67,108,864-pixel total. For a known footerless TGA, call `decode_tga(bytes, sheet.pixels_left())?`. The per-image limits still apply. The complete result must fit 4,096 columns, 16,384 rows and 1,048,576 cells.
+
+Use `sheet.into_grid()?` to consume a complete sheet for [export](#exporting-a-grid) or filtering. This keeps the tile layout and labels. Terminal links appear only in styled `sheet.to_text` output.
 
 For a slideshow, prepare a stack with zero columns. After adding the final image, call `sheet.slide_size()?` for the common width and height in cells. Use `sheet.slide(index, .Truecolour)?` to render one slide, numbered from zero.
 
@@ -97,6 +101,36 @@ assert pair.grid.width() == 19 && pair.warnings.is_empty()
 ```
 
 [`FlowOptions`](../lib/flowchart.blood), [`SequenceOptions`](../lib/sequence.blood) and [`EntityOptions`](../lib/entity.blood) use display cells. Read `DiagramOutput.grid` and check `warnings` for `.Width { actual, target }` if the result must fit. Catch `DiagramError` for a one-based source `line`, a typed `kind` and a safe `message()`. The library never writes diagnostics.
+
+## Exporting a grid
+
+Call [`Grid.export`](../lib/export.blood) with a finished grid. It returns an owned `Vec<u8>` and needs no host capabilities. See [formats and limits](exports.md). The method borrows the grid, so you can reuse it for several formats.
+
+```blood
+let grid = glyphbolt.layout("Bolt", font: .Banner, width: 40, keep_painted_spaces: true)?
+let title = grid.filtered([.Crop, .Rainbow])?
+let svg = title.export(.Svg)?
+let png = title.export(.Png, raster_background: .Some(0))?
+let tga = title.export(.Tga, raster_background: .Some(0x253544ff))?
+let html = title.export(.Html, colour: .Indexed)?
+let ansi = title.export(.Ansi, colour: .Ansi, quantisation: .Din99d)?
+```
+
+The other formats are `.Plain`, `.Irc`, `.PostScript`, `.Troff` and `.BBCode`. Set `keep_painted_spaces` when laying out text to retain trailing backgrounds. It defaults to false. The export colour mode defaults to `.Truecolour` and the quantisation metric to `.Rgb`. Image grids need a palette when sampling. A later export cannot recover discarded colours.
+
+For PNG and TGA, `raster_background` takes a straight `0xRRGGBBAA` value. The default is opaque black. A raster can have up to `MAX_RASTER_PIXELS` pixels. Each encoded file is limited to `MAX_EXPORT_BYTES` bytes.
+
+To reuse a TrueType face, pass a byte slice to [`RasterFont.from_bytes`](../lib/image_font.blood). Keep the source bytes alive while using the font. Each export samples the required outlines with fresh scratch space.
+
+```blood
+let face = glyphbolt.RasterFont.from_bytes(bytes)?
+let raster = glyphbolt.ExportOptions { raster_font: .Some(face), raster_background: .Some(0) }
+let label = glyphbolt.layout("TAILOR", width: 6)?
+let transparent_png = label.export(.Png, raster)?
+let transparent_tga = label.export(.Tga, raster)?
+```
+
+Handle `ExportError.Empty` after cropping away all artwork, `.Limit` for excessive dimensions or bytes, and `.InvalidOptions` for conflicting settings. A malformed or unsupported raster font gives `.InvalidFont`. Excessive font size, glyph count or outline complexity gives `.FontLimit`.
 
 ## Reusing fonts and rendering asynchronously
 
