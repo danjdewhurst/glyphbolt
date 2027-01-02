@@ -28,7 +28,7 @@ pub fn ExportError.message(error: ExportError) -> str {
         .Limit => "Export exceeds the canvas or 16 MiB file limit. Reduce dimensions or crop the grid.",
         .InvalidOptions => "Choose compatible format, colour and raster settings.",
         .InvalidFont => "Use a valid TrueType font with glyf outlines, up to 16 MiB.",
-        .FontLimit => "Raster font exceeds size or complexity limits. Use up to 512 different glyphs.",
+        .FontLimit => "Raster font exceeds size or complexity limits. Use up to 512 glyph and width pairs.",
     }
 }
 

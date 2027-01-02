@@ -257,6 +257,8 @@ class ExportTests(unittest.TestCase):
         struct.pack_into(">III", face, last, 0x2764, 0x2764, 2)
         hmtx, = struct.unpack_from(">I", face, face.index(b"hmtx") + 8)
         struct.pack_into(">Hh", face, hmtx + 2 * 4, 256, 64)
+        # Double the advance of L so its left rail must fit in one pixel.
+        struct.pack_into(">H", face, hmtx + 6 * 4, 1024)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "dots.ttf"
             path.write_bytes(face)
@@ -266,6 +268,11 @@ class ExportTests(unittest.TestCase):
                                    "--ascii", "--ramp", ".#", "--no-colour", data=dots)
                 row = b"...##..." + b".......##......." + b"...##..."
                 self.assertEqual(pixels.splitlines(), [b"." * 32] * 14 + [row] * 2)
+                mixed = self.both("text", "❤\ufe0fL", "--format", fmt, "--raster-font", path)
+                pixels = self.both("image", "--width", "24", "--height", "16", "--stretch",
+                                   "--ascii", "--ramp", ".#", "--no-colour", data=mixed)
+                self.assertEqual(pixels.splitlines(), [b"................#......."] * 14 +
+                                 [b".......##.......####...."] * 2)
 
     def test_raster_dimensions_alpha_and_round_trip(self):
         source = b"P6\n1 2\n255\n\xff\0\0\0\0\xff"
