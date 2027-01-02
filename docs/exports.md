@@ -11,6 +11,7 @@ tmp=$(mktemp -d)
 ./gbolt banner Bolt --filter rainbow --format png --raster-bg transparent --output "$tmp/bolt.png"
 ./gbolt text TAILOR --format tga --raster-font tests/images/shapes.ttf --raster-bg '#253544' > "$tmp/type.tga"
 ./gbolt draw --input examples/bolt.draw --format ps --output "$tmp/badge.ps"
+./gbolt draw --input examples/radio.draw --play --snapshot 2 --format png --output "$tmp/radio.png"
 ./gbolt diagram --input examples/publish.mmd --format svg --output "$tmp/build.svg"
 ./gbolt image examples/ridge.png examples/beacon.svg --grid 2 --labels --frame --format png --output "$tmp/sheet.png"
 ./gbolt image examples/flight.png --snapshot 7 --width 64 --format tga --output "$tmp/flight.tga"
@@ -19,7 +20,11 @@ printf 'A & B\n' | ./gbolt text --fg bright-blue --format bbcode
 ./glyphbolt image --width 80 --format svg < examples/ridge.png | cmp "$tmp/ridge.svg" -
 ```
 
-Use `--format NAME` with `text`, `banner`, `diagram`, `image` or a `draw` script. An image batch produces one file with all margins, frames and labels. To export a single frame, select `--snapshot N` with `animate` or `image`. Omit `--play`, `--slideshow-ms`, `--no-newline` and `--links`. The live REPL displays terminal text only. Run `glyphbolt --export-formats` for output names and `glyphbolt image --formats` for image decoders.
+Use `--format NAME` with `text`, `banner`, `diagram`, `image` or a `draw` script. An image batch produces one file with all margins, frames and labels. The live REPL displays terminal text only.
+
+To export a single frame, use `--snapshot N` with `animate`, `image`, `draw --play` or `draw --step-ms N`. Count from zero. For an image, omit `--play` and `--slideshow-ms`. For a [timed drawing](drawing.md#timed-drawing), the snapshot keeps the common bounds of the full pass.
+
+Omit `--no-newline` and `--links` with explicit formats. Run `glyphbolt --export-formats` for output names and `glyphbolt image --formats` for image decoders.
 
 ## Choose a format
 
