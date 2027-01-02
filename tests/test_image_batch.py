@@ -37,6 +37,11 @@ class ImageBatchCLI(ImageCommands, unittest.TestCase):
         self.assertEqual(self.render(*pair, *cell), b"\n\n        @@\n\n        @@\n")
         slide = b"\n" * 4 + b"        @@\n"
         self.assertEqual(self.render(*pair, *cell, "--slideshow-ms", "20"), slide * 2)
+        large = ("--width", "2", "--height", "128", "--stretch", "--viewport", "4096x256",
+                 "--canvas-anchor", "se", "--no-colour")
+        self.error("image_layout", self.white, self.root / "missing", *large)
+        slides = self.render(self.white, self.white, *large, "--slideshow-ms", "20")
+        self.assertEqual(slides.count(b"\n"), 512)
 
     def make(self, name, data):
         path = self.root / name

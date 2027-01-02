@@ -79,7 +79,7 @@ priv fn image_delay_ns(raw: u64, speed: u64) -> u64 {
 }
 
 priv fn playback_limit(json: bool) -> u8 needs { std.sys.Stdio } {
-    report(json, "image_limit", "Reduce the image size or shorten playback. For a shorter run, omit --continuous and try --frames 1 or --loops 1.")
+    report(json, "image_limit", "Reduce the image or viewport size, change the anchor or shorten playback. For a shorter run, omit --continuous and try --frames 1 or --loops 1.")
     2
 }
 
@@ -110,12 +110,20 @@ priv fn image_animation(req: Request, move options: glyphbolt.ImageOptions, mode
     let reader = glyphbolt.open_animation(bytes.view_of()) catch { e => return image_animation_error(e, json) }
     let info = reader.info()
     let play: view Playback = req.playback
+    let renderer = glyphbolt.ImageRenderer.new(options) catch { e => {
+        report(json, "image_layout", e.message())
+        return 2
+    } }
+    let (cols, rows) = renderer.size(info.width, info.height) catch { e => {
+        report(json, "image_layout", e.message())
+        return 2
+    } }
     if play.snapshot is .Some(index) {
         let frame = reader.select(index) catch { e => return image_animation_error(e, json) }
         let .Some(selected) = frame else {
             fail Usage { message: "Use a --snapshot index smaller than the number of frames." }
         }
-        let grid = selected.pixels.to_grid(options) catch { e => {
+        let grid = renderer.render(selected.pixels) catch { e => {
             report(json, "image_layout", e.message())
             return 2
         } }
@@ -128,14 +136,6 @@ priv fn image_animation(req: Request, move options: glyphbolt.ImageOptions, mode
     let passes = if info.frame_count == 1 { 1u64 } else { (count + info.frame_count - 1) / info.frame_count }
     if count * info.pixels_per_frame() > glyphbolt.MAX_ANIMATION_PIXELS ||
        passes * bytes.len() > 512 * 1024 * 1024 { return playback_limit(json) }
-    let renderer = glyphbolt.ImageRenderer.new(options) catch { e => {
-        report(json, "image_layout", e.message())
-        return 2
-    } }
-    let (cols, rows) = renderer.size(info.width, info.height) catch { e => {
-        report(json, "image_layout", e.message())
-        return 2
-    } }
     if count * cols * rows > MAX_PLAYBACK_WORK { return playback_limit(json) }
     if req.animation_format.is_some() {
         return publish_movie(req, count, mode, raster, json, []) { index =>

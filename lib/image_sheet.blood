@@ -206,14 +206,26 @@ priv fn sheet_row(mut out: str, tiles: [ImageTile], width: u64, height: u64,
     }
 }
 
+priv fn sheet_layout(sheet: ImageSheet) -> (u64, u64, u64) fails { ImageRenderError } {
+    let cols = 2 * sheet.layout.margin_x + sheet.columns * (sheet.width + 1) - 1
+    let (left, above) = image_offset(sheet.renderer.options, cols, sheet.height)?
+    (cols, left, above)
+}
+
+/// Minimum display size of the whole grid or stack including leading
+/// space. Exact after the last tile. Use slide_size for slideshows.
+pub fn ImageSheet.size(sheet: ImageSheet) -> (u64, u64) fails { ImageRenderError } {
+    let (cols, left, above) = sheet_layout(sheet)?
+    (cols + left, sheet.height + above)
+}
+
 /// Encode a complete sheet. Plain output always omits hyperlinks and SGR.
 pub fn ImageSheet.to_text(sheet: ImageSheet, mode: ColourMode, quantisation: Quantisation = .Rgb,
                           compress: bool = false)
     -> str fails { ImageRenderError } {
     if sheet.tiles.len() != sheet.count { fail .InvalidLayout }
     let layout = sheet.layout
-    let cols = 2 * layout.margin_x + sheet.columns * (sheet.width + 1) - 1
-    let (left, above) = image_offset(sheet.renderer.options, cols, sheet.height)?
+    let (_, left, above) = sheet_layout(sheet)?
     layout.margin_x += left
     let out = std.text.repeat("\n", above)
     let margin = std.text.repeat("\n", layout.margin_y)
@@ -247,8 +259,7 @@ priv fn join_sheet_row(mut dst: Row, used: u64, x: u64, move row: Row) -> u64 {
 pub fn ImageSheet.into_grid(move sheet: ImageSheet) -> Grid fails { ImageRenderError } {
     if sheet.tiles.len() != sheet.count { fail .InvalidLayout }
     let layout = sheet.layout
-    let cols = 2 * layout.margin_x + sheet.columns * (sheet.width + 1) - 1
-    let (x_offset, above) = image_offset(sheet.renderer.options, cols, sheet.height)?
+    let (cols, x_offset, above) = sheet_layout(sheet)?
     if sheet.count == 1 && cols == sheet.tiles[0].grid.columns && sheet.height == sheet.tiles[0].grid.lines {
         let tile = sheet.tiles.pop() ?? fail .InvalidLayout
         tile.grid.left = x_offset

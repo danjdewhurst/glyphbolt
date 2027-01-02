@@ -272,6 +272,7 @@ test "image viewport accounts for offsets before allocating an oversized display
     let slides = ImageOptions { width: 2, height: 128, stretch: true,
                                 viewport_width: MAX_WIDTH, viewport_height: 256, canvas_anchor: .SE }
     let sheet = ImageSheet.new(2, slides)?
+    assert (try sheet.size()) is .Err(.Limit)
     sheet.add(source)?
     sheet.add(source)?
     let (width, height) = sheet.slide_size()?

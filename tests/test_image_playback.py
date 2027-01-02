@@ -59,8 +59,13 @@ class ImagePlayback(ImageCommands, unittest.TestCase):
         self.assertEqual(self.render(*args, "--snapshot", "1", data=gif()), last)
         self.assertEqual(self.render(*args, "--snapshot", "1", "--format", "plain", data=gif()), last)
 
-        self.error("image_limit", *PLAIN, "--play", "--frames", "129", "--viewport", "4096x256",
-                   "--canvas-anchor", "se", data=gif(0))
+        p = run("./glyphbolt", "image", *PLAIN, "--play", "--frames", "129", "--viewport", "4096x256",
+                "--canvas-anchor", "se", "--json-errors", data=gif(0))
+        self.assertEqual((p.returncode, p.stdout, json.loads(p.stderr)["code"]), (2, b"", "image_limit"))
+        self.assertIn("viewport", json.loads(p.stderr)["message"])
+        # Check the canvas before decoding a damaged frame.
+        self.error("image_layout", *PLAIN, "--snapshot", "3", "--viewport", "4096x16384",
+                   "--canvas-anchor", "se", data=apng(corrupt=True))
 
     def test_file_limits_apply_before_frame_selection(self):
         header = gif()[:19]

@@ -97,7 +97,7 @@ Add 1–64 images in row order. Each call borrows the pixels and stores a sample
 
 Use `sheet.into_grid()?` to consume a complete sheet for [export](#exporting-a-grid) or filtering. This keeps the tile layout and labels. Terminal links appear only in styled `sheet.to_text` output.
 
-For a slideshow, prepare a stack with zero columns. After adding the final image, call `sheet.slide_size()?` for the common width and height in cells. Use `sheet.slide(index, .Truecolour)?` to render one slide, numbered from zero.
+Use `sheet.size()?` before decoding the next image to check the minimum display size of the grid or stack, including leading space. The size is exact after the last image. For a slideshow, prepare a stack with zero columns. After adding the final image, call `sheet.slide_size()?` for the common width and height in cells. Use `sheet.slide(index, .Truecolour)?` to render one slide, numbered from zero.
 
 Use `centre_x` and `centre_y` to centre within a tile. Set `margin_x` and `margin_y` in cells per side. The layout's `ascii` setting affects frames and labels. Choose ASCII image symbols separately. A third argument to `add` can supply an absolute local path for an OSC 8 label link. Supply it only for a terminal that accepts links. The renderer escapes the label and encodes the path. Neither string can exceed 4,096 UTF-8 bytes. Plain output always omits links.
 

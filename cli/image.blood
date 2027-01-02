@@ -102,7 +102,16 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
     } }
     let links = req.batch.links && !(opts.colour is .Plain) && req.output.is_empty() && std.sys.Stdio.is_tty(1)
     let bytes_left = MAX_BATCH_BYTES
+    // An ungridded stack can exceed the display limit even when each
+    // slide fits. Stop before opening more files once that is known.
+    let stack = paths.len() > 1 && req.batch.layout.columns == 0 && req.motion.slides_ms == 0
     for i in 0..paths.len() {
+        if stack {
+            let _ = sheet.size() catch { e => {
+                report(json, "image_layout", e.message())
+                return 2
+            } }
+        }
         let path = paths[i].clone()
         let index = if paths.len() > 1 { i + 1 } else { 0u64 }
         let src = try { read_image(path, req.auto_orient, mut bytes_left, mut sheet, req.graphics)? } catch {
