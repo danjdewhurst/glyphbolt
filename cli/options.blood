@@ -210,6 +210,8 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
                 "--fps" | "--frames" | "--snapshot" | "--hold-ms" | "--loops" => {
                     set_animation_value(mut req.playback, key, value)?
                 },
+                "--relative" => { req.motion.relative = image_switch(key, value)? },
+                "--polite" => { req.motion.polite = image_switch(key, value)? },
                 "--speed" => { req.motion.speed = animation_number(key, value, 1, 10_000)? },
                 "--slideshow-ms" => { req.motion.slides_ms = animation_number(key, value, 1, 60_000)? },
                 "--graphics" | "--passthrough" | "--escape-compression" => { set_graphics(mut req, key, value)? },
@@ -322,12 +324,13 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
                         _ => { req.playback.newline = false },
                     }
                 },
-                "--formats" | "--no-orient" | "--auto-contrast" | "--null" |
+                "--formats" | "--clear" | "--no-orient" | "--auto-contrast" | "--null" |
                 "--centre-x" | "--centre-y" | "--frame" | "--labels" | "--links" |
                 "--stretch" | "--invert" | "--flip-x" | "--flip-y" => {
                     if !(req.command is .Image) { fail Usage { message: "Use this option with image." } }
                     match arg {
                         "--formats" => { req.formats = true },
+                        "--clear" => { req.motion.clear = true },
                         "--null" => { req.batch.nul = true },
                         "--centre-x" => { req.batch.layout.centre_x = true },
                         "--centre-y" => { req.batch.layout.centre_y = true },

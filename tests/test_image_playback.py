@@ -11,8 +11,8 @@ import time
 import unittest
 import zlib
 
-from test_animate import CLEAR, ENTER, HIDE, LEAVE, RESTORE, PlaybackTerminal
-from test_image import ImageCommands, IMAGES, RIDGE
+from test_animate import CLEAR, ENTER, HIDE, LEAVE, RESTORE, PlaybackTerminal, resize
+from test_image import ImageCommands, IMAGES, RIDGE, WHITE
 from test_render import NAMES, run
 
 FLIGHT = Path("examples/flight.png")
@@ -226,6 +226,106 @@ class ImagePlayback(ImageCommands, unittest.TestCase):
 
 
 class TerminalImages(PlaybackTerminal, unittest.TestCase):
+    def test_clear_before_each_file_or_slide_and_once_for_a_grid_or_movie(self):
+        clear = b"\x1b[2J\x1b[H"
+        for name in NAMES:
+            for args, count in [((RIDGE,), 1), ((RIDGE, RIDGE), 2), ((RIDGE, RIDGE, "--grid", "2"), 1),
+                                ((RIDGE, RIDGE, "--slideshow-ms", "10", "--loops", "2"), 4),
+                                ((FLIGHT, "--play", "--frames", "3", "--fps", "1000"), 1),
+                                ((FLIGHT, "--snapshot", "1"), 1)]:
+                status, out, err = self.terminal(name, *args, "--width", "7", "--no-colour",
+                                                 "--clear", command="image")
+                self.assertEqual((status, err, out.count(clear)), (0, b"", count), args)
+                self.assertTrue(out.startswith((clear, HIDE + clear)))
+            status, out, err = self.terminal(name, RIDGE, RIDGE.with_name("missing"), "--clear", command="image")
+            self.assertEqual((status, out, json.loads(err)["code"]), (1, b"", "input_error"))
+
+    def test_relative_position_preserves_the_column_and_unrelated_cells(self):
+        for name in NAMES:
+            status, out, err = self.terminal(name, "--width", "2", "--height", "2", "--stretch", "--relative",
+                                             "on", "--no-colour", data=WHITE, command="image")
+            row = b"\x1b7@@\x1b8"
+            self.assertEqual((status, out, err), (0, row + b"\x1bD" + row + b"\r\n", b""))
+            status, out, err = self.terminal(name, "--play", *PLAIN, "--viewport", "3x2", "--canvas-anchor", "s",
+                                             "--relative", "on", "--fps", "500", command="image", data=gif())
+            empty = b"\x1b7\x1b[3X\x1b8\x1bD"
+            first = empty + b"\x1b7\x1b[3X#\x1b8"
+            last = empty + b"\x1b7\x1b[3X# #\x1b8"
+            self.assertEqual((status, err), (0, b""))
+            self.assertEqual(out, HIDE + first + b"\x1b[1A" + last + b"\x1b[?25h\r\n")
+
+    def test_relative_no_newline_leaves_the_cursor_after_the_last_glyph(self):
+        flags = (*PLAIN, "--no-newline", "--relative", "on")
+        for args, expected in [
+            (("--snapshot", "1"), b"# #"),
+            (("--snapshot", "1", "--viewport", "3x2", "--canvas-anchor", "s"), b"\x1b7\x1b8\x1bD# #"),
+            (("--play", "--fps", "500"), HIDE + b"\x1b7\x1b[3X#\x1b8\x1b[3X# #\x1b[?25h"),
+        ]:
+            result = self.terminal("./gbolt", *args, *flags, command="image", data=gif())
+            self.assertEqual(result, (0, expected, b""), args)
+
+    def test_resume_repaints_below_the_shell_without_clearing_again(self):
+        clear = b"\x1b[2J\x1b[H"
+        for flags in (("--clear",), ("--relative", "on")):
+            # The cursor can hide before the first frame arrives. Wait
+            # for the erase-line marker only in the mode that emits it.
+            clears = int("--clear" in flags)
+            status, out, err = self.terminal("./gbolt", "--play", *PLAIN, "--fps", "6", *flags,
+                                             command="image", data=gif(), action="suspend", after=clears)
+            self.assertEqual((status, err), (0, b""))
+            self.assertEqual(out.count(clear), clears)
+            self.assertEqual(out.count(HIDE), 2)
+            self.assertIn(b"$ fg\r\n" + HIDE, out)
+            self.assertIn(b"# #", out.split(b"$ fg")[-1])
+            self.assertTrue(out.endswith(b"\x1b[?25h\r\n"))
+
+    def test_polite_outputs_finite_frames_without_touching_the_screen(self):
+        for name in NAMES:
+            args = ("--play", "--polite", "on", "--graphics", "probe", *PLAIN[:-1])
+            status, out, err = self.terminal(name, *args, data=gif(), command="image")
+            self.assertEqual((status, out, err), (0, b"#\r\n# #\r\n", b""))
+            status, out, err = self.terminal(name, *args, "--colour", "rgb", data=gif(), command="image")
+            self.assertEqual((status, err), (0, b""))
+            self.assertIn(b"\x1b[38;2;", out)
+            self.assertNotIn(HIDE, out)
+            self.assertNotIn(CLEAR, out)
+            self.assertNotIn(b"\x1b_G", out)
+            self.assertNotIn(b"\x1b[6n", out)
+
+    def test_screen_modes_reject_conflicting_settings_before_playback(self):
+        for term, args in [("dumb", ("--relative", "on")), ("dumb", ("--clear",)),
+                           ("xterm", ("--relative", "on", "--alternate-screen")),
+                           ("xterm", ("--relative", "on", "--clear")),
+                           ("xterm", ("--polite", "on", "--clear")),
+                           ("xterm", ("--polite", "on", "--alternate-screen")),
+                           ("xterm", ("--polite", "on", "--hold-ms", "200"))]:
+            status, out, err = self.terminal("./gbolt", FLIGHT, "--play", *args, term=term, command="image")
+            self.assertEqual((status, out, json.loads(err)["code"]), (2, b"", "invalid_arguments"), args)
+
+    def test_relative_and_clear_restore_after_interrupt_or_shrink(self):
+        for args in (("--relative", "on"), ("--clear",)):
+            for action in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, "shrink"):
+                # A relative redraw does not clear a whole line. Act as soon
+                # as the terminal begins playback and hides the cursor.
+                status, out, err = self.terminal("./gbolt", FLIGHT, "--play", "--continuous", "--fps", "50",
+                                                 "--width", "6", *args, action=action, after=0, command="image")
+                self.assertTrue(out.startswith(HIDE))
+                self.assertTrue(out.endswith(RESTORE + b"\r\n"))
+                if action == "shrink":
+                    self.assertEqual((status, json.loads(err)["code"]), (2, "layout_error"))
+                    # Restore the dimensions before the next case.
+                    resize(self.slave, 6, 9)
+                else:
+                    self.assertIn(status, (-action, 128 + action))
+                    self.assertEqual(err, b"")
+
+    def test_relative_rejects_overwide_rows_before_writing(self):
+        for extra in ((), ("--snapshot", "1"), ("--play",)):
+            status, out, err = self.terminal("./glyphbolt", FLIGHT, "--width", "10", "--height", "2",
+                                             "--stretch", "--relative", "on", *extra, command="image")
+            self.assertEqual((status, out), (2, b""), extra)
+            self.assertIn(json.loads(err)["code"], ("invalid_arguments", "layout_error"))
+
     def test_terminal_checks_and_redraws_include_viewport_offsets(self):
         for viewport in ("10x4", "9x7"):
             status, out, err = self.terminal("./gbolt", "--play", *PLAIN, "--viewport", viewport,

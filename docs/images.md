@@ -72,6 +72,21 @@ Use `--canvas-anchor` to position the result. Choose `nw` (default), `n`, `ne`, 
 
 The 1,048,576-cell limit includes leading space. Terminal playback checks the actual window even with an explicit viewport. An explicit viewport uses every requested row.
 
+## Screen controls
+
+These options are off by default. Use `--relative on` or `--clear` only for character output to an ANSI terminal. Omit `--output` and `--format`. Choose one of these modes at a time.
+
+- `--relative on` starts each row at the current cursor column. Leave room on the right for the full image, including its viewport and margins. Automatic width assumes column 1. Set `--width` to fit the remaining columns. Glyphbolt checks the terminal width but does not query the cursor position. This mode replaces the terminal's saved cursor position. Playback erases the image rectangle between frames. After a job-control pause, the picture starts at the new cursor column. Omit `--alternate-screen`.
+- `--clear` erases the visible screen and moves to the top left before each file or slide. It clears once for a grid or an animated file. Use a slideshow to leave time between pictures.
+- `--polite on` sends finite frames as consecutive lines without playback delays, automatic colour, graphics probes or cursor controls. It also works in pipes. Use `--colour rgb` if you want explicit colour. Omit links, explicit graphics protocols, escape compression, holds, continuous playback and screen changes.
+
+```sh
+printf 'Ridge   '
+./gbolt image examples/ridge.png --relative on --width 24
+./gbolt image examples/ridge.png examples/beacon.svg --slideshow-ms 900 --clear
+./gbolt image examples/flight.png --play --frames 2 --polite on
+```
+
 ## Image batches and layout
 
 Supply local files in display order. Glyphbolt separates images with one blank row. Add `--grid N` to arrange them in up to N columns, running left to right and then down.

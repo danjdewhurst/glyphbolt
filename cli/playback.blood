@@ -47,6 +47,28 @@ priv fn redraw(text: str, up: u64) -> str {
     move out
 }
 
+// DEC save/restore keeps the starting column, even when the last cell
+// set pending wrap. IND advances one row without a carriage return.
+// Only the animation owns the previous rectangle. A still clears nothing.
+priv fn relative_rows(text: str, up: u64, erase: u64, leave_after_ink: bool) -> str {
+    let out = if up == 0 { "" } else { "\x1b[${up}A" }
+    let clear = if erase == 0 { "" } else { "\x1b[${erase}X" }
+    let next = 0u64
+    while next < text.len() {
+        let start = next
+        let end = std.bytes.next_line(text, mut next)
+        if start > 0 { out.push("\x1bD") }
+        // With --no-newline, the next write belongs after the final
+        // glyph. Earlier rows and intermediate frames still need DECRC.
+        let restore = next < text.len() || !leave_after_ink
+        if restore { out.push("\x1b7") }
+        out.push(clear)
+        out.push(text[start..end])
+        if restore { out.push("\x1b8") }
+    }
+    move out
+}
+
 // Wait for an absolute deadline so rendering time and sleep overshoot do
 // not accumulate. Check long waits periodically. After a job-control pause
 // return the time before the interrupted sleep so we can repaint and resume.
@@ -75,6 +97,8 @@ priv struct FrameWriter {
     epoch_us: u64 = 0
     up: u64 = 0
     reposition: bool = false
+    relative: bool = false
+    clear: bool = false
     keys: FireKeys = .{}
 }
 
@@ -139,7 +163,13 @@ priv fn write_frame(mut writer: FrameWriter, text: str, cols: u64, rows: u64,
     let hold_us = if last { writer.hold_us } else { 0u64 }
     // A resized terminal may reflow the previous frame. Start a fresh
     // inline region below it. Only the alternate screen belongs to us.
-    let bytes = if writer.reposition {
+    let bytes = if writer.relative {
+        relative_rows(text, writer.up, cols, last && !writer.newline)
+    } else if writer.clear {
+        let prefix = "\x1b[2J\x1b[H"
+        prefix.push(redraw(text, 0))
+        move prefix
+    } else if writer.reposition {
         let prefix = if writer.alternate { "\x1b[H\x1b[2J" } else { "\r\n" }
         writer.reposition = false
         prefix.push(redraw(text, 0))
@@ -151,7 +181,9 @@ priv fn write_frame(mut writer: FrameWriter, text: str, cols: u64, rows: u64,
             // The shell may have written a prompt. Resume below it and
             // exclude the time spent suspended from playback.
             if std.os.term_exit_resume_err_for(1) != 0 { return .WriteFailed }
-            if writer.up > 0 { bytes = redraw(text, 0) }
+            if writer.relative {
+                bytes = relative_rows(text, 0, cols, last && !writer.newline)
+            } else if writer.up > 0 || writer.clear { bytes = redraw(text, 0) }
             writer.clock = std.time.Timer.start()
             writer.epoch_us = start_us
         }
