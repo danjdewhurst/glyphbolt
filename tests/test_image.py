@@ -54,6 +54,22 @@ class ImageCommands:
 
 
 class ImageCLI(ImageCommands, unittest.TestCase):
+    def test_screen_options_are_explicit_and_safe_in_pipes(self):
+        basic = ("--width", "4", "--height", "2", "--stretch")
+        plain = self.render(*basic, data=WHITE)
+        self.assertEqual(self.render(*basic, "--relative", "off", "--polite", "off", data=WHITE), plain)
+        self.assertEqual(self.render(*basic, "--graphics", "probe", "--polite", "on", data=WHITE), plain)
+        for args in [("--clear",), ("--relative", "on"), ("--relative", "left"), ("--polite", "yes"),
+                     ("--polite", "on", "--links", "--labels"), ("--polite", "on", "--graphics", "kitty"),
+                     ("--polite", "on", "--play", "--continuous"), ("--clear", "--format", "plain"),
+                     ("--relative", "on", "--format", "gif", "--play")]:
+            self.error("invalid_arguments", *args, data=WHITE)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "output"
+            for args in [("--clear",), ("--relative", "on")]:
+                self.error("invalid_arguments", *args, "--output", path, data=WHITE)
+                self.assertFalse(path.exists())
+
     def test_viewport_positions_the_canvas_without_clipping_or_resampling(self):
         art = ("--width", "2", "--height", "1", "--stretch", "--no-colour")
         for row, vertical in enumerate(("n", "", "s")):

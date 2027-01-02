@@ -106,7 +106,7 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
     // slide fits. Stop before opening more files once that is known.
     let stack = paths.len() > 1 && req.batch.layout.columns == 0 && req.motion.slides_ms == 0
     for i in 0..paths.len() {
-        if stack {
+        if stack && !req.motion.clear {
             let _ = sheet.size() catch { e => {
                 report(json, "image_layout", e.message())
                 return 2
@@ -168,6 +168,19 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
     if req.motion.slides_ms > 0 {
         return slideshow(req, sheet, paths, opts.colour, terminal, raster, json)
     }
+    if stack && req.motion.clear {
+        // All inputs have been validated. Use the slideshow layout without
+        // delays and clear once per file, including files from a list.
+        for i in 0..paths.len() {
+            let slide = sheet.slide(i, opts.colour, req.quantisation, req.graphics_options.compress) catch { e => {
+                report(json, "image_layout", e.message())
+                return 2
+            } }
+            let status = publish_image(req, move slide, json)
+            if status != 0 { return status }
+        }
+        return 0
+    }
     if req.format.is_some() {
         let grid = sheet.into_grid() catch { e => {
             report(json, "image_layout", e.message())
@@ -176,11 +189,31 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
         return publish_grid(req, grid, opts.colour, raster, json, paths)
     }
     let compress = req.graphics is .Characters && req.graphics_options.compress
+    if req.motion.relative {
+        let (cols, _) = sheet.size() catch { e => {
+            report(json, "image_layout", e.message())
+            return 2
+        } }
+        if !fits_terminal(cols, 1) { fail Usage { message: "Reduce --width so each row fits to the right of the cursor." } }
+    }
     let output = sheet.to_text(opts.colour, req.quantisation, compress) catch { e => {
         report(json, "image_layout", e.message())
         return 2
     } }
-    publish(req, output, json, paths)
+    publish_image(req, move output, json, paths)
+}
+
+// The parser restricts screen controls to direct ANSI terminal output.
+// Prepare the entire render first, so a bad input never clears the screen.
+priv fn publish_image(req: Request, move text: str, json: bool, paths: [str] = []) -> u8
+    needs { std.sys.Stdio, std.sys.Fs } {
+    if req.motion.relative {
+        let out = relative_rows(text, 0, 0)
+        if text.ends_with("\n") { out.push("\n") }
+        return stdout(out, json)
+    }
+    if req.motion.clear { return stdout("\x1b[2J\x1b[H$text", json) }
+    publish(req, text, json, paths)
 }
 
 priv fn image_help() -> str {
@@ -240,6 +273,14 @@ Character options:
   --height N          Set rows (1-16384). Derive width if omitted.
   --stretch           Fill both dimensions. Otherwise fit within the box.
   --cell-aspect W:H   Cell width to height, 1-1024 each (default 1:2).
+  --relative on|off   Start each row at the current cursor column (off).
+                      Needs an ANSI terminal. Leave room to the right.
+                      Uses the saved cursor. Omit --clear and --alternate-screen.
+  --clear             Clear the display before each slide, still, sheet
+                      or animation (off). Clear once for a grid. Needs
+                      an ANSI terminal. Use --slideshow-ms for delays.
+  --polite on|off     Stream finite frames without redraw or auto colour
+                      (off). No probes, links, compression or screen changes.
   --viewport WxH      Available columns and rows, e.g. 80x24. Defaults to
                       the terminal less one prompt row. Set the art size
                       separately with --width or --height. No clipping.
@@ -356,6 +397,9 @@ Ctrl+C during the interactive probe exits with status 130.
 
 Examples:
   gbolt image examples/ridge.png --width 32 --viewport 64x16 --canvas-anchor c
+  gbolt image examples/ridge.png --relative on --width 24
+  gbolt image examples/ridge.png examples/beacon.svg --slideshow-ms 900 --clear
+  gbolt image examples/flight.png --play --frames 2 --polite on
   gbolt image examples/ridge.png --graphics auto
   gbolt image examples/ridge.png --graphics probe
   gbolt image examples/ridge.png --graphics kitty --passthrough tmux

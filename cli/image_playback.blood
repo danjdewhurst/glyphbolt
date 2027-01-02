@@ -5,6 +5,9 @@ priv struct ImagePlayback {
     play: bool = false
     slides_ms: u64 = 0
     speed: u64 = 100
+    relative: bool = false
+    clear: bool = false
+    polite: bool = false
 }
 
 // Bare image input remains a still. Do not wait for input or start a
@@ -119,6 +122,9 @@ priv fn image_animation(req: Request, move options: glyphbolt.ImageOptions, mode
         return 2
     } }
     if play.snapshot is .Some(index) {
+        if req.motion.relative && !fits_terminal(cols, 1) {
+            fail Usage { message: "Reduce --width so each row fits to the right of the cursor." }
+        }
         let frame = reader.select(index) catch { e => return image_animation_error(e, json) }
         let .Some(selected) = frame else {
             fail Usage { message: "Use a --snapshot index smaller than the number of frames." }
@@ -128,7 +134,8 @@ priv fn image_animation(req: Request, move options: glyphbolt.ImageOptions, mode
             return 2
         } }
         if req.format.is_some() { return publish_grid(req, grid, mode, raster, json) }
-        return publish(req, frame_text(grid, mode, play.newline, req.quantisation), json)
+        let text = frame_text(grid, mode, play.newline, req.quantisation)
+        return publish_image(req, move text, json)
     }
     let count = play_count(req, info.frame_count, info.plays()) ?? return playback_limit(json)
     // A small patch still requires sampling the full canvas. Also bound
@@ -146,6 +153,7 @@ priv fn image_animation(req: Request, move options: glyphbolt.ImageOptions, mode
         }
     }
     let writer = frame_writer(play, mode, terminal)
+    writer.relative = req.motion.relative
     let result = play_image_frames(req, mut reader, renderer, mode, mut writer, count) catch { e => {
         let closed = end_playback(writer, .Done, json)
         if closed != 0 { return closed }
@@ -180,6 +188,7 @@ priv fn play_image_frames(req: Request, mut reader: glyphbolt.ImageAnimation,
         let last = !play.continuous && index + 1 == count
         let text = grid.to_text(mode, req.quantisation)
         let (cols, rows) = grid.display_size()
+        writer.clear = req.motion.clear && index == 0
         let result = write_frame(mut writer, text, cols, rows, start, elapsed_ns / 1000 - start, last)
         if !(result is .Done) { return result }
         index += 1
@@ -206,6 +215,8 @@ priv fn slideshow(req: Request, sheet: glyphbolt.ImageSheet, paths: [str], mode:
         }
     }
     let writer = frame_writer(req.playback, mode, terminal)
+    writer.relative = req.motion.relative
+    writer.clear = req.motion.clear
     let index = 0u64
     let duration = req.motion.slides_ms * 1000
     while req.playback.continuous || index < count {

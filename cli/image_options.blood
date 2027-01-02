@@ -91,6 +91,13 @@ priv fn set_image_value(mut opts: glyphbolt.ImageOptions, key: str, value: str)
     }
 }
 
+priv fn image_switch(key: str, value: str) -> bool fails { Usage } {
+    match value {
+        "on" => true, "off" => false,
+        _ => fail Usage { message: "Use $key on or off." },
+    }
+}
+
 priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
     if req.formats {
         if seen.len() != 1 || !req.batch.files.is_empty() {
@@ -101,7 +108,7 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
     for flag in seen.items_view() {
         if flag is "--no-orient" | "--input" | "--output" | "--overwrite" | "--ignore-terminal" |
                    "--format" | "--raster-font" | "--raster-bg" | "--plays" |
-                   "--graphics" | "--passthrough" | "--escape-compression" |
+                   "--graphics" | "--passthrough" | "--escape-compression" | "--relative" | "--clear" | "--polite" |
                    "--files-from" | "--null" | "--grid" | "--margin" | "--centre-x" | "--centre-y" |
                    "--frame" | "--labels" | "--links" |
                    "--play" | "--slideshow-ms" | "--frames" | "--fps" | "--speed" | "--snapshot" |
@@ -116,6 +123,16 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
     }
     check_image_inputs(mut req, seen.contains("--input"))?
     check_image_playback(mut req, seen)?
+    if req.motion.relative && (req.motion.clear || req.playback.alternate) {
+        fail Usage { message: "Omit --clear and --alternate-screen with --relative on." }
+    }
+    if req.motion.polite {
+        if req.motion.relative || req.motion.clear || req.playback.alternate || req.playback.continuous ||
+           req.playback.hold_ms.is_some() || req.batch.links || req.graphics_options.compress {
+            fail Usage { message: "Use --polite on with finite frames. Omit cursor controls, screen changes, holds, links and escape compression." }
+        }
+        req.auto_colour = false
+    }
     check_graphics(mut req, seen)?
     if req.overwrite && req.output.is_empty() { fail Usage { message: "--overwrite requires --output FILE." } }
     if req.image.stretch && (req.options.width == 0 || req.options.height == 0) {

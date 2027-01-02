@@ -373,6 +373,8 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions image --graphics) == *" sixel "* ]] || exit 42
             [[ $(suggestions image --passthrough) == *" screen "* ]] || exit 43
             [[ $(suggestions image --escape-compression) == *" on "* ]] || exit 44
+            [[ $(suggestions image --relative) == *" on "* ]] || exit 52
+            [[ $(suggestions image --polite) == *" off "* ]] || exit 53
             [[ $(suggestions diagram) == *" --coordinates "* ]] || exit 23
             [[ $(suggestions animate) == *" --snapshot "* ]] || exit 27
             [[ $(suggestions animate --effect) == *" slide "* ]] || exit 28
@@ -435,6 +437,8 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions image --graphics) == *" sixel "* ]] || exit 42
                 [[ $(suggestions image --passthrough) == *" screen "* ]] || exit 43
                 [[ $(suggestions image --escape-compression) == *" on "* ]] || exit 44
+                [[ $(suggestions image --relative) == *" on "* ]] || exit 52
+                [[ $(suggestions image --polite) == *" off "* ]] || exit 53
                 [[ $(suggestions diagram) == *" --coordinates "* ]] || exit 21
                 [[ $(suggestions animate) == *" --snapshot "* ]] || exit 27
                 [[ $(suggestions animate --effect) == *" slide "* ]] || exit 28

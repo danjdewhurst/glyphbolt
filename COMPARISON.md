@@ -250,12 +250,14 @@ Glyphbolt supports [TrueType fonts and background alpha](docs/exports.md#raster-
 | Control escape sequence compression | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Set CPU thread limit | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Set conversion effort or quality budget | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Use relative cursor positioning | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Limit disruptive escape sequences in polite mode | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Clear the screen before each file | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Use relative cursor positioning | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Limit disruptive escape sequences in polite mode | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Clear the screen before each file | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Set viewport dimensions separately from image dimensions | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Toggle image preprocessing | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Provide shell completion scripts | ✓ | ✓ | ✗ | ✓ | ✗ | ✗ |
+
+Glyphbolt can [align rows at the cursor, clear the screen or stream finite frames quietly](docs/images.md#screen-controls). Cursor and screen changes require a terminal and character output.
 
 The [image viewport](docs/images.md#image-viewport) positions character output independently of its sampling size.
 

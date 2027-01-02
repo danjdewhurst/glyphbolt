@@ -20,10 +20,7 @@ priv fn set_graphics(mut req: Request, key: str, value: str) fails { Usage } {
             }
         },
         _ => {
-            req.graphics_options.compress = match value {
-                "on" => true, "off" => false,
-                _ => fail Usage { message: "Use --escape-compression on or off." },
-            }
+            req.graphics_options.compress = image_switch(key, value)?
         },
     }
 }
@@ -50,6 +47,7 @@ priv fn check_graphics(mut req: Request, seen: Set<str>) fails { Usage } {
     // Do not let automatic graphics silently bypass a requested transform,
     // cell size, colour mode or file destination.
     for flag in seen.items_view() {
+        if (flag == "--relative" && !req.motion.relative) || (flag == "--polite" && !req.motion.polite) { continue }
         if flag is "--input" | "--no-orient" | "--graphics" | "--passthrough" | "--escape-compression" {
             continue
         }
