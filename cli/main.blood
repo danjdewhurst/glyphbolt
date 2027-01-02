@@ -105,7 +105,7 @@ priv fn read_input(req: Request, control: [u8]) -> str needs { std.sys.Fs, std.s
 }
 
 priv fn run(args: Vec<str>, json: bool) -> u8
-    needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
+    needs { std.tasks.Tasks, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
     fails { Usage } {
     let req = parse(args)?
     if !req.playback.plugin_file.is_empty() {
@@ -133,6 +133,18 @@ priv fn run(args: Vec<str>, json: bool) -> u8
     try {
         render_request(req, json)?
     } catch {
+        ImageFetchError.Unavailable => {
+            report(json, "input_error", "Use /usr/bin/curl for --url, or pipe an image to glyphbolt image.")
+            1
+        },
+        ImageFetchError.Transfer => {
+            report(json, "input_error", "Cannot fetch image. Check the HTTP status, connection and redirects. See glyphbolt image --help.")
+            1
+        },
+        ImageFetchError.Size => {
+            report(json, "invalid_input", "Fetch a non-empty image up to 16 MiB.")
+            2
+        },
         glyphbolt.DiagramError { line, kind } => {
             diagram_error(json, glyphbolt.DiagramError { line, kind })
             2
@@ -171,8 +183,8 @@ priv fn run(args: Vec<str>, json: bool) -> u8
 }
 
 priv fn render_request(req: Request, json: bool) -> u8
-    needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
-    fails { Usage, FontFailure, std.sys.IoError, glyphbolt.RenderError, glyphbolt.DrawError, glyphbolt.DiagramError } {
+    needs { std.tasks.Tasks, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
+    fails { Usage, FontFailure, std.sys.IoError, ImageFetchError, glyphbolt.RenderError, glyphbolt.DrawError, glyphbolt.DiagramError } {
     let playing = req.command is .Animate | .Replay | .Simulate || req.motion.play || req.motion.watch ||
                   req.motion.slides_ms > 0 ||
                   req.draw_timing.is_some()
@@ -307,7 +319,7 @@ priv fn publish(req: Request, output: [u8], json: bool, images: [str] = []) -> u
     0
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let args: Vec<str> = []
     let malformed = false
     for arg in move std.os.args_bytes() {

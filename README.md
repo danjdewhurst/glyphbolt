@@ -62,7 +62,7 @@ Copy the [glyphbolt folder](skills/glyphbolt) into your agent’s skills directo
 
 ### Turn a picture into terminal art
 
-Recreate the sunset with the supplied [Ridge landscape](examples/ridge.png) in a truecolour terminal. Replace the path with your own picture to try another scene.
+Recreate the sunset with the supplied [Ridge landscape](examples/ridge.png) in a truecolour terminal. Replace the path with your own picture or use [`--url URL`](docs/images.md#http-and-https-input) for a single trusted HTTP or HTTPS image.
 
 ```sh
 ./gbolt image examples/ridge.png --width 80 --symbols half --colour rgb

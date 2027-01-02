@@ -23,7 +23,7 @@ test "image lists bound individual records and reject ambiguous input" {
 
 test "batch reads cap encoded bytes and decoded pixels before expanding the next image" {
     let sheet = glyphbolt.ImageSheet.new(2, glyphbolt.ImageOptions {})?
-    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Process.Test } {
         let ppm = "P3\n2 1\n1\n1 1 1 0 0 0\n"
         std.sys.write_text("pair", ppm)?
         let bytes = 2 * ppm.len() - 1

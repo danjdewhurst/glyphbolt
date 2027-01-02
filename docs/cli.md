@@ -21,6 +21,8 @@ Run `glyphbolt` or `gbolt` with no arguments or `--version` to print the build d
 - **Files.** `--output FILE` and `--record FILE` save instead of writing to stdout. A new file requires a filesystem with hard links for atomic creation. `--overwrite` can replace a regular file and preserves its POSIX permission bits. New files use mode 0666 subject to umask. Input, font, plugin and control file aliases and symbolic destinations are protected.
 - **Completions.** Use `eval "$(gbolt completions bash)"` in Bash or `source <(gbolt completions zsh)` in Zsh after `compinit`. Each script registers both names.
 
+Use [image --url URL](images.md#http-and-https-input) to fetch a single HTTP or HTTPS image. A positional image argument always names a local source.
+
 Use [diagram](diagrams.md) to render local Mermaid flowcharts, sequences and entity relationships. It reports source lines on syntax errors. A width warning is a successful render. With `--json-errors` the warning includes `code` (`diagram_width`), `actual`, `target` and `message`.
 
 For [timed drawings](drawing.md#timed-drawing), use `draw --play` to show explicit refreshes or `draw --step-ms 150` to show each drawing operation. `--loops` sets a finite pass count and `--frames` caps the whole run. The script runs once before any artwork appears. An `invalid_drawing` error includes the one-based source `line`.

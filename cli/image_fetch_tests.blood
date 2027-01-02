@@ -1,0 +1,30 @@
+namespace cli
+
+test "an explicit image URL has an HTTP authority and stays out of local paths" {
+    let address = "HTTP://[::1]:99/one%20two?a=@#file"
+    let req = parse(["image", "--url", address.clone()])?
+    assert req.batch.url == address && req.input.is_empty()
+    assert req.batch.files.len() == 1 && req.batch.files[0].is_empty()
+    let local = parse(["image", address.clone()])?
+    assert local.batch.url.is_empty() && local.input == address
+    let limit = "https://a/"
+    limit.push(std.text.repeat("x", 4086))
+    assert image_url(limit)? == limit
+    assert (try image_url("$limit!")).is_err()
+}
+
+test "curl uses a single bounded transfer without a shell, config or downgrade from HTTPS" {
+    let url = "hTTps://example.invalid/{a,b}?x=1&y=2"
+    let cmd = image_download(image_url(url)?, glyphbolt.MAX_IMAGE_BYTES)
+    assert cmd.program == "/usr/bin/curl" && cmd.args[0] == "-q"
+    assert cmd.env == .Some(["LC_ALL=C"].to_vec()) && cmd.timeout_ns == 15_000_000_000
+    assert cmd.args[cmd.args.len() - 1] == url
+    for (key, value) in [("--proto", "=https"), ("--proto-redir", "=https"),
+                          ("--max-redirs", "3"), ("--max-time", "12"), ("--max-filesize", "16777216")] {
+        let found = false
+        for i in 0..cmd.args.len() - 1 {
+            if cmd.args[i] == key && cmd.args[i + 1] == value { found = true }
+        }
+        assert found
+    }
+}

@@ -227,6 +227,7 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
                 "--duration-ms" => { req.motion.duration_ms = animation_number(key, value, 1, 3_600_000)? },
                 "--slideshow-ms" => { req.motion.slides_ms = animation_number(key, value, 1, 60_000)? },
                 "--graphics" | "--passthrough" | "--escape-compression" => { set_graphics(mut req, key, value)? },
+                "--url" => { req.batch.url = image_url(value)? },
                 "--files-from" => {
                     req.batch.from_list = true
                     req.input = value.clone()

@@ -116,7 +116,7 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
         if flag is "--no-orient" | "--input" | "--output" | "--overwrite" | "--ignore-terminal" |
                    "--format" | "--raster-font" | "--raster-bg" | "--plays" |
                    "--graphics" | "--passthrough" | "--escape-compression" | "--relative" | "--clear" | "--polite" |
-                   "--files-from" | "--null" | "--grid" | "--margin" | "--centre-x" | "--centre-y" |
+                   "--url" | "--files-from" | "--null" | "--grid" | "--margin" | "--centre-x" | "--centre-y" |
                    "--frame" | "--labels" | "--links" |
                    "--watch" | "--duration-ms" | "--play" | "--record" | "--slideshow-ms" | "--frames" | "--fps" | "--speed" | "--snapshot" |
                    "--loops" | "--hold-ms" | "--alternate-screen" | "--continuous" | "--no-newline" |

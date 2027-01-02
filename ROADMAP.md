@@ -65,7 +65,7 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 - [x] Apply JPEG EXIF orientation before sizing, with an option to keep the stored orientation. [70]
 - [x] Convert multiple local files and read newline or NUL lists from a file or pipe. [56, 58]
 - [x] [Refresh an image](docs/images.md#watch-a-file) when a local file changes or an editor replaces it. [71]
-- [ ] Add explicit HTTP(S) input. Limit download size and redirects. [57]
+- [x] Fetch [one HTTP or HTTPS image](docs/images.md#http-and-https-input) with `--url`. Limit download size, time and redirects. [57]
 - [x] Decode still GIF, WebP, TIFF, BMP, QOI, PPM and both TGA variants. Report available codecs with `image --formats`. [60–64, 72]
 - [x] Decode 16-bit PGM, XWD and Farbfeld. [65, 69, 74]
 - [ ] Extend [OpenEXR and DDS coverage](docs/images.md#supported-image-profiles). Radiance HDR, common OpenEXR scanlines, single DDS textures through BC3 and ICO already work. [73, 75]
