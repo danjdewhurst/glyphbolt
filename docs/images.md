@@ -57,6 +57,21 @@ The original [Flight example](../examples/flight.png) uses 32 frames of 64 × 28
 
 Blood callers can [read GIF, APNG and WebP animations](image-animation.md) one composited frame at a time.
 
+## Image viewport
+
+Place a 32-column picture in a 64 × 16 display area.
+
+```sh
+./gbolt image examples/ridge.png --width 32 --viewport 64x16 --canvas-anchor c
+./gbolt image examples/flight.png --width 24 --viewport 64x16 --canvas-anchor se --play --frames 6
+```
+
+`--viewport WIDTHxHEIGHT` supplies a display size in cells, up to 4096 × 16384. With no `--width` or `--height`, fit within the entire requested box. With either dimension set, size the image independently. A smaller viewport never clips or shrinks an explicitly sized picture.
+
+Use `--canvas-anchor` to position the result. Choose `nw` (default), `n`, `ne`, `w`, `c`, `e`, `sw`, `s` or `se`. Without an explicit viewport, this uses the output terminal when available and reserves one row for the prompt. Leading space positions the whole sheet, each slide or each animation frame. No trailing spaces or rows fill the rest of the viewport. Use `--centre-x` and `--centre-y` to centre individual tiles within a sheet.
+
+The 1,048,576-cell limit includes leading space. Terminal playback checks the actual window even with an explicit viewport. An explicit viewport uses every requested row.
+
 ## Image batches and layout
 
 Supply local files in display order. Glyphbolt separates images with one blank row. Add `--grid N` to arrange them in up to N columns, running left to right and then down.

@@ -70,6 +70,11 @@ pub struct Grid {
 pub fn Grid.width(grid: Grid) -> u64 { grid.columns }
 pub fn Grid.height(grid: Grid) -> u64 { grid.lines }
 
+/// Display columns and rows including leading viewport space.
+pub fn Grid.display_size(grid: Grid) -> (u64, u64) {
+    (grid.left + grid.columns, grid.above + grid.lines)
+}
+
 /// Both columns of a wide glyph return the same cell. Outside the canvas returns None.
 pub fn Grid.cell(grid: Grid, x: u64, y: u64) -> Option<Cell> {
     if x >= grid.columns || y >= grid.lines { return .None }

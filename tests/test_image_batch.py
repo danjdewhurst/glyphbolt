@@ -24,6 +24,17 @@ class ImageBatchCLI(ImageCommands, unittest.TestCase):
         self.white = self.make("white", WHITE)
         self.clear = self.make("clear", rgba(1, 1, b"\xff\0\xff\0"))
 
+    def test_viewport_places_whole_sheets_and_individual_slides(self):
+        pair = (self.white, self.white, "--no-colour", "--viewport", "10x5", "--canvas-anchor", "se")
+        cell = ("--width", "2", "--height", "1", "--stretch")
+        sheet = (*pair, "--width", "5", "--height", "1", "--stretch", "--grid", "2")
+        expected = b"\n" * 4 + b"     @@ @@\n"
+        self.assertEqual(self.render(*sheet), expected)
+        self.assertEqual(self.render(*sheet, "--format", "plain"), expected)
+        self.assertEqual(self.render(*pair, *cell), b"\n\n        @@\n\n        @@\n")
+        slide = b"\n" * 4 + b"        @@\n"
+        self.assertEqual(self.render(*pair, *cell, "--slideshow-ms", "20"), slide * 2)
+
     def make(self, name, data):
         path = self.root / name
         path.write_bytes(data)

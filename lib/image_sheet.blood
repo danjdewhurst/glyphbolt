@@ -53,6 +53,7 @@ pub fn ImageSheet.new(count: u64, move options: ImageOptions, layout: ImageLayou
     -> ImageSheet fails { ImageRenderError } {
     if count == 0 || count > MAX_SHEET_IMAGES || layout.columns > MAX_SHEET_IMAGES ||
        options.width > MAX_WIDTH || options.height > MAX_HEIGHT ||
+       options.viewport_width > MAX_WIDTH || options.viewport_height > MAX_HEIGHT ||
        layout.margin_x > MAX_WIDTH || layout.margin_y > MAX_HEIGHT { fail .Limit }
     if options.stretch && (options.width == 0 || options.height == 0) { fail .InvalidSize }
     if options.width == 0 && options.height == 0 { options.width = 80 }
@@ -200,7 +201,10 @@ pub fn ImageSheet.to_text(sheet: ImageSheet, mode: ColourMode, quantisation: Qua
     -> str fails { ImageRenderError } {
     if sheet.tiles.len() != sheet.count { fail .InvalidLayout }
     let layout = sheet.layout
-    let out = ""
+    let cols = 2 * layout.margin_x + sheet.columns * (sheet.width + 1) - 1
+    let (left, above) = image_offset(sheet.renderer.options, cols, sheet.height)?
+    layout.margin_x += left
+    let out = std.text.repeat("\n", above)
     let margin = std.text.repeat("\n", layout.margin_y)
     for index in 0..sheet.heights.len() {
         if index > 0 { out.push("\n") }
@@ -233,11 +237,15 @@ pub fn ImageSheet.into_grid(move sheet: ImageSheet) -> Grid fails { ImageRenderE
     if sheet.tiles.len() != sheet.count { fail .InvalidLayout }
     let layout = sheet.layout
     let cols = 2 * layout.margin_x + sheet.columns * (sheet.width + 1) - 1
+    let (x_offset, above) = image_offset(sheet.renderer.options, cols, sheet.height)?
     if sheet.count == 1 && cols == sheet.tiles[0].grid.columns && sheet.height == sheet.tiles[0].grid.lines {
         let tile = sheet.tiles.pop() ?? fail .InvalidLayout
+        tile.grid.left = x_offset
+        tile.grid.above = above
         return move tile.grid
     }
-    let out = Grid { columns: cols, lines: sheet.height, rows: Vec.filled<Row>(sheet.height, .{}) }
+    let out = Grid { columns: cols, lines: sheet.height, left: x_offset, above,
+                     rows: Vec.filled<Row>(sheet.height, .{}) }
     let used = Vec.filled<u64>(sheet.height, 0)
     let first = layout.margin_y
     let index = 0u64
@@ -271,24 +279,34 @@ pub fn ImageSheet.into_grid(move sheet: ImageSheet) -> Grid fails { ImageRenderE
     move out
 }
 
-/// A slideshow uses the widest and tallest tile for every frame. Use a
-/// stack (columns = 0) and finish adding the images before playing them.
-pub fn ImageSheet.slide_size(sheet: ImageSheet) -> (u64, u64) fails { ImageRenderError } {
+priv fn slide_layout(sheet: ImageSheet) -> (u64, u64, u64, u64) fails { ImageRenderError } {
     if sheet.tiles.len() != sheet.count || sheet.layout.columns != 0 { fail .InvalidLayout }
     let rows = 0u64
     for height in sheet.heights { rows = std.num.max(rows, height) }
     let label = if sheet.layout.labels { 1u64 } else { 0u64 }
-    (sheet.width + 2 * sheet.layout.margin_x, rows + label + 2 * sheet.layout.margin_y)
+    let width = sheet.width + 2 * sheet.layout.margin_x
+    let height = rows + label + 2 * sheet.layout.margin_y
+    let (left, above) = image_offset(sheet.renderer.options, width, height)?
+    (width, height, left, above)
+}
+
+/// A slideshow uses the widest and tallest tile for every frame. Use a
+/// stack (columns = 0) and finish adding the images before playing them.
+/// Includes the leading offset of the whole slide in its viewport.
+pub fn ImageSheet.slide_size(sheet: ImageSheet) -> (u64, u64) fails { ImageRenderError } {
+    let (width, height, left, above) = slide_layout(sheet)?
+    (width + left, height + above)
 }
 
 pub fn ImageSheet.slide(sheet: ImageSheet, index: u64, mode: ColourMode, quantisation: Quantisation = .Rgb)
     -> str fails { ImageRenderError } {
-    let (_, rows) = sheet.slide_size()?
+    let (_, rows, left, above) = slide_layout(sheet)?
     if index >= sheet.count { fail .InvalidLayout }
     let layout = sheet.layout
     let margin = std.text.repeat("\n", layout.margin_y)
     let label = if layout.labels { 1u64 } else { 0u64 }
-    let out = margin.clone()
+    layout.margin_x += left
+    let out = std.text.repeat("\n", above + layout.margin_y)
     sheet_row(mut out, sheet.tiles[index..index + 1], sheet.width, rows - label - 2 * layout.margin_y,
               layout, mode, quantisation)
     out.push(margin)
@@ -298,7 +316,7 @@ pub fn ImageSheet.slide(sheet: ImageSheet, index: u64, mode: ColourMode, quantis
 /// Own one slide on the common canvas. Keep labels as plain text, as
 /// with into_grid. The original sheet remains available for later passes.
 pub fn ImageSheet.slide_grid(sheet: ImageSheet, index: u64) -> Grid fails { ImageRenderError } {
-    let (columns, lines) = sheet.slide_size()?
+    let (columns, lines, x_offset, above) = slide_layout(sheet)?
     if index >= sheet.count { fail .InvalidLayout }
     let tile: view ImageTile = sheet.tiles[index]
     let layout = sheet.layout
@@ -308,6 +326,8 @@ pub fn ImageSheet.slide_grid(sheet: ImageSheet, index: u64) -> Grid fails { Imag
     let grid = tile.grid.clone()
     grid.columns = columns
     grid.lines = lines
+    grid.left = x_offset
+    grid.above = above
     grid.top += top
     for row in mut grid.rows { row.left += left }
     if layout.labels {

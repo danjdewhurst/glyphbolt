@@ -204,3 +204,60 @@ test "image sheet into_grid keeps single images and omits terminal links" {
     assert linked.to_text(.Plain) == expected
     assert !linked.to_text(.Indexed).contains("\x1b]")
 }
+
+test "image viewport keeps the sample size and places the complete grid" {
+    let source = still(1, 1, [255])
+    let opts = ImageOptions { width: 3, height: 1, stretch: true,
+                              viewport_width: 8, viewport_height: 4, canvas_anchor: .SE }
+    let grid = source.to_grid(opts)?
+    assert grid.width() == 3 && grid.height() == 1
+    assert grid.to_text(.Plain) == "\n\n\n     @@@\n"
+    let renderer = ImageRenderer.new(opts.clone())?
+    let (cols, rows) = renderer.size(1, 1)?
+    let repeated = renderer.render(source.pixels())?
+    let (output_width, output_height) = repeated.display_size()
+    assert cols == 8 && rows == 4 && cols == output_width && rows == output_height
+    assert repeated.to_text(.Plain) == grid.to_text(.Plain)
+    let sheet = ImageSheet.new(1, opts)?
+    sheet.add(source)?
+    assert sheet.to_text(.Plain)? == grid.to_text(.Plain)
+    assert sheet.into_grid()?.to_text(.Plain) == grid.to_text(.Plain)
+}
+
+test "image viewport moves labels and frames once for stacks, slides and grids" {
+    for columns in [0u64, 1, 2] {
+        let opts = ImageOptions { width: 13, height: 13, symbols: .Half, viewport_width: 24,
+                                  viewport_height: 30, canvas_anchor: .Centre }
+        let sheet = ImageSheet.new(2, opts, columns: columns, labels: true, frame: true, margin_x: 1,
+                                   margin_y: 1, centre_x: true, centre_y: true)?
+        sheet.add(still(1, 1, [255]), "界é")?
+        sheet.add(still(2, 1, [0, 255]), "b")?
+        if columns == 0 {
+            let (w, h) = sheet.slide_size()?
+            for i in 0u64..2 {
+                let slide = sheet.slide_grid(i)?
+                let (width, height) = slide.display_size()
+                assert width == w && height == h
+                assert slide.to_text(.Truecolour) == sheet.slide(i, .Truecolour)?
+            }
+        }
+        let text = sheet.to_text(.Truecolour)?
+        let grid = sheet.into_grid()?
+        assert grid.left > 0 && grid.above > 0
+        assert grid.to_text(.Truecolour) == text
+    }
+}
+
+test "image viewport accounts for offsets before allocating an oversized display" {
+    let source = still(1, 1, [255])
+    let opts = ImageOptions { width: 1, viewport_width: MAX_WIDTH, viewport_height: MAX_HEIGHT, canvas_anchor: .SE }
+    assert (try source.to_grid(opts)) is .Err(.Limit)
+    let renderer = ImageRenderer.new(opts.clone())?
+    assert (try renderer.size(1, 1)) is .Err(.Limit)
+    let sheet = ImageSheet.new(1, opts)?
+    sheet.add(source)?
+    assert (try sheet.slide_size()) is .Err(.Limit)
+    assert (try sheet.to_text(.Plain)) is .Err(.Limit)
+    assert (try sheet.into_grid()) is .Err(.Limit)
+    assert (try source.to_grid(width: 1, viewport_width: std.u64.MAX)) is .Err(.Limit)
+}

@@ -179,7 +179,8 @@ priv fn play_image_frames(req: Request, mut reader: glyphbolt.ImageAnimation,
         elapsed_ns += frame.delay_ns
         let last = !play.continuous && index + 1 == count
         let text = grid.to_text(mode, req.quantisation)
-        let result = write_frame(mut writer, text, grid.width(), grid.height(), start, elapsed_ns / 1000 - start, last)
+        let (cols, rows) = grid.display_size()
+        let result = write_frame(mut writer, text, cols, rows, start, elapsed_ns / 1000 - start, last)
         if !(result is .Done) { return result }
         index += 1
     }

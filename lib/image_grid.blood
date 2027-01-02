@@ -13,6 +13,10 @@ pub enum ImageSymbols {
 pub struct ImageOptions {
     pub width: u64 = 0
     pub height: u64 = 0
+    /// Position the finished grid or the whole sheet without resampling.
+    pub viewport_width: u64 = 0
+    pub viewport_height: u64 = 0
+    pub canvas_anchor: Anchor = .NW
     pub stretch: bool = false
     pub cell_width: u64 = 1
     pub cell_height: u64 = 2
@@ -210,7 +214,7 @@ pub fn PixelView.to_grid(src: PixelView, opts: ImageOptions = ImageOptions {})
     -> Grid fails { ImageRenderError } {
     let shape = image_shape(src, opts)?
     check_effects(opts)?
-    render_image_grid(src, opts, shape, image_ramp(opts.symbols)?)
+    placed_image(src, opts, shape, image_ramp(opts.symbols)?)?
 }
 
 /// Prepare the symbols once for a sequence of images. Each call to
@@ -226,17 +230,37 @@ pub fn ImageRenderer.new(move options: ImageOptions) -> ImageRenderer fails { Im
     ImageRenderer { options, ramp }
 }
 
-/// Fit pixel dimensions before decoding or allocating an output grid.
+// Use the same offsets for the terminal writer, file encoders and
+// playback limits. Bound the entire display area before sampling.
+priv fn image_offset(opts: ImageOptions, columns: u64, rows: u64) -> (u64, u64) fails { ImageRenderError } {
+    if opts.viewport_width > MAX_WIDTH || opts.viewport_height > MAX_HEIGHT { fail .Limit }
+    let left = horizontal(opts.canvas_anchor, std.num.max(columns, opts.viewport_width) - columns)
+    let above = vertical(opts.canvas_anchor, std.num.max(rows, opts.viewport_height) - rows)
+    if (left + columns) * (above + rows) > MAX_CELLS { fail .Limit }
+    (left, above)
+}
+
+/// Fit pixel dimensions before decoding. Include leading viewport space.
 pub fn ImageRenderer.size(renderer: ImageRenderer, width: u64, height: u64)
     -> (u64, u64) fails { ImageRenderError } {
     if (try check_image_size(width, height)).is_err() { fail .InvalidImage }
     let shape = fit_image(width, height, renderer.options)?
-    (shape.columns, shape.rows)
+    let (left, above) = image_offset(renderer.options, shape.columns, shape.rows)?
+    (left + shape.columns, above + shape.rows)
 }
 
 pub fn ImageRenderer.render(renderer: ImageRenderer, src: PixelView) -> Grid fails { ImageRenderError } {
     let shape = image_shape(src, renderer.options)?
-    render_image_grid(src, renderer.options, shape, renderer.ramp)
+    placed_image(src, renderer.options, shape, renderer.ramp)?
+}
+
+priv fn placed_image(src: PixelView, opts: ImageOptions, shape: ImageShape, ramp: [str])
+    -> Grid fails { ImageRenderError } {
+    let (left, above) = image_offset(opts, shape.columns, shape.rows)?
+    let grid = render_image_grid(src, opts, shape, ramp)
+    grid.left = left
+    grid.above = above
+    grid
 }
 
 priv fn render_image_grid(src: PixelView, opts: ImageOptions, shape: ImageShape, ramp: [str]) -> Grid {
