@@ -33,7 +33,7 @@ test "animation random selection uses catalogue order and applies exclusions las
     assert TextEffect.random(7, [.Rain, .Pour], [.Rain]) == .Some(.Pour)
     assert TextEffect.random(7, [.Slide], [.Slide]).is_none()
     let seen: Vec<TextEffect> = []
-    for seed in 0u64..128 {
+    for seed in 0u64..TEXT_EFFECTS.len() * 16 {
         let .Some(chosen) = TextEffect.random(seed) else { assert false; return }
         if !seen.contains(chosen) { seen.push(chosen) }
         let pair = TextEffect.random(seed, [.Slide, .Rain])

@@ -48,6 +48,14 @@ pub fn bench_animation_signal(mut b: std.perf.Bencher) -> u64 {
     bench_effect_sequence(mut b, [.Print, .Unstable, .VhsTape], .Truecolour)
 }
 
+pub fn bench_animation_gravity(mut b: std.perf.Bencher) -> u64 {
+    bench_effect_sequence(mut b, [.BlackHole, .BouncyBalls, .Bubbles, .Crumble], .Truecolour)
+}
+
+pub fn bench_animation_formations(mut b: std.perf.Bencher) -> u64 {
+    bench_effect_sequence(mut b, [.OrbittingVolley, .Rings, .Swarm], .Truecolour)
+}
+
 // Two glyphs can span a million cells. Include all the blank rows in
 // the encoded output and keep layout outside the timed loop.
 priv fn sparse_movie(effect: TextEffect) -> Animation fails { RenderError, AnimationError } {

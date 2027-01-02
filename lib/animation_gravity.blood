@@ -1,0 +1,95 @@
+namespace glyphbolt
+
+priv fn black_hole(f: Flight, field: Lighting) -> GlyphPose {
+    let size = std.num.max(8, field.span + 2)
+    let disk = orbit_around(f, field.left + field.span / 2, field.top + field.rise / 2,
+                            size, std.num.max(4, size / 3))
+    // Wind three arms into the centre of a shrinking disk. The tips
+    // arrive last, just before the letters burst back out.
+    let arms = std.num.min(3, f.count)
+    let along = (f.id / arms) * TURN / std.num.max(1, (f.count - 1) / arms)
+    let gather = slow_stop(flight_stage(f.time, f.key % 85, 290))
+    let fall = flight_stage(f.time, 295 + along * 105 / TURN, 205)
+    let escape = slow_stop(flight_stage(f.time, 610 + (f.key >> 24) % 80, 235))
+    let spin = 4 * f.time * f.time / TURN
+    let angle = (f.id % arms) * TURN / arms + along * 3 / 5 + std.rand.splitmix_word(field.seed, 0) % TURN +
+                if field.seed & 1 == 0 { spin } else { 4 * TURN - spin }
+    let point = on_orbit(disk, angle, TURN - fall * fall / TURN)
+    let at = glide(glide(f.home, point, gather), f.home, escape)
+    let symbol = if escape > 0 && escape < 600_000 { '+' }
+                 else if escape > 0 { 0u8 }
+                 else if fall > 925_000 { '@' }
+                 else if fall > 0 { '*' }
+                 else { 0u8 }
+    let tint = if fall > 850_000 { 0xfff1e2u32 } else if f.id % 3 == 0 { 0xff5fb7u32 } else { 0xa881ffu32 }
+    .{ at, accent: symbol, tint, strength: std.num.min(gather, TURN - escape) }
+}
+
+priv fn rebound(phase: u64, height: u64) -> u64 {
+    // Constant downward acceleration between impacts.
+    (4 * phase * (TURN - phase) / TURN) * height / TURN
+}
+
+priv fn bouncy_ball(f: Flight) -> GlyphPose {
+    let clock = flight_stage(f.time, f.key % 155, 795)
+    let floor = f.home
+    let start = f.home
+    if f.bottom == 0 {
+        // A single row rebounds horizontally.
+        start.x = if f.key & 1 == 0 { 0 } else { f.right.to_i64() }
+    } else {
+        if f.home.y == 0 { floor.y = std.num.min(f.bottom, 2).to_i64() }
+        start.y = 0
+    }
+    let drop = flight_stage(clock, 0, 355)
+    let lift = if clock < 355_000 { TURN - drop * drop / TURN }
+               else if clock < 675_000 { rebound(flight_stage(clock, 355, 320), 555_000) }
+               else { rebound(flight_stage(clock, 675, 215), 220_000) }
+    let rest = flight_stage(clock, 890, 110)
+    let at = glide(glide(floor, start, lift), f.home, rest)
+    let symbol = if clock < 355_000 { 'O' } else if clock < 395_000 { '_' }
+                 else if clock < 675_000 { 'o' } else { 0u8 }
+    let colours = [0xff6655u32, 0xffcb44, 0x84ee73, 0x43daff]
+    .{ at, accent: symbol, tint: colours[(f.key >> 8) % 4], strength: TURN - flight_stage(clock, 675, 325) }
+}
+
+priv fn bubble(f: Flight, field: Lighting, movie: Animation) -> GlyphPose {
+    // Up to six neighbours share a rising, swaying outline. The outline
+    // expands at the surface, then releases its letters together.
+    let first = f.id / 6 * 6
+    let n = std.num.min(6, f.count - first)
+    let key = std.rand.splitmix_word(field.seed, first)
+    let clock = flight_stage(f.time, key % 180, 790)
+    let rise = flight_stage(clock, 0, 570)
+    let pop = flight_stage(clock, 570, 115)
+    let settle = slow_stop(flight_stage(clock, 685, 315))
+    let a = movie.actors[first].sprite.at.x
+    let b = movie.actors[first + n - 1].sprite.at.x
+    let sway = orbit_wave(key % TURN + rise) * 3 / 1_000_000
+    let x = bounce_cell((a + b) / 2 + sway, f.right)
+    let y = f.bottom - f.bottom * rise / TURN
+    let rim = orbit_around(f, x.to_u64(), y, if f.right < 10 { 4 } else { 7 }, 4)
+    let angle = (f.id - first) * TURN / n + key % TURN + rise / 4
+    let at = glide(on_orbit(rim, angle, 530_000 + rise / 4 + pop * 22 / 100), f.home, settle)
+    let symbol = if clock < 570_000 { if f.id % 2 == 0 { 'o' } else { '.' } }
+                 else if clock < 685_000 { '+' } else { 0u8 }
+    let tint = if pop > 0 { 0xbefffdu32 } else if f.id % 2 == 0 { 0x65f9ffu32 } else { 0x4ea5ffu32 }
+    .{ at, accent: symbol, tint, strength: TURN - settle }
+}
+
+priv fn crumble(f: Flight, field: Lighting) -> GlyphPose {
+    let x = f.home.x.to_u64() - field.left
+    let along = if field.seed & 1 == 0 { x } else { field.span - x }
+    let crack = along * 230 / std.num.max(1, field.span)
+    let fall = flight_stage(f.time, 50 + crack + f.key % 80, 255)
+    let rise = flight_stage(f.time, 745 - crack * 3 / 4 + (f.key >> 16) % 40, 190)
+    let dust = Point {
+        x: bounce_cell(f.home.x + ((f.key >> 8) % 7).to_i64() - 3, f.right),
+        y: std.num.max(f.home.y, (f.bottom - std.num.min(f.bottom, (f.key >> 24) % 2)).to_i64()),
+    }
+    let at = glide(f.home, dust, std.num.min(fall * fall / TURN, TURN - rise))
+    let symbol = if rise > 350_000 || fall == 0 { 0u8 } else if fall < 300_000 { '#' }
+                 else if fall < 800_000 { ':' } else if f.key & 1 == 0 { ',' } else { '.' }
+    let tint = if rise > 0 { 0xffbd62u32 } else if fall < 500_000 { 0xff8c48u32 } else { 0xbc956bu32 }
+    .{ at, accent: symbol, tint, strength: if fall == 0 { 0 } else { TURN - rise } }
+}

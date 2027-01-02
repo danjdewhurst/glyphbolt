@@ -145,6 +145,8 @@ collision. The smush mode uses the font's own rules.
   gbolt animate Glyphbolt --effect laseretch --height 6 --text-anchor s
   gbolt animate HELLO --effect decrypt,errorcorrect --frames 24 --seed 7
   printf 'Glyph\\nbolt' | gbolt animate --effect print,unstable,vhstape --seed 7
+  gbolt animate BOLT --height 6 --text-anchor s --effect bouncyballs --seed 7
+  gbolt animate Glyphbolt --height 7 --text-anchor c --effect rings,swarm
   printf 'Glyphbolt\\n' | gbolt animate --width 9 --seed 7 --snapshot 15
   gbolt animate Bolt --snapshot 15 --format svg --output frame.svg
   gbolt animate 'Bolt' --width 4 --gradient '#00cfff,#ff8040' --colour rgb"

@@ -1,0 +1,73 @@
+namespace glyphbolt
+
+// Leave space for a circuit even around a single letter. Keep the
+// formation near the text on a large, sparsely populated canvas.
+priv fn circuit(f: Flight, field: Lighting) -> Orbit {
+    let dx = std.num.max(10, field.span + 6)
+    let dy = std.num.max(6, std.num.max(field.rise + 4, dx / 3))
+    orbit_around(f, field.left + field.span / 2, field.top + field.rise / 2, dx, dy)
+}
+
+priv fn orbitting_volley(f: Flight, field: Lighting) -> GlyphPose {
+    // Each launcher releases one letter per volley. Freeze its position
+    // at the instant of release so the letters fly in straight lines.
+    let port = f.id % 4
+    let last = (f.count - 1) / 4
+    let fire = if last == 0 { 380u64 } else { 130 + (f.id / 4) * 540 / last }
+    let travel = flight_stage(f.time, fire, 285)
+    if travel == TURN { return .{ at: f.home } }
+    let spin = std.num.min(f.time, fire * 1000) * 3 / 2
+    let angle = std.rand.splitmix_word(field.seed, 0) % TURN + port * 250_000 +
+                if field.seed & 1 == 0 { spin } else { 2 * TURN - spin }
+    let launch = on_orbit(circuit(f, field), angle)
+    let at = glide(launch, f.home, slow_stop(travel))
+    let symbol = if travel == 0 { "<^>v".byte((angle + 125_000) / 250_000 % 4) }
+                 else if travel < 240_000 { '*' } else { 0u8 }
+    let colours = [0xff466bu32, 0x40dfff, 0xffc52a, 0x97ef63]
+    .{ at, accent: symbol, tint: colours[port], strength: TURN - travel }
+}
+
+priv fn rings(f: Flight, field: Lighting) -> GlyphPose {
+    // Distribute whole letters evenly around up to three ellipses.
+    // Adjacent rings counter-rotate. The inner ring returns home first.
+    let layers = std.num.min(3, 1 + (f.count - 1) / 8)
+    let layer = f.id % layers
+    let slot = f.id / layers
+    let size = (f.count - 1 - layer) / layers + 1
+    let gather = slow_stop(flight_stage(f.time, 25 + layer * 35, 220))
+    let settle = slow_stop(flight_stage(f.time, 700 - layer * 70, 265))
+    let strength = std.num.min(gather, TURN - settle)
+    if strength == 0 { return .{ at: f.home } }
+    let spin = f.time * (3 + layer) / 2
+    let angle = slot * TURN / size + std.rand.splitmix_word(field.seed, layer) % TURN +
+                if layer % 2 == field.seed & 1 { spin } else { 3 * TURN - spin }
+    let point = on_orbit(circuit(f, field), angle, TURN - layer * 330_000)
+    let lead = slot == 0 && strength == TURN
+    let colours = [0x29f2c7u32, 0xff866b, 0xffdd4b]
+    .{ at: glide(f.home, point, strength), accent: if lead { 'O' } else { 0u8 },
+       tint: if lead { 0xffffeeu32 } else { colours[layer] }, strength }
+}
+
+priv fn swarm(f: Flight, field: Lighting) -> GlyphPose {
+    // Each group follows a figure eight. Short delays and independent
+    // wing beats spread the fireflies along their leader's trail.
+    let group = f.id / 12
+    let lag = f.id % 12
+    let last = (f.count - 1) / 12
+    let leave = (if last == 0 { 475u64 } else { 370 + 235 * group / last }) + lag * 11
+    let settle = slow_stop(flight_stage(f.time, leave, 260))
+    if settle == TURN { return .{ at: f.home } }
+    let time = std.num.min(f.time, leave * 1000)
+    let phase = std.rand.splitmix_word(field.seed, group) % TURN + 2 * time + (12 - lag) * 9_000
+    let wing = f.key % TURN + 6 * time
+    let path = circuit(f, field)
+    let x = orbit_coordinate(path.left, path.dx, orbit_wave(phase))
+    let y = orbit_coordinate(path.top, path.dy, orbit_wave(2 * phase))
+    let light = Point { x: bounce_cell(x + 3 * orbit_wave(wing) / 1_000_000, f.right),
+                        y: bounce_cell(y + 2 * orbit_wave(wing + 250_000) / 1_000_000, f.bottom) }
+    let blink = wing % TURN
+    let spark: u8 = if blink < 180_000 { '*' } else if blink < 480_000 { '+' } else { '.' }
+    let tint = if blink < 180_000 { 0xfffee3u32 } else if blink < 480_000 { 0xffed50u32 } else { 0x99dd36u32 }
+    .{ at: glide(light, f.home, settle), accent: if settle == 0 { spark } else { 0u8 },
+       tint, strength: TURN - settle }
+}

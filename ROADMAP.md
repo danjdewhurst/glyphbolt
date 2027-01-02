@@ -113,11 +113,13 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 - [x] Add deterministic previews for beams, laseretch, spotlights and synthgrid. [196, 209, 223, 227]
 - [x] Add deterministic previews for binarypath, decrypt, errorcorrect and matrix. [197, 204–205, 210]
 - [x] Add deterministic previews for print, unstable and vhstape. [215, 229–230]
+- [x] Add deterministic previews for blackhole, bouncyballs, bubbles and crumble. [198–200, 203]
+- [x] Add deterministic previews for orbittingvolley, rings and swarm. [212, 218, 225]
 - [x] [List effects and select one by seed](docs/animation.md#choosing-an-effect) with inclusion and exclusion lists. [169]
 - [x] [Repeat an ordered sequence of effects](docs/animation.md#sequences-and-loops) on one canvas. [170–171]
 - [ ] Add the interactive picker, text editing, frame stepping, opt-in plugins and generated effect flags. Let agents select and configure effects without entering the editor. [174–175, 177–178]
 - [x] [Simulate a pulsing BLOOD banner and fire](docs/simulations.md). Stretch drips into falling droplets and send splash ripples across a filling pool. Add heat diffusion, cooling, glow, drifting sparks, keyboard controls and live resizing. [188–195]
-- [ ] Implement the remaining 14 [named effects](COMPARISON.md#effect-names) in small batches. Give each effect a deterministic preview. [198–201, 203, 207, 212–213, 218, 220, 222, 224–225, 228]
+- [ ] Implement the remaining 7 [named effects](COMPARISON.md#effect-names) in small batches. Give each effect a deterministic preview. [201, 207, 213, 220, 222, 224, 228]
 
 **Exit check.** Compare the registered names with the full baseline list. Run each effect headlessly with a frame limit and inspect first, middle and final frames. Check filtered selection, repeat counts and canvas reuse. Test resize, cancellation and invalid plugin configuration.
 

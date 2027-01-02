@@ -43,7 +43,8 @@ test "animation vhstape moves the torn row and clips a wide glyph as one unit" {
 
 test "animation sampled motion leaves added sprites and replacement tracks alone" {
     let src = layout("AB\nCD", width: 5, height: 3)?
-    for effect in [TextEffect.Print, .Unstable, .VhsTape] {
+    for effect in [TextEffect.Print, .Unstable, .VhsTape, .BlackHole, .BouncyBalls, .Bubbles, .Crumble,
+                   .OrbittingVolley, .Rings, .Swarm] {
         let movie = src.animate_effect(effect, std.u64.MAX, frames: MAX_ANIMATION_FRAMES)?
         let before = movie.frame(333_333)?.grid
         let id = movie.add(.{ at: .{ x: -1, y: 2 }, text: "!" })?

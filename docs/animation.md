@@ -38,6 +38,13 @@ Run `./gbolt animate --list-effects` on its own for one name per line on stdout.
 | `print` | Type each line at a warm amber cursor. Feed the paper up for the next line. | Typing speed |
 | `unstable` | Shake the letters, scatter them in a flash of orange and pull them back into place. | Vibration, directions and sparks |
 | `vhstape` | Roll two bands of static down the picture. Shift the affected rows sideways and tint them cyan or pink. | Offset, direction and static |
+| `blackhole` | Spiral the letters into a single bright point, then throw them back into place. | Angle, direction and timing |
+| `bouncyballs` | Drop coloured balls and let them rebound twice, losing height with each bounce. | Colour and launch time |
+| `bubbles` | Float groups of letters up in blue bubbles. Pop the bubbles and send the letters home. | Sway, rotation and timing |
+| `crumble` | Break up the text from one edge. Let the fragments fall into a pile, then rebuild the text from the opposite edge. | Edge, drift and timing |
+| `orbittingvolley` | Fire letters in groups of up to four from launchers that circle the text. | Starting angle and direction |
+| `rings` | Arrange letters on up to three rings. Spin adjacent rings in opposite directions and release the inner letters first. | Starting angles and directions |
+| `swarm` | Follow groups of blinking fireflies around a figure eight. Let them peel off one by one to form the text. | Paths and flashes |
 
 Give falling characters room to move with `--height` and `--text-anchor s`.
 In `rain`, columns joined by a wide character fall together. A coloured space
@@ -97,6 +104,35 @@ printf 'Glyph\nbolt' | ./gbolt animate --effect print --frames 31 --seed 7 --wid
 
 The second command captures frame 6 of `vhstape`. Omit `--snapshot 37`
 to watch the letters scatter before the static starts.
+
+Give `bouncyballs` and `bubbles` room above the text. On a single row,
+the balls bounce sideways and the bubbles sway along the line. Give
+`crumble` room below the text. In `blackhole`, letters can cover one
+another as the spiral closes. A wide glyph always moves as one unit.
+Use at least 30 frames to see the individual impacts and turns.
+
+```sh
+./gbolt animate Glyphbolt --width 15 --height 7 --text-anchor s --effect bouncyballs,bubbles \
+    --seed 7 --frames 45 --colour rgb
+./gbolt animate --input benchmarks/banner.txt --width 40 --height 9 --text-anchor c \
+    --effect blackhole,crumble --seed 7 --frames 31 --snapshot 15 --no-colour
+```
+
+The second command shows the middle of the spiral. Change the snapshot
+to 46 for the same point in `crumble`.
+
+Use a centred banner to see the paths in `orbittingvolley`, `rings` and
+`swarm`. On a single row the movement flattens to a line. Letters can
+cover one another in flight. The launchers, ring leaders and fireflies
+use ASCII marks on single-column letters.
+
+```sh
+./gbolt animate --input benchmarks/banner.txt --width 40 --height 9 --text-anchor c \
+    --effect orbittingvolley,rings,swarm --frames 31 --seed 7 --snapshot 46 --colour rgb
+```
+
+This captures the rings at frame 15. Use `--snapshot 15` for the volley
+or `--snapshot 77` for the swarm. Omit `--snapshot` to play all three.
 
 This loop previews the middle frame of each effect on the same banner.
 
@@ -176,16 +212,20 @@ The [grid limits](cli.md) apply. Supply visible text. An animation holds at most
 
 Use `grid.animate_effect(.Slide, 7, frames: 36, fps: 24)?` for the same seeded effect without terminal I/O. Iterate `glyphbolt.TEXT_EFFECTS` and call `effect.name()` for the CLI names. `glyphbolt.TextEffect.random(7, [.Rain, .Pour], [.Pour])` returns `.Some(.Rain)`. The two lists are optional. An empty inclusion list permits all names. An empty result returns `.None`. Pass the selected effect and the same seed to `animate_effect` to match the CLI.
 
-The effects from `.ColorShift` through `.VhsTape` sample the requested
-frame directly. They create no scene keys or motion callbacks. For
-`.Print`, `.Unstable` and `.VhsTape`, `movie.position(id, frame)?` includes
-the movement even when a glyph is hidden. Calling `movie.track` replaces
-the effect on that sprite.
+The effects from `.ColorShift` through `.Swarm` sample the requested
+frame directly. They create no scene keys or motion callbacks. For the
+moving effects, `movie.position(id, frame)?` includes the movement even
+when another glyph covers the sprite. Calling `movie.track` replaces
+the effect on that sprite. Adding a sprite leaves the original groups
+and their timing intact.
 
 When upgrading from 16 effects, add `.BinaryPath`, `.Decrypt`, `.ErrorCorrect`,
 `.Matrix`, `.Print`, `.Unstable` and `.VhsTape` to exhaustive matches on
-`TextEffect`. The `TEXT_EFFECTS` array now has 23 entries. Use an explicit
-inclusion list to keep the same seeded choices.
+`TextEffect` as well as the seven cases below.
+
+When upgrading from 23 effects, add `.BlackHole`, `.BouncyBalls`, `.Bubbles`,
+`.Crumble`, `.OrbittingVolley`, `.Rings` and `.Swarm`. The `TEXT_EFFECTS` array
+now has 30 entries. Use an explicit inclusion list to keep the same seeded choices.
 
 To reuse one canvas, call `grid.animate_sequence([.Rain, .Pour], 7, 2, frames: 31, fps: 16)?`. The second argument is the seed and the third is the total number of passes. The result is a `TextSequence` with `frame_count()`, `sprite_count()` and `extent()`. Use `sequence.frame(108)?` to seek directly. This replaces motion tracks as needed. The result owns its grid and uses the clock of the full sequence.
 

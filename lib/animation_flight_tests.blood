@@ -1,0 +1,102 @@
+namespace glyphbolt
+
+test "animation blackhole winds the letters into one cell and throws them back out" {
+    let src = layout("ABCDEFGHI", width: 9, height: 5, text_anchor: .Centre)?
+    let movie = src.animate_effect(.BlackHole, 7, frames: 31)?
+    let other = src.animate_effect(.BlackHole, 42, frames: 31)?
+    assert movie.frame(10)?.grid.to_text(.Plain) != other.frame(10)?.grid.to_text(.Plain)
+    assert movie.frame(19)?.grid.to_text(.Plain) == "\n\n    @\n\n\n"
+    assert movie.frame(21)?.grid.to_text(.Plain) == "\n\n  +++++\n\n\n"
+    assert movie.frame(29)?.grid.to_text(.Truecolour) == src.to_text(.Truecolour)
+    for id in 0..movie.len() {
+        assert movie.position(id, 19)? == Point { x: 4, y: 2 }
+    }
+}
+
+test "animation bouncyballs loses height after each impact and rebounds along a single row" {
+    let movie = layout("X", width: 5, height: 9, text_anchor: .S)?.animate_effect(.BouncyBalls, 7, frames: 31)?
+    assert movie.position(0, 1)?.y == 0
+    assert movie.position(0, 13)?.y == 8
+    assert movie.position(0, 17)?.y == 4
+    assert movie.position(0, 21)?.y == 8
+    assert movie.position(0, 23)?.y == 6
+    assert movie.position(0, 26)?.y == 8
+    let row = layout("ABCDEF", width: 6)?.animate_effect(.BouncyBalls, 7, frames: 31)?
+    assert row.frame(2)?.grid.to_text(.Plain) == "O    O\n"
+    assert row.frame(13)?.grid.to_text(.Plain) == "ooo o_\n"
+}
+
+test "animation bubbles rise and pop in groups before their letters fall into place" {
+    let src = layout("ABCDEF", width: 12, height: 7, text_anchor: .S)?
+    let movie = src.animate_effect(.Bubbles, 7, frames: 31)?
+    assert movie.frame(5)?.grid.to_text(.Plain) == "\n\n\n      o .\n     .  o\n     o .\n\n"
+    assert movie.frame(19)?.grid.to_text(.Plain) == "        +\n     +\n     +    +\n          +\n       +\n\n\n"
+    assert movie.frame(28)?.grid.to_text(.Plain) == src.to_text(.Plain)
+}
+
+test "animation crumble fractures the text from a seeded edge and rebuilds in reverse" {
+    let src = layout("ABCDEF", width: 8, height: 4)?
+    let right = src.animate_effect(.Crumble, 7, frames: 31)?
+    let left = src.animate_effect(.Crumble, 0, frames: 31)?
+    assert right.frame(5)?.grid.to_text(.Plain) == "ABCDE#\n\n\n\n"
+    assert left.frame(5)?.grid.to_text(.Plain) == ":#CDEF\n\n\n\n"
+    assert right.frame(18)?.grid.to_text(.Plain) == "\n\n  .   .\n  , ,\n"
+    assert right.frame(24)?.grid.to_text(.Plain) == "AB\n  C D\n   ,  .\n\n"
+    assert right.frame(29)?.grid.to_text(.Plain) == src.to_text(.Plain)
+    assert right.frame(30)?.grid.to_text(.Truecolour) == src.to_text(.Truecolour)
+}
+
+test "animation orbittingvolley releases four letters at a time from rotating launchers" {
+    let src = layout("ABCDEFGHI", width: 13, height: 7, text_anchor: .Centre)?
+    let movie = src.animate_effect(.OrbittingVolley, 7, frames: 31)?
+    for id in 0u64..4 {
+        assert movie.position(id, 2)? == movie.position(id + 4, 2)?
+        assert movie.position(id, 8)? != movie.position(id + 4, 8)?
+        assert movie.position(id, 13)? == movie.position(id, 30)?
+    }
+    assert movie.frame(12)?.grid.to_text(.Plain) == "       v\n\n\n> ABCD      <\n\n\n     ^\n"
+    assert movie.frame(22)?.grid.to_text(.Plain) == "\n\n\n  ABCDEFGH\n     *\n\n\n"
+    assert movie.frame(29)?.grid.to_text(.Truecolour) == src.to_text(.Truecolour)
+}
+
+test "animation rings counter-rotate about the same centre before returning in layers" {
+    let src = layout("ABCDEFGHI", width: 13, height: 7, text_anchor: .Centre)?
+    let movie = src.animate_effect(.Rings, 7, frames: 31)?
+    assert movie.position(0, 12)? == Point { x: 7, y: 0 }
+    assert movie.position(1, 12)? == Point { x: 6, y: 1 }
+    assert movie.position(0, 15)? == Point { x: 2, y: 1 }
+    assert movie.position(1, 15)? == Point { x: 10, y: 2 }
+    assert movie.frame(15)?.grid.to_text(.Plain) == "         C\n  O  H\n          O\n            E\n IF\n       D\n       G\n"
+    assert movie.frame(29)?.grid.to_text(.Truecolour) == src.to_text(.Truecolour)
+}
+
+test "animation swarm blinks in flight then breaks formation one letter at a time" {
+    let src = layout("ABCDEFGHI", width: 13, height: 7, text_anchor: .Centre)?
+    let movie = src.animate_effect(.Swarm, 7, frames: 31)?
+    assert movie.frame(8)?.grid.to_text(.Plain) == "\n  .  +\n    .. +\n       *+\n       *\n       .\n\n"
+    assert movie.frame(15)?.grid.to_text(.Plain) == "        .\n      .C A*\n      B.\n\n\n\n\n"
+    assert movie.frame(26)?.grid.to_text(.Truecolour) == src.to_text(.Truecolour)
+    let other = src.animate_effect(.Swarm, 42, frames: 31)?
+    assert movie.frame(8)?.grid.to_text(.Plain) != other.frame(8)?.grid.to_text(.Plain)
+}
+
+test "animation flights preserve painted spaces and whole wide glyphs and skip blank input" {
+    let empty = layout("   \n", width: 4, height: 3)?
+    for effect in [TextEffect.BlackHole, .BouncyBalls, .Bubbles, .Crumble, .OrbittingVolley, .Rings, .Swarm] {
+        let blank = empty.animate_effect(effect, 0, frames: MAX_ANIMATION_FRAMES)?
+        assert blank.len() == 0 && blank.frame(500_000)?.grid.to_text(.Plain) == "\n\n\n"
+        for text in ["界", "\u{3000}", "\u{2007}"] {
+            let src = layout(text, width: 5, height: 4, text_anchor: .SE, style: .{ bg: .Indexed(5) })?
+            let movie = src.animate_effect(effect, std.u64.MAX, frames: 31)?
+            for i in 1u64..31 {
+                let pos = movie.position(0, i)?
+                let grid = movie.frame(i)?.grid
+                let width = std.text.grapheme_width(text)
+                for dx in 0..width {
+                    let .Some(cell) = grid.cell(pos.x.to_u64() + dx, pos.y.to_u64()) else { assert false; return }
+                    assert cell.text == text && cell.width == width && cell.style.bg == .Indexed(5)
+                }
+            }
+        }
+    }
+}
