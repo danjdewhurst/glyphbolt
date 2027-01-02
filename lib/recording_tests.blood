@@ -59,6 +59,14 @@ test "recording preserves the separator between regional indicators within and a
     }
 }
 
+test "recording can capture wrapped text without a leading separator" {
+    let grid = layout("a \u{200b}🏽", width: 3)?
+    let rec = Recorder.new()
+    rec.add(grid, 1000)?
+    let clip = Recording.open(rec.finish()?)?
+    assert clip.frame(0)?.grid.to_text(.Plain) == "a\n🏽\n"
+}
+
 // Construct a file without using the encoder, including explicit offsets,
 // a palette index and a white RGB background.
 priv fn sample_recording(text: [u8]) -> std.bytes.Bytes {

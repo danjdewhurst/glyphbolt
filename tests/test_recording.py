@@ -360,6 +360,15 @@ class RecordingTerminal(PlaybackTerminal, unittest.TestCase):
                 self.assertIn(status, (-action, 128 + action))
                 self.assertEqual(err, b"")
 
+    def test_replay_resumes_after_the_shell_and_restores_the_screen(self):
+        self.path.write_bytes(recording(b"first", b"last", delay=120000))
+        status, out, err = self.terminal("./gbolt", self.path, "--alternate-screen",
+                                         command="replay", action="suspend")
+        self.assertEqual((status, err), (0, b""))
+        self.assertIn(RESTORE + LEAVE + b"$ fg\r\n" + ENTER, out)
+        self.assertIn(b"last", out.split(b"$ fg")[-1])
+        self.assertTrue(out.endswith(RESTORE + LEAVE))
+
     def test_resize_must_still_fit_the_previous_clip_before_a_narrower_redraw(self):
         self.path.write_bytes(recording(b"Glyphbolt", width=9, delay=100000))
         (self.folder / "b.gbr").write_bytes(recording(b"X", width=1))

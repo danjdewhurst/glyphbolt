@@ -72,6 +72,7 @@ class RenderTests(unittest.TestCase):
         self.assertLessEqual(max(map(len, split.splitlines())), 38)
         self.assertNotIn(b" \n", split)
         self.assertEqual(self.both("text", "--width", "3", "ab cd"), b"ab\ncd\n")
+        self.assertEqual(self.both("text", "--width", "3", "a \u200b🏽"), "a\n🏽\n".encode())
         self.assertEqual(self.both("text", "--width", "4", "--wrap", "char", "ab cd"), b"ab c\nd\n")
         self.assertEqual(self.both("text", "--", "--json-errors"), b"--json-errors\n")
         self.assertEqual(self.both("text", "--ascii", "a界é"), b"a??\n")
