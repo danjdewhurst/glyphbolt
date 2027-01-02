@@ -56,11 +56,19 @@ priv fn fall_frames(movie: Animation) -> u64 {
     if movie.len() == 1 { last } else { std.num.min(last, std.num.max(last / 3, 2)) }
 }
 
+// A space with an attached combining mark can still have visible ink.
+priv fn rain_space(text: str) -> bool {
+    if text.len() == 1 { return text == " " }
+    let first = std.text.decode_char(text, 0)
+    first.len == text.len() && std.text.is_whitespace(first.c)
+}
+
 // A drop in the second column of a wide glyph can erase the whole glyph.
 // Mark each continuation column first, then carry the same delay across
 // every group joined by wide glyphs, including overlaps on different rows.
 priv fn rain_delays(movie: Animation, seed: u64, span: u64) -> Vec<u64> {
     let delays = Vec.filled<u64>(movie.columns, 0)
+    if span == 0 { return move delays }
     for actor in movie.actors {
         let glyph: view Sprite = actor.sprite
         if glyph.text.len() > 1 && std.text.grapheme_width(glyph.text) == 2 {
@@ -200,7 +208,7 @@ priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fai
                 let delay = delays[home.x.to_u64()] + (bottom - home.y.to_u64()) * wave / std.num.max(bottom - top, 1)
                 let start = Point { x: home.x, y: -1 }
                 let land = delay + flight
-                let drop = if movie.actors[id].sprite.text == " " { "" } else { "|" }
+                let drop = if rain_space(movie.actors[id].sprite.text) { "" } else { "|" }
                 movie.track(id, .{
                     start: .Some(start), delay,
                     path: [.{ frame: land, to: home, ease: if home.y == 0 { .OutQuad } else { .Linear } }],

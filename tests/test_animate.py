@@ -104,6 +104,13 @@ class AnimationTests(unittest.TestCase):
         self.assertIn(b"48;2;", lines[8])
         self.assertEqual(re.sub(rb"\x1b\[[0-9;]*m", b"", lines[8]), b"   ")
         self.assertEqual(lines[-1], text.encode())
+        for space in ("\u00a0", "\u2007", "\u3000"):
+            styled = f"\x1b[45m{space}\x1b[0m"
+            with self.subTest(space=space):
+                stream = self.both(*flags, styled)
+                self.assertNotIn(b"|", stream)
+                self.assertIn(space.encode(), stream.splitlines()[32])
+                self.assertTrue(stream.endswith(styled.encode() + b"\n"))
 
     def test_random_selection_picks_once_and_preserves_the_effect_seed(self):
         opts = ("--frames", "31", "--width", "12", "--height", "5", "--text-anchor", "c",
