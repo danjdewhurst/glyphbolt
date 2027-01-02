@@ -262,6 +262,18 @@ class AnimationTests(unittest.TestCase):
                         "--fade-background", "#102030")
         self.assertEqual(mid, b"\x1b[38;2;136;144;152mA\x1b[0m\n")
 
+    def test_projections_respect_the_display_width_and_active_beam(self):
+        grid = self.both("界界界界", "--width", "12", "--height", "3", "--text-anchor", "c",
+                         "--frames", "31", "--seed", "7", "--snapshot", "15", "--effect", "synthgrid")
+        top, middle, bottom = grid.decode().splitlines()
+        self.assertEqual(top, " +--+--+--+")
+        self.assertEqual(bottom, top)
+        self.assertTrue(middle.startswith(" |") and middle.endswith("|"))
+        self.assertEqual(len(middle) + middle.count("界"), 11)
+        trail = self.both("abc", "--width", "3", "--seed", "0", "--frames", "11",
+                          "--effect", "beams", "--colour", "rgb", "--snapshot", "8")
+        self.assertIn(b"\x1b[38;2;82;218;255mc", trail)
+
     def test_16_colour_gradient_snapshots_match_the_stream(self):
         args = ("xy", "--width", "2", "--frames", "5", "--colour", "16",
                 "--gradient", "#ff0000,#00ff00")

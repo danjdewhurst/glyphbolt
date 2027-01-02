@@ -19,7 +19,8 @@ priv struct Lighting {
 }
 
 priv fn light_text(mut movie: Animation, pattern: LightPattern, seed: u64) fails { AnimationError } {
-    let (left, right) = ink_columns(movie)
+    // A frame surrounds both columns. Travelling effects target glyph origins.
+    let (left, right) = ink_columns(movie, pattern is .SynthGrid)
     let top = movie.actors[0].sprite.at.y.to_u64()
     let bottom = movie.actors[movie.len() - 1].sprite.at.y.to_u64()
     movie.lighting = .Some(Lighting { pattern, seed, left, top, span: right - left, rise: bottom - top })
@@ -121,7 +122,7 @@ priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, opt
             let b = if field.rise == 0 { 800_000u64 } else { down * 800_000 / field.rise }
             let start = std.num.min(a, b)
             if sample.progress < start { return false }
-            let glow = if a < b { 0x52daffu32 } else { 0xffca52u32 }
+            let glow = if field.rise == 0 || a < b { 0x52daffu32 } else { 0xffca52u32 }
             let age = std.num.min(sample.progress - start, 180_000)
             ink.style.fg = blend_rgb(glow, original, age.to_i64(), 180_000)
         },
@@ -142,10 +143,7 @@ priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, opt
             ink.style.fg = colour
         },
         .SynthGrid => {
-            let (dx, dy) = grid_pitch(field)
-            let tile = (x + 1) / dx + (y + 1) / dy * MAX_WIDTH
-            let pulse = std.rand.splitmix_word(field.seed, tile)
-            let start = 180 + pulse % 500
+            let (pulse, start) = grid_tile(field, ink.x, ink.y)
             if t < start { return false }
             let glow = if pulse & 1 == 0 { 0xb886ffu32 } else { 0x43dfedu32 }
             ink.style.fg = blend_rgb(0xffebff, glow, std.num.min(t - start, 200).to_i64(), 200)
@@ -153,6 +151,13 @@ priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, opt
     }
     if t > 800 { ink.style.fg = scene_blend(ink.style.fg, target, .{ at: (t - 800).to_i64(), span: 200 }, opts.foreground) }
     true
+}
+
+priv fn grid_tile(field: Lighting, x: u64, y: u64) -> (u64, u64) {
+    let (dx, dy) = grid_pitch(field)
+    let tile = (x + 1 - field.left) / dx + (y + 1 - field.top) / dy * MAX_WIDTH
+    let pulse = std.rand.splitmix_word(field.seed, tile)
+    (pulse, 180 + pulse % 500)
 }
 
 // Measure the pools in thousandths of a column. A terminal row is

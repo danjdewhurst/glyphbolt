@@ -37,13 +37,13 @@ pub fn TextEffect.random(seed: u64, include: [TextEffect] = [], exclude: [TextEf
 }
 
 // Sweep the ink, not the unused columns to the right of it.
-priv fn ink_columns(movie: Animation) -> (u64, u64) {
+priv fn ink_columns(movie: Animation, include_tails: bool = false) -> (u64, u64) {
     let left = movie.columns
     let right = 0u64
     for actor in movie.actors {
         let x = actor.sprite.at.x.to_u64()
         left = std.num.min(left, x)
-        right = std.num.max(right, x)
+        right = std.num.max(right, if include_tails { x + actor.width.to_u64() - 1 } else { x })
     }
     (left, right)
 }
