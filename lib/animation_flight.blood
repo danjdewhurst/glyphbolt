@@ -30,9 +30,9 @@ priv struct Flight {
     bottom: u64
 }
 
-priv fn fly_text(mut movie: Animation, kind: FlightKind, seed: u64) fails { AnimationError } {
+priv fn fly_text(mut movie: Animation, kind: FlightKind, seed: u64, setting: u64) fails { AnimationError } {
     // Later movie.add calls must not change the spacing or group sizes.
-    light_text(mut movie, .Flight { kind, count: movie.len() }, seed)?
+    light_text(mut movie, .Flight { kind, count: movie.len() }, seed, setting)?
 }
 
 priv fn sampled_pose(movie: Animation, id: u64, sample: LightFrame) -> GlyphPose {
@@ -42,7 +42,7 @@ priv fn sampled_pose(movie: Animation, id: u64, sample: LightFrame) -> GlyphPose
                          time: sample.progress, right: movie.columns - actor.width.to_u64(), bottom: movie.rows - 1 }
         return match kind {
             .BlackHole => black_hole(f, field),
-            .BouncyBalls => bouncy_ball(f),
+            .BouncyBalls => bouncy_ball(f, field.setting),
             .Bubbles => bubble(f, field, movie),
             .Crumble => crumble(f, field),
             .OrbittingVolley => orbitting_volley(f, field),

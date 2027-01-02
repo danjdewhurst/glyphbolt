@@ -6,7 +6,7 @@ priv fn burn_ink(mut ink: FrameGlyph, field: Lighting, across: u64, y: u64, t: u
     let distance = if field.rise == 0 { light_distance(across, field.span) }
                    else { light_distance(field.rise - y, field.rise) }
     let spark = std.rand.splitmix_word(field.seed, across)
-    let start = 15 + distance * 47 / 100 + spark % 130
+    let start = 15 + distance * field.setting / 100 + spark % 130
     if t < start { return false }
     let age = t - start
     if age < 155 {
@@ -22,10 +22,10 @@ priv fn burn_ink(mut ink: FrameGlyph, field: Lighting, across: u64, y: u64, t: u
 }
 
 priv fn fireworks(f: Flight, field: Lighting) -> GlyphPose {
-    // Pack up to twelve stars in each shell. Launch them together,
+    // Pack the stars into shells. Launch them together,
     // fan them out around the burst, then let each ember fall home.
-    let first = f.id / 12 * 12
-    let count = std.num.min(f.count - first, 12)
+    let first = f.id / field.setting * field.setting
+    let count = std.num.min(f.count - first, field.setting)
     let shell = std.rand.splitmix_word(field.seed, first)
     let time = flight_stage(f.time, shell % 215, 760)
     if time == TURN { return .{ at: f.home } }
@@ -65,7 +65,7 @@ priv fn smoke(f: Flight, field: Lighting) -> GlyphPose {
     let settle = flight_stage(time, 560, 440)
     let power = (lift * (TURN - settle * settle / TURN) / TURN).to_i64()
     let curl = orbit_wave(plume % TURN + time + f.home.y.to_u64() * 60_000)
-    let drift = (4_000_000 + 3 * curl) * power / 1_000_000_000_000
+    let drift = (field.setting.to_i64() * 1_000_000 + 3 * curl) * power / 1_000_000_000_000
     let rise = std.num.min(f.home.y.to_u64(), 2 + (f.key >> 8) % 6)
     let at = Point { x: bounce_cell(f.home.x + if east { drift } else { -drift }, f.right),
                      y: f.home.y - (rise.to_i64() * power + 500_000) / 1_000_000 }

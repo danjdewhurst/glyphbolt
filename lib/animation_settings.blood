@@ -1,0 +1,72 @@
+namespace glyphbolt
+
+/// One bounded integer control per built-in effect. Use the same descriptor
+/// for command-line flags, help, completion, validation and rendering.
+pub struct BuiltinSetting {
+    pub name: str
+    pub initial: u64
+    pub minimum: u64
+    pub maximum: u64
+    pub description: str
+}
+
+pub fn TextEffect.setting(effect: TextEffect) -> BuiltinSetting {
+    let (name, initial, minimum, maximum, description): (str, u64, u64, u64, str) = match effect {
+        .Wipe => ("fade", 25, 1, 100, "Percent of the run spent fading in each column."),
+        .Slide => ("stagger", 20, 0, 95, "Maximum delay per row as a percent of the run."),
+        .Expand | .MiddleOut => ("origin", 50, 0, 100, "Horizontal origin in percent from the left of the text."),
+        .Scattered => ("stagger", 25, 0, 95, "Maximum delay per glyph as a percent of the run."),
+        .Rain | .Pour => ("fall", 0, 0, 100, "Percent of the run spent falling. 0 uses automatic timing."),
+        .RandomSequence => ("batch", 1, 1, 64, "Shuffled glyphs to reveal together."),
+        .ColorShift => ("band", 0, 0, 128, "Columns per rainbow cycle. 0 fits the text."),
+        .Highlight => ("width", 6, 1, 30, "Half-width of the bright core in percent of its path."),
+        .Sweep => ("trace", 24, 4, 60, "Percent of the run spent tracing each glyph."),
+        .Waves => ("cycles", 2, 1, 12, "Wave cycles during the rise."),
+        .Beams => ("crossing", 80, 10, 100, "Percent of the run the beams take to cross the text."),
+        .LaserEtch => ("slope", 1, 0, 8, "Laser offset in columns per row above the tip."),
+        .Spotlights => ("radius", 16, 1, 80, "Initial radius in percent of text size, at least 1.3 columns."),
+        .SynthGrid => ("divisions", 0, 0, 32, "Target tiles across the text. 0 fits the text."),
+        .BinaryPath | .Matrix => ("trail", 0, 0, 32, "Digits per moving trail. 0 sets the length automatically."),
+        .Decrypt => ("interval", 32, 1, 256, "Thousandths of the run between symbol changes."),
+        .ErrorCorrect => ("group", 3, 1, 64, "Glyphs per group with one error."),
+        .Print => ("typing", 0, 0, 100, "Percent of the run spent typing. 0 uses seeded timing."),
+        .Unstable => ("burst", 100, 0, 300, "Burst radius as a percent of the normal radius."),
+        .VhsTape => ("rolls", 2, 1, 8, "Passes of the static band."),
+        .BlackHole => ("arms", 3, 1, 12, "Spiral arms drawing glyphs into the centre."),
+        .BouncyBalls => ("rebound", 100, 0, 180, "Bounce heights as a percent of the normal heights."),
+        .Bubbles => ("group", 6, 1, 16, "Maximum glyphs per bubble."),
+        .Crumble => ("drift", 3, 0, 32, "Maximum sideways drift in columns."),
+        .OrbittingVolley => ("launchers", 4, 1, 4, "Orbiting launchers firing together."),
+        .Rings => ("rings", 3, 1, 3, "Maximum number of counter-rotating rings."),
+        .Swarm => ("wingbeats", 6, 1, 32, "Wing beats per full run while in flight."),
+        .Overflow => ("laps", 0, 0, 12, "Full scrolls before settling. 0 uses a seeded count."),
+        .Slice => ("delay", 11, 0, 16, "Delay between halves as a percent of the run."),
+        .Spray => ("side", 0, 0, 4, "Nozzle edge. 0 seeded, 1 left, 2 right, 3 top, 4 bottom."),
+        .Burn => ("spread", 47, 1, 47, "Percent of the run for the flame front to cross the text."),
+        .Fireworks => ("stars", 12, 1, 48, "Maximum stars in each shell."),
+        .Smoke => ("wind", 4, 0, 48, "Crosswind displacement in columns before curling."),
+        .Thunderstorm => ("spacing", 14, 4, 128, "Minimum cells between raindrops along a diagonal."),
+    }
+    .{ name, initial, minimum, maximum, description }
+}
+
+/// The value is bound to its effect so a setting cannot cross into another
+/// effect's range or be applied to a random selection.
+@derive(Copy)
+pub struct ConfiguredEffect { priv effect: TextEffect, priv value: u64 }
+
+pub fn TextEffect.configure(effect: TextEffect, setting: EffectOverride) -> Option<ConfiguredEffect> {
+    let spec = effect.setting()
+    if spec.name != setting.name { return .None }
+    let value = setting_value(setting.value, .Some((spec.minimum, spec.maximum))) ?? return .None
+    .Some(.{ effect, value })
+}
+
+/// Reuse the prepared tracks and the canvas on each pass. One or two frames
+/// use the same shared endpoints as an ordinary sequence.
+pub fn Grid.animate_configured(grid: Grid, configured: ConfiguredEffect, seed: u64, loops: u64, opts: AnimationOptions)
+    -> TextSequence fails { AnimationError } {
+    let seq = grid.animate_sequence([configured.effect], seed, loops, opts)?
+    if opts.frames > 2 { seq.setting = .Some(configured.value) }
+    move seq
+}

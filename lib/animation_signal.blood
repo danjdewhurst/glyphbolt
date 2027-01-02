@@ -14,8 +14,8 @@ priv fn shake_text(mut sample: LightFrame, field: Lighting) {
     // A short vibration grows into an outward burst and springs back.
     let distance = ((sample.progress / 1000).to_i64() - 500).unsigned_abs()
     let power = if distance < 250 { 1000 - distance * distance * 1000 / 62_500 } else { 0u64 }
-    let dx = std.num.min(9, field.span / 4 + 2)
-    let dy = std.num.min(4, field.rise / 2 + 1)
+    let dx = std.num.min(9, field.span / 4 + 2) * field.setting / 100
+    let dy = std.num.min(4, field.rise / 2 + 1) * field.setting / 100
     sample.motion = .Burst { seed: field.seed, tick: sample.progress / 30_000, power, dx, dy }
 }
 
@@ -50,7 +50,7 @@ priv fn signal_position(movie: Animation, id: u64, sample: LightFrame) -> Point 
     }
 }
 
-// Two tracking faults roll down the picture. On one line the static
+// Tracking faults roll down the picture. On one line the static
 // travels along the text instead, with a smaller sideways displacement.
 priv fn tape_band(mut sample: LightFrame, field: Lighting) {
     let single = field.rise == 0
@@ -58,7 +58,7 @@ priv fn tape_band(mut sample: LightFrame, field: Lighting) {
     // Let a lone character show between short bursts of static.
     if single && length == 1 && sample.progress / 75_000 % 2 == 1 { return }
     let band = std.num.clamp((length + 5) / 6, 1, if single { 32 } else { 4 })
-    let start = sample.progress % 450_000 * (length - band + 1) / 450_000
+    let start = sample.progress * field.setting % 900_000 * (length - band + 1) / 900_000
     let noise = std.rand.splitmix_word(field.seed, sample.progress / 37_500)
     let reach = std.num.min((field.span + 1) / 4, if single { 2 } else { 6 })
     let dx = if reach == 0 { 0i64 } else { (1 + (noise >> 8) % reach).to_i64() }

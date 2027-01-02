@@ -9,11 +9,11 @@
 
 Use one text argument, a pipe or `--input FILE`. Pass `--` before a literal starting with a dash. The [text options](cli.md) control wrapping, tabs, anchors, filters, input colours and ASCII output. A wide glyph moves as a unit and disappears if it crosses an edge.
 
-To define your own motion and colours, use a [local effect plugin](#local-effect-plugins). To browse previews, try the [interactive picker](#interactive-picker) with `./gbolt animate --picker`.
+To adjust one of the 37 built-in effects, see [built-in effect settings](#built-in-effect-settings). To define your own motion and colours, use a [local effect plugin](#local-effect-plugins). To browse previews, try the [interactive picker](#interactive-picker) with `./gbolt animate --picker`.
 
 ## Choosing an effect
 
-Run `./gbolt animate --list-effects` on its own for one name per line on stdout. It never reads stdin. Pass a name or an ordered list to `--effect`. Every effect starts blank and finishes on the original layout. With `--frames 1` you get the finished text immediately.
+Run `./gbolt animate --list-effects` on its own for one name per line on stdout. It never reads stdin. Pass a name or an ordered list to `--effect`. Every effect starts blank and finishes on the original layout. With `--frames 1` you get the finished text immediately. The table describes the defaults.
 
 | Name | Motion | What the seed changes |
 | --- | --- | --- |
@@ -197,6 +197,74 @@ Use `--effect random` to choose one effect for the entire run. The seed controls
 
 This selects `rain`. A fixed inclusion list keeps the same candidates when the catalogue grows. A seed alone or an exclusion list alone can then select a different effect. Use the explicit name to reproduce a choice. `randomsequence` is a named effect. `random` is a selector and cannot appear in either list.
 
+## Built-in effect settings
+
+Choose **one explicit name** and add `--help` to see its generated flag,
+range, default and example. Help needs no text or terminal. Bash and Zsh
+[completions](cli.md) offer the flag after you select the effect.
+
+```sh
+./gbolt animate --effect waves --help
+./glyphbolt animate --input benchmarks/banner.txt --width 40 --height 9 --text-anchor s \
+    --effect waves --fx-cycles 4 --frames 31 --snapshot 12 --seed 7 --colour rgb
+./gbolt animate Glyphbolt --fx-trail 2 --effect matrix --width 9 --height 5 \
+    --text-anchor s --frames 25 --seed 7 --colour rgb
+```
+
+The second command doubles the usual two wave cycles. The third plays
+short trails of two digits. A setting can come before or after `--effect`.
+Use one to five decimal digits. A setting applies on every pass through
+`--loops` and to [recorded frames](recordings.md).
+
+Omit `--fx-` flags with the implicit default, `--picker`, `random` and effect
+lists. To change the default wipe, specify `--effect wipe` explicitly.
+A [plugin](#local-effect-plugins) defines its own flags instead. An
+unknown flag, a repeated flag or a value outside the built-in range
+gives exit 2 and `invalid_arguments` with `--json-errors`.
+
+| Effect | Flag | Range | Default | What it changes |
+| --- | --- | ---: | ---: | --- |
+| `wipe` | `--fx-fade` | 1–100 | 25 | Percent of the run spent fading in each column. |
+| `slide` | `--fx-stagger` | 0–95 | 20 | Maximum delay per row as a percent of the run. |
+| `expand`, `middleout` | `--fx-origin` | 0–100 | 50 | Horizontal origin in percent from the left of the text. |
+| `scattered` | `--fx-stagger` | 0–95 | 25 | Maximum delay per glyph as a percent of the run. |
+| `rain`, `pour` | `--fx-fall` | 0–100 | 0 | Percent of the run spent falling. 0 uses automatic timing. |
+| `randomsequence` | `--fx-batch` | 1–64 | 1 | Shuffled glyphs to reveal together. |
+| `colorshift` | `--fx-band` | 0–128 | 0 | Columns per rainbow cycle. 0 fits the text. |
+| `highlight` | `--fx-width` | 1–30 | 6 | Half-width of the bright core in percent of its path. |
+| `sweep` | `--fx-trace` | 4–60 | 24 | Percent of the run spent tracing each glyph. |
+| `waves` | `--fx-cycles` | 1–12 | 2 | Wave cycles during the rise. |
+| `beams` | `--fx-crossing` | 10–100 | 80 | Percent of the run the beams take to cross the text. |
+| `laseretch` | `--fx-slope` | 0–8 | 1 | Laser offset in columns per row above the tip. |
+| `spotlights` | `--fx-radius` | 1–80 | 16 | Initial radius in percent of text size, at least 1.3 columns. |
+| `synthgrid` | `--fx-divisions` | 0–32 | 0 | Target tiles across the text. 0 fits the text. |
+| `binarypath`, `matrix` | `--fx-trail` | 0–32 | 0 | Digits per moving trail. 0 sets the length automatically. |
+| `decrypt` | `--fx-interval` | 1–256 | 32 | Thousandths of the run between symbol changes. |
+| `errorcorrect` | `--fx-group` | 1–64 | 3 | Glyphs per group with one error. |
+| `print` | `--fx-typing` | 0–100 | 0 | Percent of the run spent typing. 0 uses seeded timing. |
+| `unstable` | `--fx-burst` | 0–300 | 100 | Burst radius as a percent of the normal radius. |
+| `vhstape` | `--fx-rolls` | 1–8 | 2 | Passes of the static band. |
+| `blackhole` | `--fx-arms` | 1–12 | 3 | Spiral arms drawing glyphs into the centre. |
+| `bouncyballs` | `--fx-rebound` | 0–180 | 100 | Bounce heights as a percent of the normal heights. |
+| `bubbles` | `--fx-group` | 1–16 | 6 | Maximum glyphs per bubble. |
+| `crumble` | `--fx-drift` | 0–32 | 3 | Maximum sideways drift in columns. |
+| `orbittingvolley` | `--fx-launchers` | 1–4 | 4 | Orbiting launchers firing together. |
+| `rings` | `--fx-rings` | 1–3 | 3 | Maximum number of counter-rotating rings. |
+| `swarm` | `--fx-wingbeats` | 1–32 | 6 | Wing beats per full run while in flight. |
+| `overflow` | `--fx-laps` | 0–12 | 0 | Full scrolls before settling. 0 uses a seeded count. |
+| `slice` | `--fx-delay` | 0–16 | 11 | Delay between halves as a percent of the run. |
+| `spray` | `--fx-side` | 0–4 | 0 | Nozzle edge. 0 seeded, 1 left, 2 right, 3 top, 4 bottom. |
+| `burn` | `--fx-spread` | 1–47 | 47 | Percent of the run for the flame front to cross the text. |
+| `fireworks` | `--fx-stars` | 1–48 | 12 | Maximum stars in each shell. |
+| `smoke` | `--fx-wind` | 0–48 | 4 | Crosswind displacement in columns before curling. |
+| `thunderstorm` | `--fx-spacing` | 4–128 | 14 | Minimum cells between raindrops along a diagonal. |
+
+Short runs can skip intermediate states. Percentages use whole frame
+intervals for motion tracks. A fall lasts at least two intervals when
+available. The laser needs space above the text, and the grid leaves at
+least three columns per tile. Small layouts can hide differences. With
+one or two frames only the shared endpoints are visible.
+
 ## Sequences and loops
 
 Give `--effect` a comma-separated list of up to 512 bytes. Each effect starts
@@ -351,7 +419,7 @@ Ctrl+Z has no binding in this mode.
 A suspend signal (`SIGTSTP`) restores the terminal. On `SIGCONT`, the
 picker redraws the paused preview and any unfinished edit.
 
-For a sequence, random choice, `--loops`, `--continuous`, `--alternate-screen`,
+For a sequence, random choice, `--fx-` flag, `--loops`, `--continuous`, `--alternate-screen`,
 `--hold-ms`, `--snapshot` or a file export, omit `--picker`. Scripts can
 choose the text, effect, dimensions and frame directly as shown above.
 
@@ -418,6 +486,20 @@ to keep the same seeded choices.
 | 37 | `.Overflow`, `.Slice`, `.Spray`, `.Burn`, `.Fireworks`, `.Smoke`, `.Thunderstorm` |
 
 To reuse one canvas, call `grid.animate_sequence([.Rain, .Pour], 7, 2, frames: 31, fps: 16)?`. The second argument is the seed and the third is the total number of passes. The result is a `TextSequence` with `frame_count()`, `sprite_count()` and `extent()`. Use `sequence.frame(108)?` to seek directly. This replaces motion tracks as needed. The result owns its grid and uses the clock of the full sequence.
+
+Call `effect.setting()` to read a `BuiltinSetting` with `name`, `minimum`,
+`maximum`, `initial` and `description`. Pass an `EffectOverride` without the
+CLI prefix to `effect.configure`. It returns `.None` for an unknown name
+or invalid value. The resulting `ConfiguredEffect` binds the value to that
+effect. Pass it to `grid.animate_configured` for a seekable `TextSequence`.
+
+```blood
+let effect = glyphbolt.TextEffect.Waves
+let .Some(waves) = effect.configure(.{ name: "cycles", value: "4" }) else { return }
+let grid = glyphbolt.layout("Glyphbolt", width: 9)?
+let seq = grid.animate_configured(waves, 7, 2, frames: 31)?
+assert seq.frame(43)?.grid.to_text(.Truecolour) == seq.frame(12)?.grid.to_text(.Truecolour)
+```
 
 To run a [custom effect](#local-effect-plugins), pass the source text
 directly to `EffectPlugin.parse`. The optional second argument supplies

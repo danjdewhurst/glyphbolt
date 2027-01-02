@@ -107,6 +107,12 @@ Try `./gbolt animate Glyphbolt --picker` on an ANSI terminal. In the [interactiv
 
 Run `./gbolt animate --list-effects` to see the names. Try `--effect rain --height 9 --text-anchor s` in place of `--effect slide` to see drops turn into letters. Use `--effect rain,pour --loops 2` to play both effects twice.
 
+Each built-in effect has a [setting](docs/animation.md#built-in-effect-settings). Run `./gbolt animate --effect waves --help` to find its flag and range. Try four cycles in place of the usual two.
+
+```sh
+./gbolt animate Glyphbolt --width 9 --effect waves --fx-cycles 4 --frames 48 --seed 7
+```
+
 Use `--effect colorshift,highlight` for a moving rainbow followed by a gold glint. Add `--colour rgb` to capture the colours in a pipe.
 
 Try `--effect matrix --height 10 --text-anchor s` to watch falling green digits form the letters. Use the same extra rows with `--effect bouncyballs,bubbles` to see the letters bounce and float.

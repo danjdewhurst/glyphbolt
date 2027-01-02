@@ -11,22 +11,23 @@ priv enum LightPattern {
     Flight { kind: FlightKind, count: u64 }, Plugin,
 }
 
-@derive(Copy)
 priv struct Lighting {
     pattern: LightPattern
     seed: u64
+    // The active built-in owns the units and bounds. Plugins use their own motion.
+    setting: u64
     left: u64
     top: u64
     span: u64
     rise: u64
 }
 
-priv fn light_text(mut movie: Animation, pattern: LightPattern, seed: u64) fails { AnimationError } {
+priv fn light_text(mut movie: Animation, pattern: LightPattern, seed: u64, setting: u64 = 0) fails { AnimationError } {
     // A frame surrounds both columns. Travelling effects target glyph origins.
     let (left, right) = ink_columns(movie, pattern is .SynthGrid)
     let top = movie.actors[0].sprite.at.y.to_u64()
     let bottom = movie.actors[movie.len() - 1].sprite.at.y.to_u64()
-    movie.lighting = .Some(Lighting { pattern, seed, left, top, span: right - left, rise: bottom - top })
+    movie.lighting = .Some(Lighting { pattern, seed, setting, left, top, span: right - left, rise: bottom - top })
     for id in 0..movie.len() {
         // Release the previous effect's keys and text before reusing the actor.
         if movie.keys > 0 { movie.track(id, .{})? }
@@ -80,7 +81,7 @@ priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, mov
     match field.pattern {
         .ColorShift => {
             // Open parallel stripes, then rotate the spectrum through the word.
-            let band = std.num.clamp(field.span + 1, 8, 30)
+            let band = if field.setting == 0 { std.num.clamp(field.span + 1, 8, 30) } else { field.setting }
             let phase = (field.seed + (x + 2 * y) * 1000 / band) % 1000
             if t * 3 < phase { return false }
             ink.style.fg = spectrum_at(phase + 2000 - 2 * t)
@@ -89,7 +90,7 @@ priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, mov
             // A narrow gold glint has a softer, wider halo on both sides.
             let span = field.span + 2 * field.rise
             let at = light_distance(across + 2 * y, span)
-            let d = (at.to_i64() + 200 - (t * 14 / 10).to_i64()).unsigned_abs()
+            let d = (at.to_i64() + 200 - (t * 14 / 10).to_i64()).unsigned_abs() * 6 / field.setting
             let dim = blend_rgb(opts.background, original, 3, 5)
             ink.style.fg = if d < 60 { blend_rgb(0xffffec, 0xffbd41, d.to_i64(), 60) }
                            else if d < 180 { blend_rgb(0xffbd41, animation_rgb(dim, 0), d.to_i64() - 60, 120) }
@@ -100,22 +101,23 @@ priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, mov
             // A cyan pass lays down the outline. A second pass burns the
             // symbols in, leaving a short amber trail as the ink cools.
             let at = light_distance(across + 2 * (field.rise - y), field.span + 2 * field.rise)
-            let start = at * 3 / 5
+            let trace = field.setting * 10
+            let start = at * (840 - trace) / 1000
             if t < start { return false }
             let age = t - start
-            if age < 240 {
+            if age < trace {
                 ink.accent = if age >= 40 { '+' } else if field.seed & 1 == 0 { '\\' } else { '/' }
-                ink.style.fg = blend_rgb(0x8cfff9, 0x6853d4, age.to_i64(), 240)
+                ink.style.fg = blend_rgb(0x8cfff9, 0x6853d4, age.to_i64(), trace.to_i64())
             } else {
-                if age < 280 { ink.accent = '*' }
-                ink.style.fg = blend_rgb(0xffcd66, original, std.num.min(age - 240, 160).to_i64(), 160)
+                if age < trace + 40 { ink.accent = '*' }
+                ink.style.fg = blend_rgb(0xffcd66, original, std.num.min(age - trace, 160).to_i64(), 160)
             }
         },
         .Waves => {
             // Raise the waterline while parabolic crests travel along it.
             let period = std.num.clamp(field.span + 1, 6, 18)
             let start = if field.span == 0 { 500u64 } else { across * 1000 / period }
-            let phase = (start + 2000 - 2 * t) % 1000
+            let phase = (start + (1000 - t) * field.setting) % 1000
             let edge = (phase.to_i64() - 500).unsigned_abs()
             let crest = 1000 - edge * edge / 250
             // A single row gets a longer crossing instead of waiting for
@@ -132,8 +134,9 @@ priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, mov
             // Each beam leaves a glowing trail. On a single row or column
             // only the perpendicular beam crosses the text.
             let down = if field.seed & 2 == 0 { y } else { field.rise - y }
-            let a = if field.span == 0 { 800_000u64 } else { across * 800_000 / field.span }
-            let b = if field.rise == 0 { 800_000u64 } else { down * 800_000 / field.rise }
+            let crossing = field.setting * 10_000
+            let a = if field.span == 0 { crossing } else { across * crossing / field.span }
+            let b = if field.rise == 0 { crossing } else { down * crossing / field.rise }
             let start = std.num.min(a, b)
             if sample.progress < start { return false }
             let glow = if field.rise == 0 || a < b { 0x52daffu32 } else { 0xffca52u32 }
@@ -166,9 +169,9 @@ priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, mov
         .Burn => return burn_ink(mut ink, field, across, y, t, original),
         .Thunderstorm => return storm_ink(mut ink, sample, original),
         .BinaryPath | .Matrix => return trace_code(mut ink, sample, original),
-        .Decrypt => return decode_letter(mut ink, field.seed, t, original),
+        .Decrypt => return decode_letter(mut ink, field, t, original),
         .ErrorCorrect(count) => {
-            correct_letter(mut ink, field.seed, sample.progress, count, original)
+            correct_letter(mut ink, field, sample.progress, count, original)
             return true
         },
         .Print(_) | .Unstable | .VhsTape | .Flight { .. } | .Plugin => {
@@ -212,7 +215,7 @@ priv fn spotlight(x: u64, y: u64, field: Lighting, t: u64) -> Option<Colour> {
     let a = dx * dx + dy * dy
     let b = ex * ex + ey * ey
     let size = std.num.max(field.span, field.rise * 2)
-    let radius = std.num.max(1300, size * 160) + size * 3 * (std.num.max(t, 600) - 600)
+    let radius = std.num.max(1300, size * field.setting * 10) + size * 3 * (std.num.max(t, 600) - 600)
     let limit = (radius * radius).to_i64()
     let d = std.num.min(a, b)
     if d >= limit { return .None }

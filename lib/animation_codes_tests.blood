@@ -58,7 +58,9 @@ test "animation matrix streams letters through headroom and leaves them on the b
 
 test "animation digit trails occupy the sampled gaps after overlaps" {
     // Extend the overlap map on every side, including its stride.
-    for projection in [Projection.Bits(0), .Bits(1), .Matrix(7)] {
+    for projection in [Projection.Bits { seed: 0, trail: 0 }, .Bits { seed: 1, trail: 1 },
+                       .Bits { seed: 2, trail: 32 }, .Matrix { seed: 7, trail: 0 },
+                       .Matrix { seed: 8, trail: 1 }, .Matrix { seed: 9, trail: 32 }] {
         for progress in [0u64, 1, 361_234, 697_890, 914_000] {
             let sample = LightFrame { projection, left: 3, right: 14, top: 4, bottom: 12, progress }
             let cells = [0u32; 168]

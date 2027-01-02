@@ -64,6 +64,19 @@ pub fn bench_animation_atmosphere(mut b: std.perf.Bencher) -> u64 {
     bench_effect_sequence(mut b, [.Burn, .Fireworks, .Smoke, .Thunderstorm], .Truecolour)
 }
 
+// Include option validation, preparation and one direct seek, without host I/O.
+pub fn bench_animation_configured(mut b: std.perf.Bencher) -> u64 {
+    let grid = layout("Glyphbolt", font: .Banner, width: 80, height: 24, text_anchor: .Centre) ?? return 0
+    let total = 0u64
+    while b.step() {
+        let .Some(matrix) = TextEffect.Matrix.configure(.{ name: "trail", value: "2" }) else { return 0 }
+        let seq = grid.animate_configured(matrix, 7, 1, frames: MAX_ANIMATION_FRAMES) ?? return 0
+        let frame = seq.frame(400_000) ?? return 0
+        total += frame.grid.to_text(.Truecolour).len().black_box()
+    }
+    total
+}
+
 // Include parsing, binding and rendering a direct seek. The input grid
 // is shared. The library never opens the CLI's example file.
 pub fn bench_animation_plugin(mut b: std.perf.Bencher) -> u64 {

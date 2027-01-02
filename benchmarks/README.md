@@ -473,6 +473,20 @@ printf 'Glyph\nbolt' | ./gbolt animate --width 5 --height 4 --text-anchor s --fr
 blood bench -k bench_animation_atmosphere --samples 31
 ```
 
+## Configured matrix trails v1
+
+Set the [generated control](../docs/animation.md#built-in-effect-settings)
+for a trail of two digits. Compare all [nine plain frames](configured.txt)
+on a 9×5 canvas when both builds ship the fixture. The first run gives a
+standalone baseline. The library benchmark validates the same setting,
+prepares an 80×24 banner and encodes RGB frame 400,000 of a million.
+
+```sh
+./gbolt animate Glyphbolt --width 9 --height 5 --text-anchor s --frames 9 --seed 7 \
+    --no-colour --effect matrix --fx-trail 2 | cmp - benchmarks/configured.txt
+blood bench -k bench_animation_configured --samples 31
+```
+
 ## Local text effect v1
 
 Load [arc.effect](../examples/arc.effect), override two settings and compare

@@ -386,6 +386,12 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions replay) == *" --shuffle "* && $(suggestions replay) == *" --snapshot "* ]] || exit 35
             [[ $(suggestions animate) == *" --record "* && $(suggestions image) == *" --record "* ]] || exit 36
             [[ $(suggestions animate --effect) == *" slide "* ]] || exit 28
+            [[ $(suggestions animate --effect waves --frames 22) == *" --fx-cycles "* ]] || exit 40
+            [[ $(suggestions animate --effect slide) != *"--fx-cycles"* ]] || exit 41
+            [[ $(suggestions animate --effect waves,slide) != *"--fx-"* ]] || exit 42
+            [[ $(suggestions animate --effect random) != *"--fx-"* ]] || exit 43
+            [[ $(suggestions animate --picker --effect waves) != *"--fx-"* ]] || exit 44
+            [[ $(suggestions animate --effect waves --fx-cycles 3) != *"--fx-"* ]] || exit 45
             [[ $(suggestions animate --colour) == *" 16 "* ]] || exit 29
             [[ $(suggestions animate --gradient-direction) == *" diagonal "* ]] || exit 30
             [[ $(suggestions animate --effect random --exclude) == *" rain "* ]] || exit 31
@@ -469,6 +475,12 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions replay) == *" --shuffle "* && $(suggestions replay) == *" --snapshot "* ]] || exit 35
                 [[ $(suggestions animate) == *" --record "* && $(suggestions image) == *" --record "* ]] || exit 36
                 [[ $(suggestions animate --effect) == *" slide "* ]] || exit 28
+                [[ $(suggestions animate --effect waves --frames 22) == *" --fx-cycles "* ]] || exit 40
+                [[ $(suggestions animate --effect slide) != *"--fx-cycles"* ]] || exit 41
+                [[ $(suggestions animate --effect waves,slide) != *"--fx-"* ]] || exit 42
+                [[ $(suggestions animate --effect random) != *"--fx-"* ]] || exit 43
+                [[ $(suggestions animate --picker --effect waves) != *"--fx-"* ]] || exit 44
+                [[ $(suggestions animate --effect waves --fx-cycles 3) != *"--fx-"* ]] || exit 45
                 [[ $(suggestions animate --colour) == *" 16 "* ]] || exit 29
                 [[ $(suggestions animate --gradient-direction) == *" diagonal "* ]] || exit 30
                 [[ $(suggestions animate --effect random --exclude) == *" rain "* ]] || exit 31

@@ -470,7 +470,7 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
         fail Usage { message: "Use --font with banner." }
     }
     if req.command is .Animate {
-        check_plugin_options(req.playback)?
+        check_effect_options(mut req.playback)?
         if !req.help { check_animation_options(mut req, seen)? }
     }
     if !(req.command is .Text | .Banner | .Draw | .Animate) && !seen.is_empty() {

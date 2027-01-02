@@ -24,7 +24,7 @@ priv fn storm_cloud(mut sample: LightFrame, field: Lighting, movie: Animation) {
     let key = std.rand.splitmix_word(field.seed, t / 260)
     let flash = t % 260 >= 175 && t % 260 < 250
     sample.projection = .Storm(Storm {
-        seed: field.seed, tick: sample.progress / 32_000, spacing: std.num.max(14, area / 8192),
+        seed: field.seed, tick: sample.progress / 32_000, spacing: std.num.max(field.setting, area / 8192),
         flash, origin: margin + key % (width - 2 * margin), right: (key >> 32) & 1 == 0,
     })
 }

@@ -7,7 +7,7 @@ priv fn overflow(f: Flight, field: Lighting, columns: u64) -> GlyphPose {
     let length = if line { columns } else { f.bottom + 1 }
     let first = if line { field.left } else { field.top }
     let row = (if line { f.home.x } else { f.home.y }).to_u64() - first
-    let laps = 2 + (field.seed & 1)
+    let laps = if field.setting == 0 { 2 + (field.seed & 1) } else { field.setting }
     let finish = laps * length + length - 1 - first
     let steps = (flight_stage(f.time, 0, 905) * finish + 500_000) / TURN
     let entry = length - 1 + row
@@ -34,7 +34,7 @@ priv fn slice_text(f: Flight, field: Lighting, columns: u64) -> GlyphPose {
     let low = pos <= seam
     let edge = first + seam + 1
     let reach = if low { edge } else { length - edge }
-    let delay = along * 135 / 1000 + if low == flipped { 0 } else { 110 }
+    let delay = along * 135 / 1000 + if low == flipped { 0 } else { field.setting * 10 }
     let phase = flight_stage(f.time, delay, 700)
     let distance = ((TURN - slow_stop(phase)) * reach + 500_000) / TURN
     let offset = if low { -distance.to_i64() } else { distance.to_i64() }
@@ -51,7 +51,8 @@ priv fn spray(f: Flight, field: Lighting) -> GlyphPose {
     // a quadratic path through a different part of the canvas.
     let travel = flight_stage(f.time, f.key % 455, 490)
     if travel == TURN { return .{ at: f.home } }
-    let side = if f.bottom == 0 { field.seed % 2 } else { field.seed % 4 }
+    let side = if field.setting > 0 { field.setting - 1 }
+               else if f.bottom == 0 { field.seed % 2 } else { field.seed % 4 }
     let jet = std.rand.splitmix_word(field.seed, 0) % TURN
     let start = Point {
         x: (if side == 0 { 0u64 } else if side == 1 { f.right } else { jet * f.right / TURN }).to_i64(),
