@@ -125,6 +125,11 @@ with identical PNG files. The second PNG workload uses the same input and
 dimensions with `--auto-contrast --ramp ' @' --dither diffusion` and checks
 the [two-symbol result](diffusion.txt). Both workloads are informational.
 
+The [watch workload](watch.txt) measures the first picture only. Run
+`glyphbolt image examples/ridge.png --watch --frames 1 --width 24 --ascii --no-colour`.
+The frame limit exits before the first polling delay. The output matches
+a still conversion with the same dimensions.
+
 Run `blood bench -k bench_image --samples 31` for the library. These cases
 sample a 640×360 RGBA gradient with hard edges and partial transparency.
 The ASCII case writes 80 columns of plain text. The Braille case writes

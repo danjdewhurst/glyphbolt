@@ -32,7 +32,7 @@ priv fn check_graphics(mut req: Request, seen: Set<str>) fails { Usage } {
     if req.graphics is .Characters {
         if req.graphics_options.compress && (req.auto_colour || req.options.colour is .Plain ||
            !req.output.is_empty() || req.format.is_some() || req.animation_format.is_some() ||
-           req.motion.play || req.motion.slides_ms != 0 || req.playback.snapshot.is_some()) {
+           req.motion.play || req.motion.watch || req.motion.slides_ms != 0 || req.playback.snapshot.is_some()) {
             fail Usage { message: "For character compression use still images with --colour 16, 256 or rgb on stdout. Omit --format." }
         }
         return

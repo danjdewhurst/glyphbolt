@@ -111,7 +111,7 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
                    "--graphics" | "--passthrough" | "--escape-compression" | "--relative" | "--clear" | "--polite" |
                    "--files-from" | "--null" | "--grid" | "--margin" | "--centre-x" | "--centre-y" |
                    "--frame" | "--labels" | "--links" |
-                   "--play" | "--slideshow-ms" | "--frames" | "--fps" | "--speed" | "--snapshot" |
+                   "--watch" | "--duration-ms" | "--play" | "--slideshow-ms" | "--frames" | "--fps" | "--speed" | "--snapshot" |
                    "--loops" | "--hold-ms" | "--alternate-screen" | "--continuous" | "--no-newline" |
                    "--width" | "--height" | "--viewport" | "--canvas-anchor" | "--ascii" | "--colour" | "--stretch" |
                    "--invert" | "--flip-x" | "--flip-y" | "--symbols" | "--ramp" | "--repeat" |

@@ -243,7 +243,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
     let actions = "list inspect preview validate install"
     let diagrams = "--format --raster-font --raster-bg --direction --spacing-x --spacing-y --padding --coordinates --width --ignore-terminal --ascii --colour --no-colour --input --output --overwrite --json-errors --help"
     let drawing = "--plays --format --raster-font --raster-bg --repl --input --output --overwrite --ascii --colour --no-colour --play --step-ms --loops --frames --snapshot --no-newline --alternate-screen --hold-ms --json-errors --help"
-    let images = "--plays --format --raster-font --raster-bg --formats --graphics --passthrough --escape-compression --relative --polite --clear --play --fps --frames --speed --loops --snapshot --slideshow-ms --alternate-screen --continuous --hold-ms --no-newline --no-orient --files-from --null --grid --margin --centre-x --centre-y --frame --labels --links --input --output --overwrite --viewport --canvas-anchor --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --repeat --classes --exclude --font --font-entry --glyphs --fill --palette --cell-colour --fg --quantise --threshold --alpha-threshold --matte --brightness --contrast --auto-contrast --dither --grain --intensity --seed --outline --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
+    let images = "--plays --format --raster-font --raster-bg --formats --graphics --passthrough --escape-compression --relative --polite --clear --watch --duration-ms --play --fps --frames --speed --loops --snapshot --slideshow-ms --alternate-screen --continuous --hold-ms --no-newline --no-orient --files-from --null --grid --margin --centre-x --centre-y --frame --labels --links --input --output --overwrite --viewport --canvas-anchor --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --repeat --classes --exclude --font --font-entry --glyphs --fill --palette --cell-colour --fg --quantise --threshold --alpha-threshold --matte --brightness --contrast --auto-contrast --dither --grain --intensity --seed --outline --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
     let simulation = "--plays --format --raster-font --raster-bg --width --height --ignore-terminal --ascii --colour --no-colour --frames --fps --seed --snapshot --continuous --alternate-screen --hold-ms --no-newline --output --overwrite --json-errors --help"
     let commands = "text banner diagram draw fonts image animate simulate completions --help --export-formats --version --json-errors"
     let symbols = "ascii dense blocks half braille sextants octants match"
@@ -297,7 +297,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
             fi
             words='$classes' ;;
         --gradient-direction) words='horizontal vertical diagonal reverse-diagonal' ;;
-        --plays|--frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--step-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
+        --plays|--frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--duration-ms|--step-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
         --raster-bg) words='transparent' ;;
         --format) if (( movie )); then words='$EXPORT_NAMES'; else words='$STILL_NAMES'; fi ;;
         --filter) words='$filters' ;;
@@ -373,7 +373,7 @@ _glyphbolt() {
                 elif [[ $$words[CURRENT-1] == --effect ]]; then choices=($effects random); fi
             else choices=($classes); fi ;;
         --gradient-direction) choices=(horizontal vertical diagonal reverse-diagonal) ;;
-        --plays|--frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--step-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
+        --plays|--frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--duration-ms|--step-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
         --raster-bg) choices=(transparent) ;;
         --format) if (( movie )); then choices=($EXPORT_NAMES); else choices=($STILL_NAMES); fi ;;
         --filter) choices=($filters) ;;

@@ -1,0 +1,137 @@
+namespace cli
+
+priv const WATCH_INTERVAL_NS: u64 = 250_000_000
+
+priv struct WatchedImage {
+    info: Option<std.sys.Stat> = .None
+    contents: std.bytes.Bytes
+    verify: bool = false
+}
+
+priv struct WatchFrame {
+    text: str
+    cols: u64
+    rows: u64
+    changed: bool
+}
+
+// Commit the last good bytes and metadata together. If an editor leaves
+// an incomplete file, the next poll can try again without losing the frame.
+priv fn watch_frame(req: Request, options: glyphbolt.ImageOptions, mode: glyphbolt.ColourMode,
+                    mut image: WatchedImage, repaint: bool) -> Option<WatchFrame>
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, glyphbolt.ImageError, glyphbolt.ImageRenderError } {
+    let info = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(req.input))?
+    if !(info.kind is .File) || info.len > glyphbolt.MAX_IMAGE_BYTES {
+        fail std.sys.io(.Invalid, req.input)
+    }
+    let metadata = image.info != .Some(info)
+    if !metadata && !image.verify && !repaint { return .None }
+    let data = std.sys.Fs.read_regular_bounded(req.input, glyphbolt.MAX_IMAGE_BYTES)?
+    let changed = image.info.is_none() || image.contents.view_of() != data.view_of()
+    // A second same-size edit can share a timestamp with the first.
+    // Re-read once after any change, then go back to metadata alone.
+    image.verify = metadata || changed
+    if !changed && !repaint {
+        image.info = .Some(info)
+        return .None
+    }
+    let sheet = glyphbolt.ImageSheet.new(1, options.clone(), req.batch.layout)?
+    let src = decode_input_image(req.input, data.view_of(), req.auto_orient, mut sheet, .Characters)?
+    let label = if req.batch.layout.labels { std.path.file_name(req.input) ?? "" } else { "" }
+    sheet.add(src, label)?
+    let text = sheet.to_text(mode, req.quantisation, req.graphics_options.compress)?
+    let (cols, rows) = sheet.size()?
+    image.info = .Some(info)
+    image.contents = move data
+    .Some(WatchFrame { text, cols, rows, changed })
+}
+
+priv fn watch_updates(req: Request, options: glyphbolt.ImageOptions, mode: glyphbolt.ColourMode,
+                      mut writer: FrameWriter) -> PlaybackResult
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
+    fails { std.sys.IoError, glyphbolt.ImageError, glyphbolt.ImageRenderError } {
+    let image = WatchedImage { contents: std.bytes.Bytes.new() }
+    let retries = 0u64
+    let repaint = false
+    let tick = std.time.Timer.start()
+    let limit = req.motion.duration_ms * 1_000_000
+    let count = 0u64
+    let width = 0u64
+    let height = 0u64
+    loop {
+        if count > 0 && !req.playback.continuous && tick.elapsed_ns() >= limit { return .Done }
+        // No normal event is requested. Poll still reports a hangup or
+        // error when a terminal or downstream reader closes, even if idle.
+        if count > 0 && std.os.term_poll(1, 0, 0) > 0 { return .Closed }
+        let resumed = writer.active && std.os.term_exit_take_resumed() != 0
+        if resumed {
+            if std.os.term_exit_resume_err_for(1) != 0 { return .WriteFailed }
+            repaint = true
+            writer.reposition = true
+            writer.up = 0
+            width = 0
+            height = 0
+        }
+        let frame = try { watch_frame(req, options, mode, mut image, repaint)? } catch {
+            e => {
+                if count == 0 || retries == 2 ||
+                   (!req.playback.continuous && tick.elapsed_ns() + WATCH_INTERVAL_NS >= limit) { fail e }
+                retries += 1
+                image.verify = true
+                std.time.sleep(std.time.nanos(WATCH_INTERVAL_NS))
+                continue
+            }
+        }
+        retries = 0
+        repaint = false
+        if frame is .Some(next) {
+            let text = move next.text
+            let cols = next.cols
+            let rows = next.rows
+            // Redraw the entire previous rectangle when a replacement
+            // shrinks. Pipes receive only the new artwork.
+            if writer.terminal && !writer.clear {
+                height = std.num.max(height, rows)
+                width = std.num.max(width, cols)
+                if height > rows { text.push(std.text.repeat("\n", height - rows)) }
+            } else {
+                width = cols
+                height = rows
+            }
+            let status = write_frame(mut writer, text, width, height, 0, 0, false)
+            if !(status is .Done) { return status }
+            if next.changed {
+                count += 1
+                if count == req.playback.frames { return .Done }
+            }
+        } else if writer.terminal && !fits_terminal(width, height) { return .TooSmall }
+        let elapsed = tick.elapsed_ns()
+        if !req.playback.continuous && elapsed >= limit { return .Done }
+        let wait = if req.playback.continuous { WATCH_INTERVAL_NS } else { std.num.min(WATCH_INTERVAL_NS, limit - elapsed) }
+        std.time.sleep(std.time.nanos(wait))
+    }
+}
+
+priv fn watch_image(req: Request, options: glyphbolt.ImageOptions, mode: glyphbolt.ColourMode,
+                    terminal: bool, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } {
+    let writer = frame_writer(req.playback, mode, terminal)
+    writer.clear = req.motion.clear
+    writer.relative = req.motion.relative
+    let (code, message, status) = try {
+        let result = watch_updates(req, options, mode, mut writer)?
+        return end_playback(writer, result, json)
+    } catch {
+        std.sys.IoError { kind: .Invalid, .. } => ("invalid_input", "Watch a regular file up to 16 MiB.", 2u8),
+        std.sys.IoError { .. } => ("input_error", "Cannot read the watched image. Check the path and permissions.", 1u8),
+        glyphbolt.ImageError.Unsupported => ("unsupported_image", glyphbolt.ImageError.Unsupported.message(), 2u8),
+        glyphbolt.ImageError.Invalid => ("invalid_image", glyphbolt.ImageError.Invalid.message(), 2u8),
+        glyphbolt.ImageError.Limit => ("image_limit", glyphbolt.ImageError.Limit.message(), 2u8),
+        e => ("image_layout", e.message(), 2u8),
+    }
+    let cleanup = end_playback(writer, .Done, json)
+    if cleanup != 0 { return cleanup }
+    report(json, code, message)
+    status
+}
