@@ -5,11 +5,11 @@ namespace glyphbolt
 pub const MAX_RASTER_PIXELS: u64 = MAX_EXPORT_BYTES / 4
 priv const MAX_RASTER_GLYPHS: u64 = 512
 
-priv struct RasterMask { alpha: [u8; 128] = [0u8; 128] }
+priv struct RasterMask { alpha: [u8; 256] = [0u8; 256] }
 
 // Use a precomposed glyph when the face can represent a sequence such
 // as e + acute. Keep one advance even when a cluster needs shaping.
-priv fn raster_scalar(text: view str) -> u32 {
+priv fn raster_key(text: view str, width: u64) -> u32 {
     let first = std.text.decode_char(text, 0)
     let code = first.c
     let at = first.len
@@ -20,29 +20,31 @@ priv fn raster_scalar(text: view str) -> u32 {
         at += next.len
     }
     let scalar: u32 = code
-    scalar
+    // A variation selector can change the width of the same base scalar.
+    scalar * 2 + (width - 1).to_u32()
 }
 
 priv fn raster_masks(grid: Grid, font: RasterFont) -> std.BTreeMap<u32, RasterMask> fails { ExportError } {
     let sampler = outline_sampler(font)
     let codes = Set.new<u32>()
-    walk_grid(grid, false, false) { _x, _y, text, _width, _style =>
-        if codes.len() <= MAX_RASTER_GLYPHS && !std.text.is_whitespace(std.text.decode_char(text, 0).c) &&
-           !cell_shapes(text, { _a, _b, _c, _d => () }) {
-            let _ = codes.insert(raster_scalar(text))
+    walk_grid(grid, false, false) { _x, _y, text, width, _style =>
+        if width <= 2 && codes.len() <= MAX_RASTER_GLYPHS && !std.text.is_whitespace(std.text.decode_char(text, 0).c) &&
+           (width != 1 || !cell_shapes(text, { _a, _b, _c, _d => () })) {
+            let _ = codes.insert(raster_key(text, width))
         }
     }
     if codes.len() > MAX_RASTER_GLYPHS { fail .FontLimit }
     let result = std.BTreeMap.new<u32, RasterMask>()
-    for code in codes.items_view() {
-        let areas = [0u64; 128]
-        sample_outline(font, mut sampler, code, mut areas, 4) catch {
+    for key in codes.items_view() {
+        let areas = [0u64; 256]
+        let cells = 1 + (key & 1).to_u64()
+        sample_outline(font, mut sampler, key / 2, mut areas, cells) catch {
             ShapeFontError.Glyphs => continue,
             ShapeFontError.Limit => fail .FontLimit, _ => fail .InvalidFont,
         }
         let mask = RasterMask {}
-        for i in 0..areas.len() { mask.alpha[i] = areas[i].to_u8() }
-        result.insert(code, move mask)
+        for i in 0..cells * CELL_WIDTH * CELL_HEIGHT { mask.alpha[i] = areas[i].to_u8() }
+        result.insert(key, move mask)
     }
     result
 }
@@ -77,13 +79,14 @@ priv fn raster_character(mut dst: [u8], stride: u64, x: u64, y: u64, width: u64,
     if width == 1 && cell_shapes(text, { dx, dy, w, h =>
         paint_rect(mut dst, stride, x + dx, y + dy, w, h, ink)
     }) { return }
-    if masks.len() > 0 && masks.get_view(raster_scalar(text)) is .Some(mask) {
+    if width <= 2 && masks.len() > 0 && masks.get_view(raster_key(text, width)) is .Some(mask) {
+        let columns = CELL_WIDTH * width
         for row in 0..CELL_HEIGHT {
-            for col in 0..CELL_WIDTH {
-                let alpha = mask.alpha[row * CELL_WIDTH + col]
+            for col in 0..columns {
+                let alpha = mask.alpha[row * columns + col]
                 if alpha != 0 {
                     let rgba = raster_over(ink, bg, alpha)
-                    paint_rect(mut dst, stride, x + col * width, y + row, width, 1, rgba)
+                    std.bytes.store_u32_be_slice(mut dst, ((y + row) * stride + x + col) * 4, rgba)
                 }
             }
         }

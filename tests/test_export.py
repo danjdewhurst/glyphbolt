@@ -247,6 +247,26 @@ class ExportTests(unittest.TestCase):
                        "--overwrite", "--output", dest, data=("▓" * 131072).encode())
             self.assertEqual(dest.read_bytes(), b"keep")
 
+    def test_raster_font_centres_narrow_ink_and_samples_each_wide_pixel(self):
+        # Map a heart to the dot in our test face. A variation selector
+        # changes only the cell width. Both forms need their own mask.
+        # Give the dot a half advance with the ink still centred. It covers
+        # two pixels, straddling the centre of either an 8- or 16-pixel cell.
+        face = bytearray(FONT.read_bytes())
+        last = face.index(struct.pack(">III", 0x154, 0x154, 13))
+        struct.pack_into(">III", face, last, 0x2764, 0x2764, 2)
+        hmtx, = struct.unpack_from(">I", face, face.index(b"hmtx") + 8)
+        struct.pack_into(">Hh", face, hmtx + 2 * 4, 256, 64)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "dots.ttf"
+            path.write_bytes(face)
+            for fmt in ("png", "tga"):
+                dots = self.both("text", "❤❤\ufe0f❤", "--format", fmt, "--raster-font", path)
+                pixels = self.both("image", "--width", "32", "--height", "16", "--stretch",
+                                   "--ascii", "--ramp", ".#", "--no-colour", data=dots)
+                row = b"...##..." + b".......##......." + b"...##..."
+                self.assertEqual(pixels.splitlines(), [b"." * 32] * 14 + [row] * 2)
+
     def test_raster_dimensions_alpha_and_round_trip(self):
         source = b"P6\n1 2\n255\n\xff\0\0\0\0\xff"
         expected = b"\x1b[38;2;255;0;0;48;2;0;0;255m\xe2\x96\x80\x1b[0m\n"

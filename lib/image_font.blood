@@ -3,7 +3,7 @@ namespace glyphbolt
 @derive(Copy, Eq)
 pub enum ShapeFontError { Invalid, Unsupported, Limit, Glyphs }
 
-// Sample a glyph at 32×64 subpixel centres. Each edge
+// Sample a glyph at 32×64 subpixel centres per terminal cell. Each edge
 // deposits signed crossings. A prefix sum then applies the nonzero winding
 // rule, including holes and overlapping contours in composite glyphs.
 @derive(Copy)
@@ -11,6 +11,7 @@ priv struct MaskPoint { x: f64 = 0.0, y: f64 = 0.0 }
 
 priv struct MaskSink {
     delta: Vec<i32> = Vec.filled<i32>(2048, 0)
+    columns: u64 = 32
     origin: f64 = 0.0
     ascent: f64
     sx: f64 = 0.0
@@ -42,8 +43,8 @@ priv fn mask_line(mut sink: MaskSink, end: MaskPoint) {
     if sign < 0 { b = a; a = end }
     for y in mask_index(a.y, 64)..mask_index(b.y, 64) {
         let t = (y.to_f64() + 0.5 - a.y) / (b.y - a.y)
-        let x = mask_index(a.x + t * (b.x - a.x), 32)
-        if x < 32 { sink.delta[y * 32 + x] += sign }
+        let x = mask_index(a.x + t * (b.x - a.x), sink.columns)
+        if x < sink.columns { sink.delta[y * sink.columns + x] += sign }
     }
 }
 
@@ -85,11 +86,11 @@ impl text.font.OutlineSink for MaskSink {
 // per pixel. Clear the crossings while reading so the next glyph can
 // reuse the same storage.
 priv fn mask_areas(mut sink: MaskSink, mut areas: [u64], samples: u64) {
-    let stride = 32 / samples
+    let stride = sink.columns / samples
     for y in 0u64..64 {
         let winding = 0i32
-        for x in 0u64..32 {
-            let i = y * 32 + x
+        for x in 0..sink.columns {
+            let i = y * sink.columns + x
             winding += sink.delta[i]
             sink.delta[i] = 0
             if winding != 0 { areas[y / samples * stride + x / samples] += 1 }
@@ -149,7 +150,8 @@ priv fn outline_sampler(font: RasterFont) -> OutlineSampler {
     OutlineSampler { sink: move sink }
 }
 
-priv fn sample_outline(font: RasterFont, mut sampler: OutlineSampler, code: u32, mut areas: [u64], samples: u64)
+priv fn sample_outline(font: RasterFont, mut sampler: OutlineSampler, code: u32, mut areas: [u64],
+                       raster_cells: u64 = 0)
     fails { ShapeFontError } {
     let .Some(id) = font.face.glyph_id(code) else { fail .Glyphs }
     if id == text.font.GlyphId.NOTDEF { fail .Glyphs }
@@ -163,10 +165,22 @@ priv fn sample_outline(font: RasterFont, mut sampler: OutlineSampler, code: u32,
         let offset = 2 * (index + std.num.min(index + 1, font.advances))
         if offset + 2 > hmtx.len() { fail .Invalid }
         sampler.sink.origin = box.x_min.to_f64() - std.bytes.load_i16_be(hmtx, offset).to_f64()
-        sampler.sink.sx = 32.0 / width.to_f64()
+        // Image matching normalises every advance to a 4×8 stencil.
+        // For raster text, centre the advance at the face's natural scale.
+        // Only compress a glyph when its advance would overflow the cell.
+        let columns = if raster_cells == 2 { 64u64 } else { 32u64 }
+        sampler.sink.columns = columns
+        if sampler.sink.delta.len() < columns * 64 {
+            sampler.sink.delta = Vec.filled<i32>(columns * 64, 0)
+        }
+        sampler.sink.sx = columns.to_f64() / width.to_f64()
+        if raster_cells != 0 && sampler.sink.sx > sampler.sink.sy {
+            sampler.sink.sx = sampler.sink.sy
+            sampler.sink.origin -= (columns.to_f64() / sampler.sink.sx - width.to_f64()) / 2.0
+        }
         font.face.outline_into(id, mut sampler.scratch, mut sampler.sink) catch { e => fail shape_font_error(e) }
         if sampler.sink.remaining == 0 { fail .Limit }
-        mask_areas(mut sampler.sink, mut areas, samples)
+        mask_areas(mut sampler.sink, mut areas, if raster_cells == 0 { 8 } else { 4 })
     }
 }
 
@@ -181,7 +195,7 @@ pub fn ImageShapes.from_truetype(data: [u8], characters: str) -> ImageShapes fai
     let set = ImageShapes {}
     for code in codes {
         let areas = [0u64; 32]
-        sample_outline(font, mut sampler, code, mut areas, 8)?
+        sample_outline(font, mut sampler, code, mut areas)?
         let mask = shape_mask(areas)
         if (mask == 0) != (code == 32) { fail .Glyphs }
         set.glyphs.push(ShapeGlyph { code, mask })

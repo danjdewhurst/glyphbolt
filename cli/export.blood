@@ -61,7 +61,8 @@ priv fn export_help() -> str {
                    16 MiB. List names with glyphbolt --export-formats.
   --raster-font FILE
                    PNG/TGA only. Use TrueType outlines (first face, 16 MiB,
-                   512 distinct glyphs). Default: built-in ASCII and blocks.
+                   512 glyph and width pairs). Prefer a monospace face.
+                   Default: built-in ASCII and blocks.
   --raster-bg VALUE PNG/TGA only. Use '#RRGGBB', '#RRGGBBAA' or transparent.
                    Default: opaque black. Cell backgrounds take priority.
                    Send PNG/TGA to --output FILE or redirect stdout.

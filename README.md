@@ -167,7 +167,6 @@ We wrote Glyphbolt in [Blood](https://github.com/anomalyco/blood) so Blood progr
 - [Image formats, colour modes and limits](docs/images.md)
 - [Local Mermaid diagrams](docs/diagrams.md)
 - [Text animation, snapshots and playback](docs/animation.md)
-
 - [Still exports and dimensions](docs/exports.md)
 - [Blood library and font caching](docs/library.md)
 - [Performance checks](benchmarks/README.md)
