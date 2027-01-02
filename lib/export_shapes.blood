@@ -96,6 +96,10 @@ priv fn cell_shapes(text: view str, paint: |u64, u64, u64, u64| -> ()) -> bool {
         return true
     }
     match text {
+        // Heat, sparks and drops use three sizes of dot. Keep them
+        // distinct even when the raster font lacks these characters.
+        "·" => { paint(3, 7, 2, 2); return true },
+        "•" => { paint(3, 6, 2, 4); paint(2, 7, 4, 2); return true },
         "▔" => { paint(0, 0, 8, 2); return true },
         "▕" => { paint(7, 0, 1, 16); return true },
         "█" => { paint(0, 0, 8, 16); return true },

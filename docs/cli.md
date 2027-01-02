@@ -27,6 +27,8 @@ For [timed drawings](drawing.md#timed-drawing), use `draw --play` to show explic
 
 For [text animation](animation.md), use `gbolt animate --help`. Run `gbolt animate --list-effects` for one effect name per line. Use `--effect slide,rain --frames 30 --loops 2` for two passes of 60 frames each. For [animated images and slides](images.md#playback-and-snapshots), use `gbolt image --help`. Pipes get a finite stream of frames. Use `--snapshot` for one frame and `--output` to save it. Continuous playback, alternate screen and timed holds require an ANSI terminal.
 
+Run `gbolt simulate --help` for [fire and the dripping BLOOD banner](simulations.md). Each mode generates its own frames. Set `--width`, `--height` and `--seed` for reproducible output. Only `simulate fire --interactive` reads arrow keys. Ctrl+C stops playback with SIGINT, normally reported by the shell as status 130.
+
 Errors go to stderr. Add `--json-errors` for one object with a stable `code` and a human-readable `message`. Errors for one member of an [image batch](images.md#image-batches-and-layout) also include its one-based `image` number. For example, `./gbolt --json-errors --unknown` leaves stdout empty and exits with 2.
 
 | Exit | Meaning | JSON codes |

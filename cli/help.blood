@@ -1,6 +1,7 @@
 namespace cli
 
 priv fn help_text(command: Command) -> str {
+    if command is .Simulate { return simulation_help() }
     if command is .Diagram { return diagram_help() }
     if command is .Image { return image_help() }
     if command is .Exports {
@@ -205,6 +206,7 @@ $examples
   draw [SCRIPT]        Draw on a canvas, play timed steps or use --repl.
   fonts ACTION         List, inspect, preview, validate or install fonts.
   image [FILE ...]     Convert images, play animations or arrange a grid.
+  simulate fire|drip   Play a seeded fire or dripping BLOOD banner.
   text [TEXT]          Wrap and position Unicode or ASCII text.
   completions SHELL    Generate bash or zsh completions for both names.
 
@@ -232,7 +234,8 @@ priv fn completions(shell: str) -> str fails { Usage } {
     let diagrams = "--format --raster-font --raster-bg --direction --spacing-x --spacing-y --padding --coordinates --width --ignore-terminal --ascii --colour --no-colour --input --output --overwrite --json-errors --help"
     let drawing = "--format --raster-font --raster-bg --repl --input --output --overwrite --ascii --colour --no-colour --play --step-ms --loops --frames --snapshot --no-newline --alternate-screen --hold-ms --json-errors --help"
     let images = "--format --raster-font --raster-bg --formats --play --fps --frames --speed --loops --snapshot --slideshow-ms --alternate-screen --continuous --hold-ms --no-newline --no-orient --files-from --null --grid --margin --centre-x --centre-y --frame --labels --links --input --output --overwrite --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --repeat --classes --exclude --font --font-entry --glyphs --fill --palette --cell-colour --fg --quantise --threshold --alpha-threshold --matte --brightness --contrast --auto-contrast --dither --grain --intensity --seed --outline --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
-    let commands = "text banner diagram draw fonts image animate completions --help --export-formats --version --json-errors"
+    let simulation = "--format --raster-font --raster-bg --width --height --ignore-terminal --ascii --colour --no-colour --frames --fps --seed --snapshot --continuous --alternate-screen --hold-ms --no-newline --output --overwrite --json-errors --help"
+    let commands = "text banner diagram draw fonts image animate simulate completions --help --export-formats --version --json-errors"
     let symbols = "ascii dense blocks half braille sextants octants match"
     let classes = "ascii letters digits punctuation lines blocks"
     let filters = "rainbow metallic mirror flip crop border rotate-0 rotate-45 rotate-90 rotate-135 rotate-180 rotate-225 rotate-270 rotate-315"
@@ -246,6 +249,15 @@ priv fn completions(shell: str) -> str fails { Usage } {
         case \"$${COMP_WORDS[i]}\" in
             text) words='$flags'; break ;;
             animate) words='$animation'; animate=1; break ;;
+            simulate)
+                words='fire drip --help'
+                for ((i=i+1; i<COMP_CWORD; i++)); do
+                    case \"$${COMP_WORDS[i]}\" in
+                        fire) words='$simulation --intensity --interactive'; break ;;
+                        drip) words='$simulation'; break ;;
+                    esac
+                done
+                break ;;
             banner) words='$banner'; break ;;
             diagram) words='$diagrams'; diagram=1; break ;;
             draw) words='$drawing'; paths=1; break ;;
@@ -314,6 +326,15 @@ _glyphbolt() {
         case $$words[i] in
             text) choices=($flags); break ;;
             animate) choices=($animation); animate=1; break ;;
+            simulate)
+                choices=(fire drip --help)
+                for ((i=i+1; i<CURRENT; i++)); do
+                    case $$words[i] in
+                        fire) choices=($simulation --intensity --interactive); break ;;
+                        drip) choices=($simulation); break ;;
+                    esac
+                done
+                break ;;
             banner) choices=($banner); break ;;
             diagram) choices=($diagrams); diagram=1; break ;;
             draw) choices=($drawing); paths=1; break ;;

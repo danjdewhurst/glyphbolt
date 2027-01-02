@@ -38,11 +38,9 @@ priv fn stdout(text: [u8], json: bool) -> u8 needs { std.sys.Stdio } {
     0
 }
 
-// Only query the output descriptor. Piped stdin says nothing about the display.
-priv fn resolve_options(req: Request) -> glyphbolt.Options
-    needs { std.sys.Stdio, std.sys.Env, std.os.Libc } fails { glyphbolt.RenderError } {
+priv fn resolve_options(req: Request, tty: bool) -> glyphbolt.Options
+    needs { std.sys.Env, std.os.Libc } fails { glyphbolt.RenderError } {
     let o = req.options
-    let tty = req.format.is_none() && req.output.is_empty() && std.sys.Stdio.is_tty(1)
     if tty && !req.ignore_terminal && o.viewport_width == 0 {
         let size: Option<std.sys.Winsize> = try std.os.term_winsize(1)
         if size is .Some(dims) {
@@ -165,9 +163,13 @@ priv fn run(args: Vec<str>, json: bool) -> u8
 priv fn render_request(req: Request, json: bool) -> u8
     needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
     fails { Usage, FontFailure, std.sys.IoError, glyphbolt.RenderError, glyphbolt.DrawError, glyphbolt.DiagramError } {
-    let playing = req.command is .Animate || req.motion.play || req.motion.slides_ms > 0 || req.draw_timing.is_some()
-    let terminal = playing && playback_terminal(req.playback)?
-    let opts = resolve_options(req)?
+    let playing = req.command is .Animate | .Simulate || req.motion.play || req.motion.slides_ms > 0 ||
+                  req.draw_timing.is_some()
+    // Piped stdin says nothing about the display. Share the output
+    // check between playback, automatic dimensions and colour selection.
+    let tty = req.format.is_none() && req.output.is_empty() && std.sys.Stdio.is_tty(1)
+    let terminal = playing && playback_terminal(req.playback, tty)?
+    let opts = resolve_options(req, tty)?
     if req.command is .Fonts { return stdout(font_command(req, opts)?, json) }
     if req.repl { return draw_repl(opts, json)? }
     if req.format is .Some(.Png | .Tga) && req.output.is_empty() && std.sys.Stdio.is_tty(1) {
@@ -176,6 +178,7 @@ priv fn render_request(req: Request, json: bool) -> u8
     // Reject a bad face before waiting on an input pipe.
     let data = read_raster_font(req.raster_font)?
     let raster = parse_raster_font(req.raster_font, data.view_of())?
+    if req.command is .Simulate { return simulation_command(req, opts, terminal, raster, json)? }
     if req.command is .Image { return image_command(req, opts, terminal, raster, json)? }
     let font: Option<glyphbolt.FigFont> = if req.font.is_empty() { .None } else { .Some(load_font(req.font, req.entry)?) }
     let control = if req.control.is_empty() { std.bytes.Bytes.new() } else {

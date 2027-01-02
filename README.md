@@ -22,6 +22,7 @@ The sunset above fits in 80 columns and 20 rows. Glyphbolt uses the foreground a
 - **Still images.** Pick ASCII for a plain text file, Braille for fine detail or colour blocks for a landscape.
 - **Image animation.** Play a GIF, APNG or animated WebP. Select any frame or run a slideshow of local files.
 - **Text animation.** Choose from [eight effects](docs/animation.md#choosing-an-effect) or let a seed pick one. Play a sequence on one canvas or capture one frame.
+- **Simulations.** Watch sparks drift above a fire or a pulsing BLOOD banner drip into a rising pool.
 - **Scripted drawings.** Draw shapes, fill regions and place text on a grid. Try commands interactively or [play a script](docs/drawing.md#timed-drawing) in timed steps.
 - **Mermaid diagrams.** Render flowcharts, sequences and entity relationships from a file, a pipe or a short snippet.
 - **Predictable output.** Pipe text in and get clean artwork on stdout. Set the width and colour mode to reproduce a render without a terminal.
@@ -102,6 +103,17 @@ Pipe a banner into a seeded slide. The 36 frames take 1.5 seconds at 24 fps on a
 
 Run `./gbolt animate --list-effects` to see the names. Try `--effect rain --height 9 --text-anchor s` in place of `--effect slide` to see drops turn into letters. Use `--effect rain,pour --loops 2` to play both effects twice.
 
+### Simulate fire and dripping letters
+
+Play six seconds of fire on a terminal. Capture one frame of the BLOOD banner at a fixed size.
+
+```sh
+./gbolt simulate fire --seed 7 --frames 180 --fps 30
+./glyphbolt simulate drip --seed 7 --width 80 --height 24 --snapshot 15 --colour rgb
+```
+
+Use [`--interactive`](docs/simulations.md#terminal-playback) with fire to adjust the fuel with Up and Down. Use `--intensity 55` for a fixed setting in a script.
+
 ### Save a still image
 
 Save the 80-column landscape as a 640 × 320 SVG or a banner as a transparent PNG. Use `--export-formats` for the full list of [output names](docs/exports.md).
@@ -175,6 +187,7 @@ We wrote Glyphbolt in [Blood](https://github.com/anomalyco/blood) so Blood progr
 - [Image formats, colour modes and limits](docs/images.md)
 - [Local Mermaid diagrams](docs/diagrams.md)
 - [Text animation, snapshots and playback](docs/animation.md)
+- [Fire and the dripping BLOOD banner](docs/simulations.md)
 - [Still exports and dimensions](docs/exports.md)
 - [Blood library and font caching](docs/library.md)
 - [Performance checks](benchmarks/README.md)

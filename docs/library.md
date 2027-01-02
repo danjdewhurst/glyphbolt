@@ -15,6 +15,8 @@ assert grid.cell(2, 0).is_none()
 
 [Animate a grid](animation.md#blood-library) with `grid.animate_effect(.Wipe, 7, frames: 30)?`. Iterate or sample owned frames without a terminal. For custom motion, set waypoints and scene keys on a sprite.
 
+[Simulate fire or dripping letters](simulations.md#blood-library) with `glyphbolt.Simulation.new(.Fire, 80, 24, seed: 7)?` or `.Drip`. Call `advance()` once per tick and `frame()` to sample the current grid.
+
 Use `glyphbolt.parse_figfont(source)?` for an in-memory font. Pass the result to `glyphbolt.render_figfont(text, font, options)?` or `glyphbolt.layout_figfont(text, font, options)?`. An optional `FigOptions` argument controls spacing, direction and hardblanks. `glyphbolt.read_font_zip(bytes)?` checks and expands a pack into names and UTF-8 source strings. Parse each source before use. For name discovery alone, call `glyphbolt.list_font_zip(bytes)?`.
 
 Transform a grid with `grid.filtered([.Crop, .Rotate(2), .Rainbow, .Border(false)])?`. This consumes the grid and returns a new one. The [filter API](../lib/filters.blood) counts clockwise eighth-turns. Use `.Border(true)` for ASCII. Call `grid.fit_width()` first to discard unused right padding while keeping indentation and blank rows. Filters preserve viewport offsets. Call `grid.in_viewport(80, 24, .Centre)?` after filtering to recalculate them.

@@ -1,0 +1,26 @@
+namespace cli
+
+test "simulation cursor keys handle split sequences and cap the fuel" {
+    let keys = FireKeys { enabled: true, intensity: 98 }
+    for byte in b"AB[A[B\x1b[" { arrow_key(mut keys, byte) }
+    assert keys.intensity == 98
+    arrow_key(mut keys, 'A')
+    assert keys.intensity == 100
+    for byte in b"\x1bOB\x1b[B\x1b[XAA" { arrow_key(mut keys, byte) }
+    assert keys.intensity == 90
+    keys.intensity = 2
+    for byte in b"\x1b[B\x1b[B" { arrow_key(mut keys, byte) }
+    assert keys.intensity == 0
+}
+
+test "simulation options share animation defaults without accepting text input" {
+    let req = parse(["simulate", "fire"])?
+    assert req.simulation.kind is .Fire && !req.simulation.interactive && req.simulation.intensity.is_none()
+    assert req.seed == 0 && req.playback.frames == 30 && req.playback.fps == 30
+    let drip = parse(["simulate", "--frames", "8", "drip", "--snapshot", "7", "--ascii"])?
+    assert drip.simulation.kind is .Drip && drip.playback.snapshot == .Some(7) && drip.options.ascii
+    assert (try parse(["--input", "file", "simulate", "drip"])).is_err()
+    assert (try parse(["simulate", "fire", "--effect", "rain"])).is_err()
+    assert (try parse(["simulate", "fire", "--interactive", "--snapshot", "7"])).is_err()
+    assert (try parse(["simulate", "drip", "--intensity", "20"])).is_err()
+}
