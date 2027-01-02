@@ -14,6 +14,11 @@ priv fn seq_horizontal(ascii: bool, dotted: bool) -> str {
     if ascii { "-" } else { "─" }
 }
 
+priv fn seq_label(mut p: DiagramPen, x: u64, y: u64, text: str) fails { CanvasError } {
+    let at = diagram_point(p, x, y)
+    draw_run(mut p.canvas, at, .E, text, .{}, true)?
+}
+
 priv fn seq_role(mut p: DiagramPen, col: SeqColumn, y: u64, actor: bool, footer: bool) fails { CanvasError } {
     let top = y
     if actor && !footer {
@@ -30,7 +35,7 @@ priv fn seq_role(mut p: DiagramPen, col: SeqColumn, y: u64, actor: bool, footer:
     }
     for k in 0..col.name.lines.len() {
         let name = col.name.lines[k]
-        diagram_put(mut p, col.x - std.text.str_width(name) / 2, top + k, name)?
+        seq_label(mut p, col.x - std.text.str_width(name) / 2, top + k, name)?
     }
 }
 
@@ -48,6 +53,7 @@ priv fn seq_box(mut p: DiagramPen, left: u64, right: u64, bottom: u64, label: Di
     diagram_put(mut p, right, bottom, if p.ascii { "+" } else { "╝" }, fg)?
     for k in 0..label.lines.len() {
         let text = label.lines[k]
+        if text.is_empty() { continue }
         let start = left + (right + 1 - left - std.text.str_width(text)) / 2
         diagram_put(mut p, start - 1, k, " $text ", fg)?
     }
@@ -189,14 +195,8 @@ priv fn seq_message_ink(mut p: DiagramPen, layout: SeqLayout, row: SeqRow, sourc
 
 priv fn seq_note_ink(mut p: DiagramPen, layout: SeqLayout, row: SeqRow, first: u64, last: u64,
                      side: SeqSide, padding: u64) fails { CanvasError } {
-    let center = layout.columns[first].x
     let width = row.text.width + 2 + 2 * padding
-    let left = match side {
-        .Left => center - width - 1,
-        .Right => center + 2,
-        .Over => if first == last { center - width / 2 } else { center - 2 },
-    }
-    let right = if first == last { left + width - 1 } else { layout.columns[last].x + 2 }
+    let (left, right) = seq_note_span(layout, first, last, side, width)
     let bottom = row.y + row.text.lines.len() + 1
     let h = seq_horizontal(p.ascii, false)
     diagram_rule(mut p, left, row.y, right, row.y, h)?
@@ -220,24 +220,24 @@ priv fn seq_note_ink(mut p: DiagramPen, layout: SeqLayout, row: SeqRow, first: u
         let y = row.y + 1 + k
         let text = row.text.lines[k]
         diagram_rule(mut p, left + 1, y, right - 1, y, " ")?
-        diagram_put(mut p, left + (right - left + 1 - std.text.str_width(text)) / 2, y, text)?
+        seq_label(mut p, left + (right - left + 1 - std.text.str_width(text)) / 2, y, text)?
     }
 }
 
 priv fn seq_fragment(mut p: DiagramPen, chart: SequenceDiagram, scene: SeqScene, index: u64) fails { CanvasError } {
     let layout = scene.layout
     let row = layout.rows[index]
-    let (depth, branch, closing, fg) = match chart.events[index].action {
-        .Start { depth, colour } => (depth, false, false, colour),
-        .Branch { depth } => (depth, true, false, Colour.Default),
-        .End { depth, start } => {
+    let (frame, branch, closing, fg) = match chart.events[index].action {
+        .Start { colour, .. } => (index, false, false, colour),
+        .Branch { start, .. } => (start, true, false, Colour.Default),
+        .End { start, .. } => {
             let .Start { colour, .. } = chart.events[start].action else { fail .Limit }
-            (depth, false, true, colour)
+            (start, false, true, colour)
         },
         _ => return,
     }
-    let left = depth * 2
-    let right = scene.view.bounds.width - left - 1
+    let left = layout.rows[frame].left
+    let right = layout.rows[frame].right
     seq_across(mut p, layout, left, right, row.y, branch, fg)?
     diagram_put(mut p, left, row.y, if closing { "└" } else if branch { "├" } else { "┌" }, fg)?
     diagram_put(mut p, right, row.y, if closing { "┘" } else if branch { "┤" } else { "┐" }, fg)?
@@ -256,12 +256,12 @@ priv fn seq_paint(chart: SequenceDiagram, scene: SeqScene, opts: SequenceOptions
     seq_activations(mut p, chart, scene.layout)?
     // Paint the frame sides first so each branch can join its frame.
     for i in 0..chart.events.len() {
-        if chart.events[i].action is .End { depth, start } {
+        if chart.events[i].action is .End { start, .. } {
             let .Start { colour, .. } = chart.events[start].action else { fail .Limit }
             let top = scene.layout.rows[start].y + 1
             let bottom = scene.layout.rows[i].y
             if top < bottom {
-                for x in [depth * 2, scene.view.bounds.width - 2 * depth - 1] {
+                for x in [scene.layout.rows[start].left, scene.layout.rows[start].right] {
                     diagram_rule(mut p, x, top, x, bottom - 1, "│", colour)?
                 }
             }
@@ -274,7 +274,7 @@ priv fn seq_paint(chart: SequenceDiagram, scene: SeqScene, opts: SequenceOptions
                 let created = chart.people[target].born == .Some(i)
                 seq_message_ink(mut p, scene.layout, row, source, target, arrow, created)?
             },
-            .Note { first, last, side } => seq_note_ink(mut p, scene.layout, row, first, last, side, opts.padding)?,
+            .Note { first, last, side, .. } => seq_note_ink(mut p, scene.layout, row, first, last, side, opts.padding)?,
             .Toggle { .. } => {},
             _ => seq_fragment(mut p, chart, scene, i)?,
         }

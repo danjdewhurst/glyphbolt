@@ -42,9 +42,9 @@ priv enum SeqBlock { Loop, Opt, Alt, Par, Critical, Break, Rect }
 priv enum SeqAction {
     Message { source: u64, target: u64, arrow: SeqArrow },
     Toggle { person: u64, change: SeqChange },
-    Note { first: u64, last: u64, side: SeqSide },
+    Note { first: u64, last: u64, side: SeqSide, nowrap: bool },
     Start { depth: u64, colour: Colour },
-    Branch { depth: u64 },
+    Branch { depth: u64, start: u64 },
     End { depth: u64, start: u64 },
 }
 

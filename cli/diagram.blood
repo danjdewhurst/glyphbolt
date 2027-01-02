@@ -24,6 +24,9 @@ Link a subgraph by its unique ID, even before its declaration. For example,
 In --> ci --> Out connects the frame declared by subgraph ci [Checks].
 Keep node IDs distinct from frame IDs. Close each subgraph with end.
 Use classDef for node label colours or box and rect for sequence frames.
+Start a sequence with sequenceDiagram\\n to separate statements with \\n.
+Use <br/> for a label break in this form. A create or destroy directive
+binds to the next message. Notes can use wrap: or nowrap: after the colon.
 
   --direction DIR    Flowcharts only. Override with LR, RL, TD, TB or BT.
   --spacing-x N      Horizontal gap, 1..64 cells (default 4).
@@ -61,6 +64,7 @@ Examples:
   gbolt diagram --input examples/frames.mmd --width 80 --padding 0
   gbolt diagram 'sequenceDiagram; A->>+B: Request; B-->>-A: Reply'
   glyphbolt diagram --input examples/build.mmd --width 80 --colour rgb
+  gbolt diagram --input examples/handoff.mmd --padding 0 --width 40
   gbolt diagram 'erDiagram; AUTHOR ||--o{ BOOK : writes'
 "
 }

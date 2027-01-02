@@ -176,14 +176,20 @@ Glyphbolt parses these fields without a YAML loader. It rejects empty blocks, re
 
 ## Sequence diagrams
 
-Try the [Build report](../examples/build.mmd) with an actor, a labelled box, a loop, alternative branches and a note. The first example below shows a request that activates B and a reply that ends that activation.
+Try the [Build report](../examples/build.mmd) with an actor, a labelled box, a loop, alternative branches and a note. The [worker handoff](../examples/handoff.mmd) starts a worker after a note and ends its lifeline inside an optional fragment.
 
 ```sh
 ./gbolt diagram 'sequenceDiagram; A->>+B: Request; B-->>-A: Reply' --padding 0
+./gbolt diagram 'sequenceDiagram\nA->>+() B: Request\nB-->>-A: Reply' --padding 0
 ./glyphbolt diagram --input examples/build.mmd --width 80 --colour rgb
+./gbolt diagram --input examples/handoff.mmd --width 40 --padding 0
 ```
 
-Start with `sequenceDiagram`. Keywords ignore case. Names are case-sensitive. Declare participants in display order with `participant A as Client` or `actor U as User`. Undeclared names appear in first-use order. Group declarations between `box #529fea Services` and `end`. The tint and title are optional.
+Start with `sequenceDiagram`. Separate statements with physical lines or semicolons. For a single escaped argument, put a literal `\n` immediately after the header. In that form each `\n` ends a statement or comment, even inside quotes. Use `<br/>` for a label break. Diagnostics count physical lines in all forms.
+
+Keywords ignore case. Names are case-sensitive. Declare participants in display order with `participant A as Client` or `actor U as User`. Undeclared names appear in first-use order. A later declaration can give an implicit participant an alias or add it to a box without moving its lane.
+
+Group consecutive lanes between `box #529fea Services` and `end`. The tint and title are optional. A box only accepts participant and actor declarations. Empty boxes disappear. Nested boxes, duplicate declarations and a group that skips an intervening lane fail.
 
 | Syntax | Result |
 | --- | --- |
@@ -195,17 +201,18 @@ Start with `sequenceDiagram`. Keywords ignore case. Names are case-sensitive. De
 | `A()->>()B: Link` | Central connections with circles at one or both ends |
 | `A->>A: Check` | Self-message returning to the same lifeline |
 | `Note left of A: First`, `Note right of B: Last` | A note beside one lifeline |
-| `Note over A: Check`, `Note over A,B: Shared` | A note across one or more lifelines |
+| `Note over A: Check`, `Note over A,B: Shared` | A note spanning the outermost lanes in a comma-separated list |
 
-Enclose the entire message, note, alias or fragment heading in double quotes to keep a semicolon or a `%%` in its text. A quote inside a word or after a number stays visible. Use `<br/>` or `\n` for a line break and `\\` for a literal backslash. Enter Unicode characters directly. Mermaid entity codes such as `#9829;` are not decoded.
+Enclose the entire message, note, alias or fragment heading in double quotes to keep a semicolon or a `%%` in its text. A quote inside a word or after a number stays visible. Use `<br/>` for a line break and `\\` for a literal backslash. With a physical line or semicolon after the header, `\n` also breaks a label. Enter Unicode characters directly. Mermaid entity codes such as `#9829;` are not decoded.
 
-Quote an ID that contains an operator, a comma or a colon, as in `"Input->Output" ->> "Build: CI": Start`. An ID can contain `-x`, as in `client-x->>worker-x: Run`. Put spaces around a cross arrow (`client-x -x worker-x: Stop`) to disambiguate names. The parser also uses known participant names to distinguish possible splits. An unresolved tie reports a message error.
+Quote an ID that starts with a fragment keyword or contains an operator, a comma or a colon, as in `"Input->Output" ->> "Build: CI": Start`. An ID can contain `-x`, as in `client-x->>worker-x: Run`. Put spaces around a cross arrow (`client-x -x worker-x: Stop`) to disambiguate names. The parser also uses known participant names to distinguish possible splits. An unresolved tie reports a message error.
 
-- Start numbering with `autonumber` or `autonumber 5 2` for a start of 5 and step of 2. Both default to 1. The start can be 0–999999 and the step 1–999999. Use `autonumber off` to stop.
-- Use `activate B` and `deactivate B` to change a lifeline. A `+` after a message arrow activates the receiver. A `-` deactivates the sender. Nested activations share a heavy line (`!` in ASCII) until the outermost return. An unmatched deactivation fails.
-- Put `create participant W as Worker` or `create actor W` immediately before the first message to a new participant. Put `destroy W` immediately before its final incoming or outgoing message. A cross ends the lifeline. Later references fail.
-- Open a fragment with `loop`, `opt`, `alt`, `par`, `critical`, `break` or `rect` and close it with `end`. Nest fragments as needed. Use `else` inside `alt`, `and` inside `par` or `option` inside `critical`. The branch must match the innermost fragment.
-- Use a named terminal colour, `#RGB`, `#RRGGBB`, `rgb(20, 90, 180)` or `rgba(20, 90, 180, 0.5)` before the title of a `box` or `rect`. The border takes the foreground colour. Alpha is ignored.
+- Keep the colon for an empty message, as in `A->>B:`. A note can start with `wrap:` or `nowrap:` after its colon. The default and `wrap:` permit a compact layout to wrap the note. `Note over B: nowrap: Keep together` prevents automatic wrapping. Explicit breaks still apply.
+- Start numbering with `autonumber`. After two earlier messages, the next message gets number 3. To set a different start and step, use `autonumber 5 2`. The start can be 0–999999 and the step 1–999999. An omitted step defaults to 1. Use `autonumber off` to stop.
+- Use `activate B` and `deactivate B` to change a lifeline. A `+` after any message arrow activates the receiver. A `-` deactivates the sender. A sign and a central connection can share an endpoint, as in `A ()->>+() B: Run`. Nested activations share a heavy line (`!` in ASCII) until the outermost return. An unmatched deactivation fails.
+- `create participant W as Worker` or `create actor W` binds to the next message, which must go to the new participant. `destroy W` ends the lifeline with a cross after the next message to or from W. Notes, declarations, activations and fragment boundaries can intervene. One creation and one destruction can share a message. A missing or unrelated message, repeated pending directive or reference after destruction fails.
+- Open a fragment with `loop`, `opt`, `alt`, `par`, `critical`, `break` or `rect` and close it with `end`. Use `else` inside `alt`, `and` inside `par` or `option` inside `critical`. The branch must match the innermost fragment. Each frame spans the lanes it uses and widens for notes, self-messages, long headings and child frames.
+- Before a `box` or `rect` title, use a terminal or CSS colour name, `#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`, `rgb(20, 90, 180)` or `rgba(20, 90, 180, 0.5)`. The foreground colours the border. Terminal names keep their palette entries. Alpha is ignored. `transparent`, `hsl(...)` and `hsla(...)` leave the default border colour. Quote a title like `"Blue team"` to keep the colour name as text.
 
 ## Entity relationship diagrams
 
@@ -247,7 +254,7 @@ A compact retry can reduce node, participant or relationship spacing to one cell
 
 `--coordinates` adds zero-based row and column rulers for the body. The title and rulers count towards the width. `--ascii` keeps display widths with ASCII borders and substitutions for Unicode. Redirected output is plain by default. Use `--no-colour` for a plain terminal or force `--colour 16`, `--colour 256` or `--colour rgb` for ANSI. [File protection](cli.md) also applies to diagrams.
 
-The source limit is 1 MiB, 65,536 lines and 16,384 bytes per line. Each label can use up to 1,024 bytes and 32 rows. A single grapheme in a title or label can use up to 256 UTF-8 bytes. IDs allow 128 bytes. A flowchart can contain 128 nodes, 256 expanded links and 32 subgraphs nested up to eight levels. A sequence allows 64 participants, 2,048 events and 16 levels of fragments or activations. An entity diagram allows 64 tables, 256 relationships and 1,024 attributes across the tables. There are limits on routing work and canvas size (4096 columns, 16,384 rows and 1,048,576 cells). A diagram that exceeds these limits can fail even when it fits the target width.
+The source limit is 1 MiB, 65,536 lines and 16,384 bytes per line. Each label can use up to 1,024 bytes and 32 rows. A single grapheme in a title or label can use up to 256 UTF-8 bytes. IDs allow 128 bytes. A flowchart can contain 128 nodes, 256 expanded links and 32 subgraphs nested up to eight levels. A sequence allows 64 participants, 8,192 statements, 2,048 events and 16 levels of fragments or activations. An entity diagram allows 64 tables, 256 relationships and 1,024 attributes across the tables. There are limits on routing work and canvas size (4096 columns, 16,384 rows and 1,048,576 cells). A diagram that exceeds these limits can fail even when it fits the target width.
 
 ## Diagnostics
 

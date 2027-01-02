@@ -329,6 +329,16 @@ file I/O, message numbering, activation tracking, nested branches and a note.
 Run `blood bench -k bench_sequence --samples 31` for the Unicode library
 render and plain encoding without startup or file access.
 
+## Worker handoff v1
+
+Run `glyphbolt diagram --input examples/handoff.mmd --width 80 --padding 0 --ascii --no-colour`.
+Check [handoff.txt](handoff.txt) against the [source](../examples/handoff.mmd).
+The first build with this example records a standalone result. Later runs
+compare the same input. This case includes a late box declaration, a note
+between creation and its message, a partial frame and a final return.
+Run `blood bench -k bench_sequence_handoff --samples 31` to measure the
+Unicode library render and plain encoding without file or process overhead.
+
 ## Entity relationships v1
 
 Run `glyphbolt diagram --input examples/catalogue.mmd --width 80 --ascii --no-colour`.

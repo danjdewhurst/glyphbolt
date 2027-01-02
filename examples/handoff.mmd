@@ -1,0 +1,14 @@
+sequenceDiagram
+    Client->>+() Q: Submit
+    box LightBlue Jobs
+        participant Q as Queue
+    end
+    autonumber
+    create participant W as Worker
+    Note over Q: wrap: Ready<br/>to run
+    Q ()->>+ W: Start
+    destroy W
+    opt Finished
+        W-->>-Q: Result
+    end
+    Q-->>-Client: Done

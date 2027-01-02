@@ -33,3 +33,29 @@ pub fn bench_sequence(mut b: std.perf.Bencher) -> u64 {
     }
     total
 }
+
+priv const SEQUENCE_HANDOFF: str = "sequenceDiagram
+    Client->>+() Q: Submit
+    box LightBlue Jobs
+        participant Q as Queue
+    end
+    autonumber
+    create participant W as Worker
+    Note over Q: wrap: Ready<br/>to run
+    Q ()->>+ W: Start
+    destroy W
+    opt Finished
+        W-->>-Q: Result
+    end
+    Q-->>-Client: Done
+"
+
+/// Include a late box declaration, creation, note, partial frame and return.
+pub fn bench_sequence_handoff(mut b: std.perf.Bencher) -> u64 {
+    let total = 0u64
+    while b.step() {
+        let output = render_sequence(SEQUENCE_HANDOFF, .{ padding: 0 }) ?? return 0
+        total += output.grid.to_text(.Plain).len().black_box()
+    }
+    total
+}

@@ -49,7 +49,7 @@ pub fn DiagramError.message(error: DiagramError) -> str {
         .Relationship => "Use a relationship with two cardinalities and a label, as in A ||--o{ B : owns.",
         .Sequence => "Start with sequenceDiagram and include at least one participant.",
         .Participant => "Use a participant or actor name and an optional alias after as.",
-        .ParticipantBox => "Group participant declarations inside a box and close it with end.",
+        .ParticipantBox => "Group consecutive participants inside a box and close it with end.",
         .Lifetime => "Create before the first incoming message and destroy before the last message.",
         .Activation => "Deactivate only an active participant. A minus on a message ends the sender activation.",
         .Message => "Use sender->>receiver: label. Put spaces around -x if it also occurs in a name.",
@@ -70,6 +70,7 @@ priv struct DiagramHeader {
     declaration: str
     body: u64
     first_line: u64
+    escaped_lines: bool
 }
 
 priv fn diagram_check(text: str, line: u64) fails { DiagramError } {
@@ -115,13 +116,21 @@ priv fn diagram_header(src: str) -> DiagramHeader fails { DiagramError } {
             continue
         }
         if text.starts_with("%%") { continue }
+        // A diagram passed as one shell argument can use literal \n between
+        // statements. In escaped sequences it ends a header comment too.
+        let n = "sequenceDiagram".len()
+        let sequence = text.len() >= n && std.bytes.eq_ignore_ascii_case(text, 0, n, "sequenceDiagram")
         let comment = raw.find("%%") ?? raw.len()
         let cut = raw[..comment].find(";") ?? comment
-        // A graph passed as one shell argument can use literal \n between
-        // statements. These separators do not advance the source line.
-        let separator = 1u64
-        if text.starts_with("graph") || text.starts_with("flowchart") {
-            if (try raw[..cut].find("\\n")) is .Ok(index) { cut = index; separator = 2 }
+        let body = if cut < comment { start + cut + 1 } else { pos }
+        let escaped = false
+        if sequence || text.starts_with("graph") || text.starts_with("flowchart") {
+            let limit = if sequence && cut == comment { raw.len() } else { cut }
+            if (try raw[..limit].find("\\n")) is .Ok(index) {
+                cut = std.num.min(index, cut)
+                body = start + index + 2
+                escaped = true
+            }
         }
         let declaration = raw[..cut].trim()
         let at = 0u64
@@ -132,11 +141,10 @@ priv fn diagram_header(src: str) -> DiagramHeader fails { DiagramError } {
             "erDiagram" => .EntityRelationship,
             _ => fail diagram_error(line, .Header),
         }
-        let inline = cut < comment
+        let inline = escaped || cut < comment
         return DiagramHeader {
             kind, title: move title, line, declaration: declaration[at..].clone(),
-            body: if inline { start + cut + separator } else { pos },
-            first_line: if inline { line } else { line + 1 }
+            body, first_line: if inline { line } else { line + 1 }, escaped_lines: escaped
         }
     }
     fail diagram_error(std.num.max(1, line), .Header)

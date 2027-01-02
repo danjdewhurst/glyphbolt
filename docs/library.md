@@ -162,6 +162,8 @@ The [shape and label attributes](diagrams.md#shape-and-label-attributes) in `gra
 
 Links to [named subgraphs](diagrams.md#links-to-named-subgraphs) resolve during parsing, including forward references. For `graph LR; In --> G --> Out; subgraph G [Jobs]; X; end`, `node_count()` returns 3, `subgraph_count()` returns 1 and `edge_count()` returns 2. Conflicting frame and node IDs produce `.FrameNode`.
 
+In `glyphbolt.parse_sequence("sequenceDiagram\\ncreate actor W\\nNote over A: wait\\nA->>W: start")?`, the escaped header selects `\n` as a statement separator. The [sequence](diagrams.md#sequence-diagrams) has two participants and one message. Creation takes effect at the message. A missing or unrelated message returns `.Lifetime` on the directive's physical source line. With a physical line or semicolon after the header, `\n` inside a label remains a line break.
+
 ## Exporting a grid
 
 Call [`Grid.export`](../lib/export.blood) with a finished grid. It returns an owned `Vec<u8>` and needs no host capabilities. See [formats and limits](exports.md). The method borrows the grid, so you can reuse it for several formats.

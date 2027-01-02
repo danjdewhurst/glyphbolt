@@ -20,6 +20,9 @@ priv struct SeqRow {
     y: u64
     wire: u64
     last: u64
+    // Horizontal borders on fragment openers, shared by the branches and end.
+    left: u64 = 0
+    right: u64 = 0
 }
 
 @derive(Copy)
@@ -141,6 +144,17 @@ priv fn seq_note_gap(mut layout: SeqLayout, first: u64, last: u64, side: SeqSide
     }
 }
 
+priv fn seq_note_span(layout: SeqLayout, first: u64, last: u64, side: SeqSide, width: u64) -> (u64, u64) {
+    let center = layout.columns[first].x
+    let left = match side {
+        .Left => center - width - 1,
+        .Right => center + 2,
+        .Over => if first == last { center - width / 2 } else { center - 2 },
+    }
+    let right = if first == last { left + width - 1 } else { layout.columns[last].x + 2 }
+    (left, right)
+}
+
 // Allocate event rows in source order. Lifetimes are half-open intervals in
 // display rows. Creation draws a new header on its incoming message. Death
 // reserves one extra row for a cross, with no lifeline underneath it.
@@ -200,16 +214,16 @@ priv fn seq_rows(chart: SequenceDiagram, mut layout: SeqLayout, opts: SequenceOp
                 }
                 gap = opts.spacing_y
             },
-            .Note { first, last: end, side } => {
+            .Note { first, last: end, side, nowrap } => {
                 let padding = 2 + 2 * opts.padding
                 let extent = if first == end { lane } else { step * (end - first) + 5 }
-                let cap = if compact { seq_room(extent, padding + 2) } else { MAX_WIDTH }
+                let cap = if compact && !nowrap { seq_room(extent, padding + 2) } else { MAX_WIDTH }
                 text = seq_fit(event.text, cap, event.line)?
                 seq_note_gap(mut layout, first, end, side, text.width + padding)
                 cursor += text.lines.len() + 2
                 gap = opts.spacing_y
             },
-            .Start { depth, .. } | .Branch { depth } => {
+            .Start { depth, .. } | .Branch { depth, .. } => {
                 let cap = if compact { seq_room(opts.width, 4 * depth + 6) } else { MAX_WIDTH }
                 text = seq_fit(event.text, cap, event.line)?
                 cursor += text.lines.len()
@@ -263,6 +277,88 @@ priv fn seq_positions(chart: SequenceDiagram, mut layout: SeqLayout, gap: u64) -
     width
 }
 
+priv fn seq_occupied(layout: SeqLayout, x: u64) -> bool {
+    for col in layout.columns { if col.x == x { return true } }
+    for rail in layout.rails { if rail == x { return true } }
+    false
+}
+
+// Work backwards from each end, skipping complete child frames. This
+// visits each event once and keeps the outer border clear of nested notes,
+// self-messages and headers drawn at the point of creation.
+priv fn seq_frame_span(chart: SequenceDiagram, layout: SeqLayout, start: u64, end: u64,
+                       depth: u64, width: u64, padding: u64) -> (u64, u64) {
+    let left = width
+    let right = 0u64
+    let label = layout.rows[start].text.width
+    let i = end
+    while i > start + 1 {
+        i -= 1
+        let row = layout.rows[i]
+        let (a, b) = match chart.events[i].action {
+            .Message { source, target, .. } => {
+                let x = layout.columns[source].x
+                let col = layout.columns[target]
+                if source == target { (x, x + std.num.max(4, row.text.width + 3)) }
+                else if chart.people[target].born == .Some(i) {
+                    let extent = if col.actor { std.num.max(3, col.name.width) } else { col.width }
+                    (std.num.min(x, col.x - extent / 2), std.num.max(x, col.x + (extent - 1) / 2))
+                } else { (std.num.min(x, col.x), std.num.max(x, col.x)) }
+            },
+            .Toggle { person, .. } => (layout.columns[person].x, layout.columns[person].x),
+            .Note { first, last, side, .. } =>
+                seq_note_span(layout, first, last, side, row.text.width + 2 + 2 * padding),
+            .End { start: child, .. } => {
+                i = child
+                (layout.rows[child].left, layout.rows[child].right)
+            },
+            .Branch { .. } => { label = std.num.max(label, row.text.width); continue },
+            .Start { .. } => continue,
+        }
+        left = std.num.min(left, a)
+        right = std.num.max(right, b)
+    }
+    let floor = depth * 2
+    let ceiling = width - floor - 1
+    if left > right { return (floor, ceiling) }
+    left = std.num.max(floor, seq_room(left, 2))
+    right = std.num.min(ceiling, right + 2)
+    // A long heading or divider may need more room than the participants.
+    let extra = seq_room(label + 6, right + 1 - left)
+    left = std.num.max(floor, seq_room(left, extra / 2))
+    right = std.num.min(ceiling, std.num.max(right, left + label + 5))
+    left = std.num.min(left, right - (label + 5))
+    while left > floor && seq_occupied(layout, left) { left -= 1 }
+    while right < ceiling && seq_occupied(layout, right) { right += 1 }
+    (left, right)
+}
+
+// Remove unused outer gutters before testing the target width. A fragment
+// between two interior lanes may need no extra columns at either edge.
+priv fn seq_frames(chart: SequenceDiagram, mut layout: SeqLayout, width: u64, padding: u64) -> u64 {
+    if chart.depth == 0 { return width }
+    let left = layout.columns[0].x - layout.columns[0].left
+    let last = layout.columns.len() - 1
+    let right = layout.columns[last].x + layout.columns[last].right
+    for i in 0..chart.events.len() {
+        if chart.events[i].action is .End { depth, start } {
+            let (a, b) = seq_frame_span(chart, layout, start, i, depth, width, padding)
+            layout.rows[start].left = a
+            layout.rows[start].right = b
+            left = std.num.min(left, a)
+            right = std.num.max(right, b)
+        }
+    }
+    if left > 0 {
+        for col in mut layout.columns { col.x -= left }
+        for rail in mut layout.rails { rail -= left }
+        for row in mut layout.rows {
+            if row.right > 0 { row.left -= left; row.right -= left }
+        }
+    }
+    right + 1 - left
+}
+
 priv fn seq_scene(chart: SequenceDiagram, opts: SequenceOptions, compact: bool)
     -> SeqScene fails { DiagramError } {
     let inside = seq_room(opts.width, 4 * chart.depth + (if opts.coordinates { 4u64 } else { 0u64 }))
@@ -270,6 +366,7 @@ priv fn seq_scene(chart: SequenceDiagram, opts: SequenceOptions, compact: bool)
     let layout = seq_columns(chart, opts, lane)?
     seq_rows(chart, mut layout, opts, lane, inside, compact)?
     let width = seq_positions(chart, mut layout, if compact { 1 } else { opts.spacing_x })
+    width = seq_frames(chart, mut layout, width, opts.padding)
     let height = layout.footer + layout.foot_height + (if chart.boxes.is_empty() { 0u64 } else { 2u64 })
     let view = diagram_view(DiagramBox { width, height }, chart.caption, opts.coordinates, chart.line)?
     SeqScene { layout: move layout, view }
