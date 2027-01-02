@@ -63,6 +63,14 @@ class RecordingTests(unittest.TestCase):
         self.assertEqual(error["code"], code, (args, error))
         self.assertTrue(error["message"])
 
+    def test_documented_example_reproduces_the_saved_grid_and_benchmark(self):
+        args = ("animate", "Glyphbolt", "--effect", "waves,beams", "--width", "9", "--height", "3",
+                "--text-anchor", "s", "--frames", "9", "--fps", "12", "--seed", "7", "--colour", "rgb")
+        self.assertEqual(self.ok(*args, "--record", self.path), b"")
+        self.assertEqual(self.path.read_bytes(), Path("examples/bolt.gbr").read_bytes())
+        self.assertEqual(self.ok("replay", self.path, "--colour", "rgb"), self.ok(*args))
+        self.assertEqual(self.ok("replay", self.path, "--no-colour"), Path("benchmarks/replay.txt").read_bytes())
+
     def test_save_once_and_replay_without_the_original_text_or_plugin(self):
         plugin = self.folder / "local.effect"
         plugin.write_bytes(Path("examples/arc.effect").read_bytes())
