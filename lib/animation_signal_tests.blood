@@ -1,0 +1,61 @@
+namespace glyphbolt
+
+test "animation print feeds the paper at a line break and respects empty rows" {
+    let movie = layout("ABC\n\nDEF", width: 3)?.animate_effect(.Print, 7, frames: 31)?
+    let early = movie.frame(12)?.grid
+    assert early.to_text(.Plain) == "\n\nAB_\n"
+    assert movie.position(1, 12)? == Point { x: 1, y: 2 }
+    let .Some(cursor) = early.cell(2, 2) else { assert false; return }
+    assert cursor.style.fg == .Rgb { r: 255, g: 212, b: 97 }
+    assert movie.position(1, 15)? == Point { x: 1, y: 0 }
+    assert movie.frame(15)?.grid.to_text(.Plain) == "ABC\n\n_\n"
+    assert movie.frame(24)?.grid.to_text(.Plain) == "ABC\n\nDE_\n"
+    assert movie.frame(28)?.grid.to_text(.Plain) == "ABC\n\nDEF\n"
+}
+
+test "animation unstable bounces at complete glyph positions and settles after the burst" {
+    let src = layout("A界é!\nBCD", width: 8, height: 5, text_anchor: .Centre, style: .{ bg: .Indexed(3) })?
+    let movie = src.animate_effect(.Unstable, 7, frames: 31)?
+    let burst = movie.frame(15)?.grid
+    assert burst.to_text(.Plain) == "\né 界  D\n*   B!\n      C\n\n"
+    assert movie.position(0, 15)? == Point { x: 0, y: 2 }
+    let .Some(tail) = burst.cell(3, 1) else { assert false; return }
+    assert tail.width == 2 && tail.text == "界" && tail.style.bg == .Indexed(3)
+    assert movie.frame(28)?.grid.to_text(.Truecolour) == src.to_text(.Truecolour)
+    for frame in 0u64..31 {
+        let p = movie.position(1, frame)?
+        assert p.x >= 0 && p.x <= 6 && p.y >= 0 && p.y < 5
+    }
+}
+
+test "animation vhstape moves the torn row and clips a wide glyph as one unit" {
+    let src = layout("ABCDEFGHI\nJKLMNOPQR\nSTUVWXYZ!", width: 9)?
+    let movie = src.animate_effect(.VhsTape, 7, frames: 31)?
+    assert movie.position(0, 1)? == Point { x: -2, y: 0 }
+    assert movie.position(0, 6)? == Point { x: 0, y: 0 }
+    assert movie.position(9, 6)? == Point { x: -1, y: 1 }
+    assert movie.frame(6)?.grid.to_text(.Plain) == "ABCDEFGHI\n.L=NOPQR\nSTUVWXYZ!\n"
+    assert movie.frame(24)?.grid.to_text(.Plain) == "ABCDEFGHI\nJKLMNOPQR\n-U-WX-Z-\n"
+    let row = layout("界ABCDEFGHI界", width: 13)?.animate_effect(.VhsTape, 7, frames: 31)?
+    assert row.frame(1)?.grid.to_text(.Plain) == "=BCDEFGHI界\n"
+    assert row.frame(15)?.grid.to_text(.Plain) == " 界ABCDEFGHI\n"
+}
+
+test "animation sampled motion leaves added sprites and replacement tracks alone" {
+    let src = layout("AB\nCD", width: 5, height: 3)?
+    for effect in [TextEffect.Print, .Unstable, .VhsTape] {
+        let movie = src.animate_effect(effect, std.u64.MAX, frames: MAX_ANIMATION_FRAMES)?
+        let before = movie.frame(333_333)?.grid
+        let id = movie.add(.{ at: .{ x: -1, y: 2 }, text: "!" })?
+        assert movie.position(id, 333_333)? == Point { x: -1, y: 2 }
+        assert movie.frame(333_333)?.grid.to_text(.Truecolour) == before.to_text(.Truecolour)
+        movie.track(id, .{ start: .Some(.{ x: 4, y: 2 }) })?
+        movie.track(0, .{ start: .Some(.{ x: 4, y: 0 }) })?
+        assert movie.position(0, 333_333)? == Point { x: 4, y: 0 }
+        assert movie.frame(0)?.grid.to_text(.Plain) == "    A\n\n    !\n"
+        movie.seek(333_333)?
+        let events: Vec<AnimationEvent> = []
+        let _ = movie.next_with { event => events.push(event) }
+        assert events.is_empty()
+    }
+}

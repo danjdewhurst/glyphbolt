@@ -67,6 +67,13 @@ priv fn accent_text(symbol: u8) -> str {
     text
 }
 
+priv fn draw_actor(mut row: Row, mut cursor: RowCursor, movie: Animation, ink: view FrameGlyph) {
+    let text = if ink.accent == 0 {
+        actor_text(movie.actors[ink.actor.to_u64()], ink.source.to_u64()).to_owned()
+    } else { accent_text(ink.accent) }
+    put_filtered(mut row, mut cursor, ink.x, text, ink.width.to_u64(), ink.style)
+}
+
 priv fn animation_grid(movie: Animation, frame: u64) -> Grid {
     let grid = Grid { columns: movie.columns, lines: movie.rows, left: movie.left, above: movie.above }
     if movie.actors.is_empty() { return move grid }
@@ -78,9 +85,14 @@ priv fn animation_grid(movie: Animation, frame: u64) -> Grid {
     let right = lights.right
     let top = lights.top
     let bottom = lights.bottom
+    // Projections can draw in the gaps. Otherwise, check the order and
+    // width of the visible glyphs after clipping and scene replacements.
+    let direct = lights.projection is .None
+    let last_row = 0u64
+    let next_column = 0u64
     for i in 0..movie.len() {
         let actor: view Actor = movie.actors[i]
-        let point = actor_position(actor, frame)
+        let point = if actor.lit { signal_position(movie, i, lights) } else { actor_position(actor, frame) }
         if point.x < 0 || point.y < 0 || point.x >= movie.columns.to_i64() || point.y >= movie.rows.to_i64() {
             continue
         }
@@ -94,7 +106,7 @@ priv fn animation_grid(movie: Animation, frame: u64) -> Grid {
         let y = point.y.to_u64()
         let ink = FrameGlyph { actor: i.to_u32(), source: source.to_u32(), x, y, width: width.to_u8(), style }
         if actor.lit && frame + 1 < movie.frame_count() && movie.lighting is .Some(field) {
-            if frame == 0 || !illuminate(mut ink, field, lights, movie.options) { continue }
+            if frame == 0 || !illuminate(mut ink, actor.sprite.at, field, lights, movie.options) { continue }
             if ink.accent != 0 && (width > 1 || animation_space(actor.sprite.text)) {
                 ink.accent = 0
                 if field.pattern is .SynthGrid {
@@ -108,9 +120,31 @@ priv fn animation_grid(movie: Animation, frame: u64) -> Grid {
         right = std.num.max(right, x + width)
         top = std.num.min(top, y)
         bottom = std.num.max(bottom, y + 1)
+        if direct {
+            direct = y > last_row || (y == last_row && x >= next_column)
+            last_row = y
+            next_column = x + width
+        }
         marks.push(ink)
     }
     if marks.is_empty() && lights.projection is .None { return move grid }
+    grid.top = top
+    grid.rows.reserve(bottom - top)
+    // Disjoint glyphs in reading order need no overlap map or scan
+    // through the empty columns between distant letters.
+    if direct {
+        let i = 0u64
+        for y in top..bottom {
+            let row = Row {}
+            let cursor = RowCursor {}
+            while i < marks.len() && marks[i].y == y {
+                draw_actor(mut row, mut cursor, movie, marks[i])
+                i += 1
+            }
+            grid.rows.push(move row)
+        }
+        return move grid
+    }
     let stride = right - left
     let empty = if lights.projection is .None { 0u32 } else { 2u32 }
     let slots = Vec.filled<u32>(stride * (bottom - top), empty)
@@ -132,8 +166,6 @@ priv fn animation_grid(movie: Animation, frame: u64) -> Grid {
             }
         }
     }
-    grid.top = top
-    grid.rows.reserve(bottom - top)
     for y in 0..bottom - top {
         let row = Row {}
         let cursor = RowCursor {}
@@ -146,11 +178,7 @@ priv fn animation_grid(movie: Animation, frame: u64) -> Grid {
                 }
                 continue
             }
-            let ink: view FrameGlyph = marks[mark.to_u64() - 3]
-            let text = if ink.accent == 0 {
-                actor_text(movie.actors[ink.actor.to_u64()], ink.source.to_u64()).to_owned()
-            } else { accent_text(ink.accent) }
-            put_filtered(mut row, mut cursor, ink.x, text, ink.width.to_u64(), ink.style)
+            draw_actor(mut row, mut cursor, movie, marks[mark.to_u64() - 3])
         }
         grid.rows.push(move row)
     }

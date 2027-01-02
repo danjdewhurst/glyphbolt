@@ -40,6 +40,31 @@ pub fn bench_animation_projections(mut b: std.perf.Bencher) -> u64 {
     bench_effect_sequence(mut b, [.Beams, .LaserEtch, .Spotlights, .SynthGrid], .Truecolour)
 }
 
+pub fn bench_animation_codes(mut b: std.perf.Bencher) -> u64 {
+    bench_effect_sequence(mut b, [.BinaryPath, .Decrypt, .ErrorCorrect, .Matrix], .Truecolour)
+}
+
+pub fn bench_animation_signal(mut b: std.perf.Bencher) -> u64 {
+    bench_effect_sequence(mut b, [.Print, .Unstable, .VhsTape], .Truecolour)
+}
+
+// Two glyphs can span a million cells. Include all the blank rows in
+// the encoded output and keep layout outside the timed loop.
+pub fn bench_animation_sparse(mut b: std.perf.Bencher) -> u64 {
+    let rows = std.text.repeat("\n", 255)
+    let space = std.text.repeat(" ", MAX_WIDTH - 1)
+    let grid = layout("X${rows}${space}Y", width: MAX_WIDTH) ?? return 0
+    let movie = grid.animate_effect(.Slide, 7, frames: 64) ?? return 0
+    let total = 0u64
+    while b.step() {
+        for i in 0..movie.frame_count() {
+            let frame = movie.frame(i) ?? return 0
+            total += frame.grid.to_text(.Plain).len().black_box()
+        }
+    }
+    total
+}
+
 // One measured iteration is a full second at 60 fps. Reuse the same
 // animation without retaining previous frames. Include RGB encoding.
 pub fn bench_animation_60_frames(mut b: std.perf.Bencher) -> u64 {

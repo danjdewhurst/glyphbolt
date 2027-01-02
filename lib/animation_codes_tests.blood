@@ -1,0 +1,51 @@
+namespace glyphbolt
+
+test "animation binarypath follows both turns and crosses gaps without adding sprites" {
+    let src = layout("A   E\nFGHIJ\nKLMNO", width: 5)?
+    let movie = src.animate_effect(.BinaryPath, 0, frames: 31)?
+    assert movie.len() == 12
+    assert movie.frame(6)?.grid.to_text(.Plain) == "A1101\n\n\n"
+    assert movie.frame(9)?.grid.to_text(.Plain) == "A   1\n  101\n\n"
+    assert movie.frame(15)?.grid.to_text(.Plain) == "A   E\n11HIJ\n01\n"
+    let reverse = src.animate_effect(.BinaryPath, 7, frames: 31)?
+    assert reverse.frame(6)?.grid.to_text(.Plain) == "1010E\n\n\n"
+    assert reverse.frame(24)?.grid.to_text(.Plain) == src.to_text(.Plain)
+}
+
+test "animation decrypt changes punctuation to digits then restores the text" {
+    let movie = layout("ABCDEFGHI", width: 9)?.animate_effect(.Decrypt, 7, frames: 31)?
+    assert movie.frame(3)?.grid.to_text(.Plain) == "</?>]F<=]\n"
+    assert movie.frame(15)?.grid.to_text(.Plain) == "A8CDEF8$8\n"
+    assert movie.frame(18)?.grid.to_text(.Plain) == "ABCDEFB55\n"
+    assert movie.frame(24)?.grid.to_text(.Plain) == "ABCDEFGHI\n"
+    let replay = movie.frame(3)?.grid
+    assert replay.to_text(.Plain) == "</?>]F<=]\n"
+}
+
+test "animation errorcorrect marks one fault per group and fixes them in reading order" {
+    let movie = layout("ABCDEFGHI", width: 9)?.animate_effect(.ErrorCorrect, 7, frames: 31)?
+    let red = movie.frame(3)?.grid
+    let green = movie.frame(12)?.grid
+    assert red.to_text(.Plain) == "?BC?EFG?I\n"
+    assert movie.frame(9)?.grid.to_text(.Plain) == "ABC!EFG?I\n"
+    assert green.to_text(.Plain) == "ABC+EFG?I\n"
+    let .Some(wrong) = red.cell(3, 0) else { assert false; return }
+    let .Some(checked) = green.cell(3, 0) else { assert false; return }
+    assert wrong.style.fg == .Rgb { r: 255, g: 72, b: 92 }
+    assert checked.style.fg != wrong.style.fg
+    assert movie.frame(24)?.grid.to_text(.Plain) == "ABCDEFGHI\n"
+}
+
+test "animation matrix streams letters through headroom and leaves them on the bottom row" {
+    let movie = layout("ABCDEF", width: 6, height: 5, text_anchor: .S)?.animate_effect(.Matrix, 7, frames: 31)?
+    let early = movie.frame(3)?.grid
+    assert early.to_text(.Plain) == "B\n7\n7\n\n\n"
+    let .Some(tip) = early.cell(0, 2) else { assert false; return }
+    let .Some(tail) = early.cell(0, 0) else { assert false; return }
+    assert tip.style.fg == .Rgb { r: 239, g: 255, b: 236 }
+    assert tail.style.fg != tip.style.fg
+    assert movie.frame(18)?.grid.to_text(.Plain) == "\n 4\n 0B  F\n 27F 8\nA9B2EF\n"
+    assert movie.frame(28)?.grid.to_text(.Plain) == "\n\n\n\nABCDEF\n"
+    let _ = movie.add(.{ at: .{ x: 0, y: 1 }, text: "!" })?
+    assert movie.frame(3)?.grid.to_text(.Plain) == "B\n!\n7\n\n\n"
+}

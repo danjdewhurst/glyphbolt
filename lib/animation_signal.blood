@@ -1,0 +1,118 @@
+namespace glyphbolt
+
+// Prepare the shared part of the motion once. Both position() and frame()
+// sample the same transform, including during a backward seek.
+@derive(Copy)
+priv enum SignalMotion {
+    Still,
+    Feed { tip: u64, rows: u64 },
+    Burst { seed: u64, tick: u64, power: u64, dx: u64, dy: u64 },
+    Tear { shift: i64 },
+}
+
+priv fn shake_text(mut sample: LightFrame, field: Lighting) {
+    // A short vibration grows into an outward burst and springs back.
+    let distance = ((sample.progress / 1000).to_i64() - 500).unsigned_abs()
+    let power = if distance < 250 { 1000 - distance * distance * 1000 / 62_500 } else { 0u64 }
+    let dx = std.num.min(9, field.span / 4 + 2)
+    let dy = std.num.min(4, field.rise / 2 + 1)
+    sample.motion = .Burst { seed: field.seed, tick: sample.progress / 30_000, power, dx, dy }
+}
+
+// Reflect at the last complete position, including on a one-cell canvas.
+priv fn bounce_cell(at: i64, edge: u64) -> i64 {
+    if edge == 0 { return 0 }
+    let phase = at.unsigned_abs() % (2 * edge)
+    std.num.min(phase, 2 * edge - phase).to_i64()
+}
+
+priv fn signal_position(movie: Animation, id: u64, sample: LightFrame) -> Point {
+    let actor: view Actor = movie.actors[id]
+    let home = actor.sprite.at
+    match sample.motion {
+        .Still => home,
+        .Feed { rows, .. } => .{ x: home.x, y: home.y + rows.to_i64() },
+        .Burst { seed, tick, power, dx, dy } => {
+            let ray = std.rand.splitmix_word(seed, id)
+            let shake = std.rand.splitmix_word(ray, tick)
+            let vx = (ray % (2 * dx + 1)).to_i64() - dx.to_i64()
+            let vy = ((ray >> 32) % (2 * dy + 1)).to_i64() - dy.to_i64()
+            let x = home.x + vx * power.to_i64() / 1000
+            let y = home.y + vy * power.to_i64() / 1000
+            if shake & 1 == 0 { x += ((shake >> 8) % 3).to_i64() - 1 }
+            if shake & 6 == 0 { y += ((shake >> 16) % 3).to_i64() - 1 }
+            .{ x: bounce_cell(x, movie.columns - actor.width.to_u64()), y: bounce_cell(y, movie.rows - 1) }
+        },
+        .Tear(shift) => {
+            if home.y.to_u64() < sample.top || home.y.to_u64() >= sample.bottom { return home }
+            .{ x: home.x + shift, y: home.y }
+        },
+    }
+}
+
+// Two tracking faults roll down the picture. On one line the static
+// travels along the text instead, with a smaller sideways displacement.
+priv fn tape_band(mut sample: LightFrame, field: Lighting) {
+    let single = field.rise == 0
+    let length = if single { field.span + 1 } else { field.rise + 1 }
+    // Let a lone character show between short bursts of static.
+    if single && length == 1 && sample.progress / 75_000 % 2 == 1 { return }
+    let band = std.num.clamp((length + 5) / 6, 1, if single { 32 } else { 4 })
+    let start = sample.progress % 450_000 * (length - band + 1) / 450_000
+    let noise = std.rand.splitmix_word(field.seed, sample.progress / 37_500)
+    let reach = std.num.min((field.span + 1) / 4, if single { 2 } else { 6 })
+    let dx = if reach == 0 { 0i64 } else { (1 + (noise >> 8) % reach).to_i64() }
+    sample.motion = .Tear(if noise & 1 == 0 { dx } else { -dx })
+    sample.projection = .Tape(noise)
+    sample.left = field.left + if single { start } else { 0 }
+    sample.right = if single { sample.left + band } else { field.left + field.span + 1 }
+    sample.top = field.top + if single { 0 } else { start }
+    sample.bottom = sample.top + if single { 1 } else { band }
+}
+
+priv fn tape_noise(sample: LightFrame, noise: u64, col: u64, line: u64) -> Option<LightStroke> {
+    let fuzz = std.rand.splitmix_word(noise, line * MAX_WIDTH + col)
+    if col != sample.left && fuzz % 5 >= 2 { return .None }
+    let symbol = ".-=~".byte((fuzz >> 8) % 4)
+    let fg = if fuzz & 1 == 0 { Colour.Rgb { r: 198, g: 255, b: 244 } }
+             else { Colour.Rgb { r: 255, g: 201, b: 241 } }
+    .Some(.{ symbol, fg })
+}
+
+priv fn signal_ink(mut ink: FrameGlyph, sample: LightFrame, original: u32) -> bool {
+    let index = ink.actor.to_u64()
+    match sample.motion {
+        .Still => {},
+        .Feed { tip, .. } => {
+            // The current row sits on the platen. A warm underscore is
+            // the next position to print, even before the first letter.
+            if index > tip { return false }
+            if index == tip { ink.accent = '_' }
+            if tip - index < 5 {
+                ink.style.fg = blend_rgb(0xffd461, original, (tip - index).to_i64(), 5)
+            }
+        },
+        .Burst { seed, tick, power, .. } => {
+            let pulse = std.rand.splitmix_word(seed, index * 32 + tick)
+            if power > 0 && (pulse % 9 == 0 || (index == 0 && power > 900)) {
+                ink.accent = '*'
+                ink.style.fg = .Rgb { r: 255, g: 245, b: 202 }
+            } else {
+                let glow = if pulse & 1 == 0 { 0xff4831u32 } else { 0xffa629u32 }
+                ink.style.fg = blend_rgb(original, glow, 235 + power.to_i64() * 3 / 4, 1000)
+            }
+        },
+        .Tear(_) => {
+            if light_stroke(sample, ink.x, ink.y) is .Some(stroke) {
+                ink.accent = stroke.symbol
+                ink.style.fg = stroke.fg
+            } else {
+                let cyan = (ink.y + sample.progress / 150_000) % 2 == 0
+                let tint = if cyan { 0x22e7ffu32 } else { 0xff357bu32 }
+                let strength = if ink.y >= sample.top && ink.y < sample.bottom { 4i64 } else { 1i64 }
+                ink.style.fg = blend_rgb(original, tint, strength, 5)
+            }
+        },
+    }
+    true
+}

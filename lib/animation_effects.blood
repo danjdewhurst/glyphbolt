@@ -4,12 +4,14 @@ namespace glyphbolt
 pub enum TextEffect {
     Wipe, Slide, Expand, MiddleOut, Scattered, Rain, Pour, RandomSequence,
     ColorShift, Highlight, Sweep, Waves, Beams, LaserEtch, Spotlights, SynthGrid,
+    BinaryPath, Decrypt, ErrorCorrect, Matrix, Print, Unstable, VhsTape,
 }
 
 /// Catalogue order also fixes the order of candidates for seeded selection.
-pub const TEXT_EFFECTS: [TextEffect; 16] = [
+pub const TEXT_EFFECTS: [TextEffect; 23] = [
     .Wipe, .Slide, .Expand, .MiddleOut, .Scattered, .Rain, .Pour, .RandomSequence,
     .ColorShift, .Highlight, .Sweep, .Waves, .Beams, .LaserEtch, .Spotlights, .SynthGrid,
+    .BinaryPath, .Decrypt, .ErrorCorrect, .Matrix, .Print, .Unstable, .VhsTape,
 ]
 
 pub fn TextEffect.name(effect: TextEffect) -> str {
@@ -18,6 +20,8 @@ pub fn TextEffect.name(effect: TextEffect) -> str {
         .Scattered => "scattered", .Rain => "rain", .Pour => "pour", .RandomSequence => "randomsequence",
         .ColorShift => "colorshift", .Highlight => "highlight", .Sweep => "sweep", .Waves => "waves",
         .Beams => "beams", .LaserEtch => "laseretch", .Spotlights => "spotlights", .SynthGrid => "synthgrid",
+        .BinaryPath => "binarypath", .Decrypt => "decrypt", .ErrorCorrect => "errorcorrect", .Matrix => "matrix",
+        .Print => "print", .Unstable => "unstable", .VhsTape => "vhstape",
     }
 }
 
@@ -267,5 +271,12 @@ priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fai
         .LaserEtch => light_text(mut movie, .LaserEtch(movie.len()), seed)?,
         .Spotlights => light_text(mut movie, .Spotlights, seed)?,
         .SynthGrid => light_text(mut movie, .SynthGrid, seed)?,
+        .BinaryPath => light_text(mut movie, .BinaryPath, seed)?,
+        .Decrypt => light_text(mut movie, .Decrypt, seed)?,
+        .ErrorCorrect => light_text(mut movie, .ErrorCorrect(movie.len()), seed)?,
+        .Matrix => light_text(mut movie, .Matrix, seed)?,
+        .Print => light_text(mut movie, .Print(movie.len()), seed)?,
+        .Unstable => light_text(mut movie, .Unstable, seed)?,
+        .VhsTape => light_text(mut movie, .VhsTape, seed)?,
     }
 }
