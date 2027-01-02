@@ -105,7 +105,7 @@ priv fn read_input(req: Request, control: [u8]) -> str needs { std.sys.Fs, std.s
 }
 
 priv fn run(args: Vec<str>, json: bool) -> u8
-    needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
+    needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
     fails { Usage } {
     let req = parse(args)?
     if !req.playback.plugin_file.is_empty() {
@@ -168,7 +168,7 @@ priv fn run(args: Vec<str>, json: bool) -> u8
 }
 
 priv fn render_request(req: Request, json: bool) -> u8
-    needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
+    needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
     fails { Usage, FontFailure, std.sys.IoError, glyphbolt.RenderError, glyphbolt.DrawError, glyphbolt.DiagramError } {
     let playing = req.command is .Animate | .Simulate || req.motion.play || req.motion.watch ||
                   req.motion.slides_ms > 0 ||
@@ -313,7 +313,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
     let json = wants_json(args)
     try {
         if malformed { fail Usage { message: "Expected UTF-8 arguments." } }
-        provide { std.os.Libc, std.os.ExitCleanup } { run(args, json)? }
+        provide { std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks } { run(args, json)? }
     } catch {
         Usage { message } => {
             let detail = if message.contains("--help") { message } else { "$message See glyphbolt --help." }

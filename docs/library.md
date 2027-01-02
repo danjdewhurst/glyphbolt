@@ -72,6 +72,8 @@ let words = pixels.to_grid(width: 72, symbols: .Repeat("Glyphbolt"), threshold: 
 
 For animated input, [open an animation](image-animation.md) and use `select` or `next` to borrow a composited frame. For repeated renders prepare an `ImageRenderer` once to reuse the validated ramp. Pass a `PixelView` to `renderer.render`. Use `image.pixels()` to borrow the pixels of a `PixelImage`.
 
+Use `renderer.render_parallel(frame.pixels, 4)?` or `sheet.add_parallel(pixels, 4, "first")?` to request up to four [row workers](images.md#image-threads). Both take `std.tasks.Tasks` from the caller. Provide `std.tasks.PoolTasks` in a host with the scheduler capability. Values above eight use at most eight workers. Zero and one use the serial path. The ordinary `render` and `add` methods need no scheduler.
+
 For [preview quality](images.md#preview-quality), set `ImageOptions.effort` to `.Fast` or `.Balanced`. The defaults are `.Exact` and `preprocess: false`.
 
 To [position an image](images.md#image-viewport) after sampling, set `viewport_width`, `viewport_height` and `canvas_anchor` on `ImageOptions`. These fields position a sheet as one unit. Set `width` and `height` separately to control sampling. `grid.width()` and `grid.height()` describe the canvas. `grid.display_size()`, `renderer.size` and `sheet.slide_size()` include leading space.

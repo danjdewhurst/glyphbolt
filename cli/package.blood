@@ -2,6 +2,6 @@ Package {
     name: "cli"
     entry: "cli.main"
     deps: [Dep { name: "glyphbolt", caps: [] }]
-    caps: [.Stdio, .Env, .Fs, .Clock]
+    caps: [.Stdio, .Env, .Fs, .Clock, .Scheduler]
     ffi: Ffi {}
 }

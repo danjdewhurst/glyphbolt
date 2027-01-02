@@ -101,6 +101,24 @@ pub fn ImageSheet.decode(mut sheet: ImageSheet, data: [u8], auto_orient: bool = 
 /// Paths and labels are limited to 4096 bytes each. No path is opened here.
 pub fn ImageSheet.add(mut sheet: ImageSheet, src: view PixelImage, label: str = "", link_path: str = "")
     fails { ImageRenderError } {
+    sheet.add_with(src, label, link_path) { opts, shape, ramp =>
+        render_image_grid(src.pixels(), opts, shape, ramp)
+    }?
+}
+
+/// Render independent row bands with the caller's scheduler.
+pub fn ImageSheet.add_parallel(mut sheet: ImageSheet, src: view PixelImage, threads: u64,
+                               label: str = "", link_path: str = "")
+    needs { std.tasks.Tasks } fails { ImageRenderError } {
+    sheet.add_with(src, label, link_path) { opts, shape, ramp =>
+        parallel_image(src.pixels(), opts, shape, ramp, threads)
+    }?
+}
+
+@inline
+priv fn ImageSheet.add_with(mut sheet: ImageSheet, src: view PixelImage, label: str, link_path: str,
+                           render: |ImageOptions, ImageShape, [str]| -> Grid)
+    fails { ImageRenderError } {
     if sheet.tiles.len() >= sheet.count || label.len() > MAX_IMAGE_PATH || link_path.len() > MAX_IMAGE_PATH {
         fail .Limit
     }
@@ -118,7 +136,7 @@ pub fn ImageSheet.add(mut sheet: ImageSheet, src: view PixelImage, label: str = 
         for h in sheet.heights { tallest = std.num.max(tallest, h) }
     }
     check_sheet_size(sheet.renderer.options, sheet.layout, sheet.columns, width, height, tallest)?
-    let grid = render_image_grid(src.pixels(), sheet.renderer.options, shape, sheet.renderer.ramp.view_of())
+    let grid = render(sheet.renderer.options, shape, sheet.renderer.ramp.view_of())
     if sheet.layout.frame {
         grid = grid.filtered([.Border(sheet.layout.ascii)]) ?? fail .Limit
     }

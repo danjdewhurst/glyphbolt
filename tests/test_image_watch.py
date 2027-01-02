@@ -27,6 +27,13 @@ class WatchImages(ImageCommands, unittest.TestCase):
                 self.assertEqual(self.render("--watch", "--frames", "1", *flags, "--input", path),
                                  self.render(path, *flags))
 
+    def test_large_first_frame_with_two_workers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "bands.pgm"
+            path.write_bytes(b"P5\n512 512\n255\n" + bytes(range(256)) * 1024)
+            args = (path, "--width", "63", "--ascii", "--no-colour")
+            self.assertEqual(self.render(*args, "--watch", "--frames", "1", "--threads", "2"), self.render(*args))
+
     def test_bounded_even_when_unchanged(self):
         start = time.monotonic()
         p = run("./gbolt", "image", RIDGE, "--watch", "--duration-ms", "315", "--frames", "3", *FIXED)

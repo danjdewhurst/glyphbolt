@@ -49,7 +49,7 @@ priv fn decode_input_image(path: str, data: [u8], auto_orient: bool, mut sheet: 
 
 priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
                       raster: Option<glyphbolt.RasterFont>, json: bool) -> u8
-    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
+    needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
     fails { Usage, FontFailure, std.sys.IoError } {
     if req.formats {
         return stdout("bmp\ndds\nexr\nfarbfeld\ngif\nhdr\nico\njpeg\npgm\npng\nppm\nqoi\nsvg\ntga\ntiff\nwebp\nxwd\n", json)
@@ -166,7 +166,7 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
         }
         let label = if req.batch.layout.labels { std.path.file_name(path) ?? "stdin" } else { "" }
         let link = if links { image_link(path) } else { "" }
-        sheet.add(src, label, link) catch { e => {
+        sheet.add_parallel(src, req.threads, label, link) catch { e => {
             report(json, "image_layout", e.message(), index)
             return 2
         } }
@@ -370,6 +370,9 @@ Shape matching (these options select --symbols match):
   --brightness N      Add -255 to 255 after contrast (default 0).
   --contrast N        Scale contrast around mid-grey (0-400%, default 100).
   --auto-contrast     Stretch visible tones from the 1st to 99th percentile.
+  --threads N         Limit row workers for large images (1-8, default 1).
+                      A second worker needs 262144 pixels or samples.
+                      Decoding, outlines and diffusion stay serial.
   --preprocess on|off Stretch tones and boost RGB saturation (default off).
   --effort MODE       Exact area sampling (exact, default), up to 4 x 4
                       points (balanced) or one centre point (fast) when

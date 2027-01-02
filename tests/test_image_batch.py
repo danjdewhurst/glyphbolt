@@ -48,6 +48,13 @@ class ImageBatchCLI(ImageCommands, unittest.TestCase):
         path.write_bytes(data)
         return path
 
+    def test_parallel_tiles_share_the_same_layout_and_slide_order(self):
+        large = self.make("bars", b"P5\n512 512\n255\n" + bytes(range(256)) * 1024)
+        args = (large, self.grey, large, "--width", "53", "--height", "16", "--frame", "--labels",
+                "--ramp", " .:#@", "--colour", "256", "--palette", "green")
+        for flags in (("--grid", "2"), ("--slideshow-ms", "10")):
+            self.assertEqual(self.render(*args, *flags), self.render("--threads", "2", *args, *flags))
+
     def test_operands_and_lists_match_independent_renders(self):
         args = ("--width", "3", "--height", "1", "--stretch")
         paths = [self.grey, self.white, self.clear, self.grey]

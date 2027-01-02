@@ -125,6 +125,15 @@ with identical PNG files. The second PNG workload uses the same input and
 dimensions with `--auto-contrast --ramp ' @' --dither diffusion` and checks
 the [two-symbol result](diffusion.txt). Both workloads are informational.
 
+For a separate [row worker comparison](threads.py), run
+`python3 -B benchmarks/threads.py` after building the release CLI.
+The script compares limits of 1, 2, 4 and 8 on a 2048 × 2048 generated PGM.
+It verifies 128 × 64 plain ASCII cells against the stripe pattern on every
+launch. It alternates the order, warms up twice, then measures 31 runs
+per limit with the same time and peak RSS method as the CLI comparison.
+The Blood task pool can use fewer workers. Record CPU availability and
+`BLOOD_THREADS` when comparing runs.
+
 The [preview workload](preview.txt) samples the ridge at 24 columns with
 `--effort balanced --preprocess on --ascii --no-colour`. It measures both options together.
 A base revision without the fixture has no time for this workload.
