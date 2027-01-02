@@ -1,0 +1,27 @@
+namespace cli
+
+test "drawing playback carries a late frame across refresh and loop boundaries without drift" {
+    provide { std.sys.Clock.Test, std.os.Libc } {
+        let timer = std.time.Timer.start()
+        let script = "text 0 0 e A\nrefresh 19\ntext 1 0 e B\nrefresh 31"
+        let opts = glyphbolt.DrawOptions { loops: 3, frames: 5 }
+        let seq = glyphbolt.animate_drawing(script, opts) { _ => }?
+        let deadlines = [19u64, 50, 69, 100, 119]
+        for i in 0..seq.frame_count() {
+            let .Some(frame) = seq.frame(i) else { assert false; return }
+            std.sys.Clock.Test.advance(std.time.millis(if i == 1 { 40 } else { 1 }))
+            let before = std.sys.Clock.Test.reading()
+            assert wait_until(timer, frame.time_us + frame.duration_us).is_none()
+            assert std.sys.Clock.Test.reading() == std.num.max(before, deadlines[i] * 1_000_000)
+        }
+        assert std.sys.Clock.Test.reading() == 119_000_000
+        let steps = glyphbolt.animate_drawing(script, glyphbolt.DrawOptions { timing: .Step(13) }) { _ => }?
+        let restart = std.time.Timer.start()
+        for i in 0..steps.frame_count() {
+            let .Some(frame) = steps.frame(i) else { assert false; return }
+            assert wait_until(restart, frame.time_us + frame.duration_us).is_none()
+            assert std.sys.Clock.Test.reading() == 119_000_000 + (i + 1) * 13_000_000
+        }
+        assert std.sys.Clock.Test.reading() == 145_000_000
+    }
+}

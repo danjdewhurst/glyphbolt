@@ -23,6 +23,8 @@ Run `glyphbolt` or `gbolt` with no arguments or `--version` to print the build d
 
 Use [diagram](diagrams.md) to render local Mermaid flowcharts, sequences and entity relationships. It reports source lines on syntax errors. A width warning is a successful render. With `--json-errors` the warning includes `code` (`diagram_width`), `actual`, `target` and `message`.
 
+For [timed drawings](drawing.md#timed-drawing), use `draw --play` to show explicit refreshes or `draw --step-ms 150` to show each drawing operation. `--loops` sets a finite pass count and `--frames` caps the whole run. The script runs once before any artwork appears. An `invalid_drawing` error includes the one-based source `line`.
+
 For [text animation](animation.md), use `gbolt animate --help`. Run `gbolt animate --list-effects` for one effect name per line. Use `--effect slide,rain --frames 30 --loops 2` for two passes of 60 frames each. For [animated images and slides](images.md#playback-and-snapshots), use `gbolt image --help`. Pipes get a finite stream of frames. Use `--snapshot` for one frame and `--output` to save it. Continuous playback, alternate screen and timed holds require an ANSI terminal.
 
 Errors go to stderr. Add `--json-errors` for one object with a stable `code` and a human-readable `message`. Errors for one member of an [image batch](images.md#image-batches-and-layout) also include its one-based `image` number. For example, `./gbolt --json-errors --unknown` leaves stdout empty and exits with 2.

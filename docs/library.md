@@ -28,6 +28,26 @@ let _ = drawing.execute("text 2 1 e Hello")?
 assert drawing.grid(true)?.to_text(.Plain) == "+-------+\n| Hello |\n+-------+\n"
 ```
 
+## Timed drawings
+
+Use [`animate_drawing`](../lib/drawing_sequence.blood) to prepare a [drawing script](drawing.md#timed-drawing) without a terminal or clock. The callback receives each inspection record once in source order. A `DrawError` carries its one-based `line`, `kind` and safe `message()`.
+
+```blood
+let script = "text 0 0 e A\nrefresh 250\ntext 1 0 e B\nrefresh 500"
+let opts = glyphbolt.DrawOptions { loops: 2, frames: 3 }
+let seq = glyphbolt.animate_drawing(script, opts) { _ => }?
+assert seq.frame_count() == 3 && seq.bounds().width == 2
+assert seq.frame(1) is .Some(b) && b.text == "AB\n" && b.duration_us == 500_000
+assert seq.frame(2) is .Some(a) && a.text == "A\n" && a.time_us == 750_000
+assert seq.frame(3).is_none()
+```
+
+`DrawOptions` defaults to `timing: .Refresh`, one pass, Unicode and plain output. Set `timing: .Step(150)` for a 150 ms delay per operation. Set `ascii: true` or `colour: .Truecolour` before preparing frames. A zero `frames` field means all frames within the playback limits.
+
+`DrawingSequence` stores at most one encoded pass. Each `DrawingFrame` has a zero-based `index`, source `line`, absolute start `time_us`, `duration_us` and newline-terminated `text` borrowed from the sequence. Use `text.to_owned()` to keep it longer. For a still export, use `snapshot_drawing(script, opts, index) { _ => }?`. It validates the complete script and replays the selected prefix into one grid on the common bounds. An out-of-range index returns `None`. For live input, call `Drawing.execute_event` to distinguish `Skip`, `Pen`, `Paint`, `Inspect` and `Refresh` as each line runs.
+
+## Image conversion
+
 Decode image bytes with [`decode_image`](../lib/image_decode.blood) or use `decode_tga` for a known footerless TGA. Use `decode_image(bytes, false)` to ignore JPEG orientation. Pass [static SVG](images.md#static-svg) as UTF-8 bytes to rasterise it at the document size. For small icons, call `decode_image(bytes, true, 160)` to request at least 160 pixels on the longer side within the work limits. You can also supply a `PixelImage` with width and height in pixels and a row-major vector of straight RGBA8 bytes. The [sampler](../lib/image_grid.blood) checks the buffer before use and returns a grid. The library defaults to 80 columns, an ASCII ramp and no colour. Set the palette before generating a coloured grid.
 
 ```blood

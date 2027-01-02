@@ -35,16 +35,18 @@ at 0,0. Signed coordinates grow right and down. The canvas expands as needed.
                               or #RRGGBB). Both start at default.
   cell X Y / bounds           Write one JSON inspection record to stderr.
   clear                       Reset artwork and colours. Keep work limits.
+  refresh [MS]                In --play, show the canvas for 1..60000 ms
+                              (default 100). Ignored in other modes.
 
 TEXT, BRUSH and TILE use the rest of the line. A JSON string preserves edge
 spaces. Use \\n in a quoted tile for a new row. Tiles need equal row widths.
 Brushes and tiles use single-column glyphs. Omit BRUSH for automatic lines.
 
   --repl           Read stdin live. Use show to print and quit to exit.
-                   Print pending changes on quit or EOF. No file options.
+                   Show pending art on quit or EOF. No files or playback.
   --input FILE     Read a regular script file instead of stdin.
 ${export_help()}
-  --output FILE    Save the final artwork instead of printing it.
+  --output FILE    Save the final artwork or one playback --snapshot.
   --overwrite      Allow replacing a different regular output file.
   --ascii          Use ASCII line art and replace other Unicode with ?.
   --colour MODE    auto (plain when redirected), none, 16, 256 or rgb.
@@ -52,14 +54,33 @@ ${export_help()}
   --json-errors    Write code and message to stderr, plus line for scripts.
   -h, --help       Print this help.
 
+Script playback (choose one mode, omit both for a single final drawing):
+  --play           Show each refresh, then any pending drawing for 100 ms.
+  --step-ms N      Show each canvas operation for 1..60000 ms. Skip pen
+                   changes, inspections, comments and refresh instructions.
+  --loops N        Play N passes, 1..1000000 (default 1).
+  --frames N       Cap the whole run at N frames, 1..1000000 (default all).
+  --snapshot N     Print one frame of the run, counting from zero.
+  --no-newline     Omit the final newline from inline or redirected output.
+  --alternate-screen  Restore the previous screen on exit (default inline).
+  --hold-ms N      Extra time on the final frame, 0..60000 ms (default 0).
+
+Every frame uses the same bounds. The script runs once before playback.
+Pipes and dumb terminals get unpaced frames. --alternate-screen and --hold-ms
+require an ANSI terminal and cannot be used with --snapshot.
+
 Limits: 1 MiB, 65536 lines, 4096 columns, 16384 rows and 1048576 cells.
-Drawing allows 8388608 work units. REPL output allows 8388608 cells and 64 MiB.
+Drawing allows 8388608 work units. Limit playback to 1000000 frames.
+REPL and playback each allow 8388608 cells and 64 MiB across all frames.
 Exit: 0 success or closed pipe, 1 I/O error, 2 usage, input or drawing error.
 
 Examples:
   printf 'rect 0 0 9 3\\ntext 2 1 e Hello\\n' | gbolt draw
+  printf 'text 0 0 e A\\nrefresh\\ntext 1 0 e B\\n' | gbolt draw --play --loops 2
   glyphbolt draw --input examples/bolt.draw --ascii
   gbolt draw --input examples/bolt.draw --format svg --output bolt.svg
+  gbolt draw --play --loops 3 --input examples/radio.draw
+  gbolt draw --step-ms 150 --input examples/bolt.draw
   gbolt draw --repl
 "
     }
@@ -181,7 +202,7 @@ $examples
   animate [TEXT]       Play a text effect. Use animate --list-effects for names.
   banner [TEXT]        Render a built-in or external font.
   diagram [SOURCE]     Render a Mermaid flowchart, sequence or ER diagram.
-  draw [SCRIPT]        Draw on a canvas from a script or use --repl.
+  draw [SCRIPT]        Draw on a canvas, play timed steps or use --repl.
   fonts ACTION         List, inspect, preview, validate or install fonts.
   image [FILE ...]     Convert images, play animations or arrange a grid.
   text [TEXT]          Wrap and position Unicode or ASCII text.
@@ -209,7 +230,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
     let banner = "$flags --font --font-entry --direction --horizontal --vertical --show-hardblank"
     let actions = "list inspect preview validate install"
     let diagrams = "--format --raster-font --raster-bg --direction --spacing-x --spacing-y --padding --coordinates --width --ignore-terminal --ascii --colour --no-colour --input --output --overwrite --json-errors --help"
-    let drawing = "--format --raster-font --raster-bg --repl --input --output --overwrite --ascii --colour --no-colour --json-errors --help"
+    let drawing = "--format --raster-font --raster-bg --repl --input --output --overwrite --ascii --colour --no-colour --play --step-ms --loops --frames --snapshot --no-newline --alternate-screen --hold-ms --json-errors --help"
     let images = "--format --raster-font --raster-bg --formats --play --fps --frames --speed --loops --snapshot --slideshow-ms --alternate-screen --continuous --hold-ms --no-newline --no-orient --files-from --null --grid --margin --centre-x --centre-y --frame --labels --links --input --output --overwrite --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --repeat --classes --exclude --font --font-entry --glyphs --fill --palette --cell-colour --fg --quantise --threshold --alpha-threshold --matte --brightness --contrast --auto-contrast --dither --grain --intensity --seed --outline --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
     let commands = "text banner diagram draw fonts image animate completions --help --export-formats --version --json-errors"
     let symbols = "ascii dense blocks half braille sextants octants match"
@@ -253,7 +274,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
             fi
             words='$classes' ;;
         --gradient-direction) words='horizontal vertical diagonal reverse-diagonal' ;;
-        --frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
+        --frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--step-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
         --raster-bg) words='transparent' ;;
         --format) words='$EXPORT_NAMES' ;;
         --filter) words='$filters' ;;
@@ -316,7 +337,7 @@ _glyphbolt() {
                 elif [[ $$words[CURRENT-1] == --effect ]]; then choices=($effects random); fi
             else choices=($classes); fi ;;
         --gradient-direction) choices=(horizontal vertical diagonal reverse-diagonal) ;;
-        --frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
+        --frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--step-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
         --raster-bg) choices=(transparent) ;;
         --format) choices=($EXPORT_NAMES) ;;
         --filter) choices=($filters) ;;

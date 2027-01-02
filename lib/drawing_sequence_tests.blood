@@ -1,0 +1,135 @@
+namespace glyphbolt
+
+priv fn draw_movie(script: str, opts: DrawOptions = DrawOptions {}) -> DrawingSequence fails { DrawError } {
+    animate_drawing(script, opts) { _ => }?
+}
+
+test "drawing refresh validates delays even for still images and never changes ink" {
+    let d = Drawing.new()
+    assert d.execute_event(" # note")? is .Skip
+    assert d.execute_event("fg red")? is .Pen
+    assert d.execute_event("text 0 0 e A")? is .Paint
+    assert d.execute_event("  refresh\t")? is .Refresh(100)
+    assert d.execute_event("refresh 60000")? is .Refresh(60_000)
+    assert d.execute("refresh 1")? is .None
+    for bad in ["1.5", "1_0", "0xff", "9223372036854775808"] {
+        assert (try d.execute("refresh $bad")) is .Err(e) && e.kind == .Number
+    }
+    for bad in ["0", "-1", "60001"] {
+        assert (try d.execute("refresh $bad")) is .Err(e) && e.kind == .Syntax
+    }
+    assert (try d.execute("refresh 1 2")) is .Err(e) && e.kind == .Syntax
+    assert (try d.execute("refresh 1\x1b")) is .Err(e) && e.kind == .Control
+    assert d.grid(false)?.to_text(.Plain) == "A\n"
+}
+
+test "drawing refresh keeps absolute deadlines across passes and a partial final pass" {
+    let script = "text 0 0 e A\r\nrefresh 17\r\nrefresh\ntext 1 0 e B\nfg blue\n# end"
+    let movie = draw_movie(script, loops: 3, frames: 7)?
+    assert movie.frame_count() == 7 && movie.pictures.len() == 3
+    let ends = [17u64, 117, 217, 234, 334, 434, 451]
+    let lines = [2u64, 3, 4]
+    let clock = 0u64
+    for i in 0..movie.frame_count() {
+        let .Some(frame) = movie.frame(i) else { assert false; return }
+        assert frame.index == i && frame.line == lines[i % 3]
+        assert frame.time_us == clock
+        clock += frame.duration_us
+        assert clock == ends[i] * 1000
+        assert frame.text == (if i % 3 == 2 { "AB\n" } else { "A\n" })
+    }
+    assert movie.frame(7).is_none() && movie.frame(std.u64.MAX).is_none()
+    assert movie.frame(0) is .Some(first) && first.time_us == 0 && first.text == "A\n"
+    let single = draw_movie("text 0 0 e A\nrefresh 1\nbg red\n# end", frames: 9)?
+    assert single.frame_count() == 1
+    assert single.frame(0) is .Some(f) && f.duration_us == 1000 && f.line == 2
+}
+
+test "drawing steps include growth background and clear but skip pen refresh and inspection" {
+    let script = "grow 0 0 4 3\nbackground .\nfg red\ntext 1 1 e Hi\nrefresh 200\ncell 1 1\nclear\nbg blue\nbounds"
+    let reports: Vec<str> = []
+    let opts = DrawOptions { timing: .Step(23), loops: 2 }
+    let seq = animate_drawing(script, opts) { info => reports.push(info.to_owned()) }?
+    assert reports.len() == 2
+    assert reports[0] == "{\"type\":\"cell\",\"x\":1,\"y\":1,\"text\":\"H\",\"width\":1}"
+    assert reports[1] == "{\"type\":\"bounds\",\"x\":0,\"y\":0,\"width\":1,\"height\":1}"
+    let expected = ["\n\n\n", "....\n....\n....\n", "....\n.Hi.\n....\n", "\n\n\n"]
+    let lines = [1u64, 2, 4, 7]
+    assert seq.frame_count() == 8
+    for i in 0..seq.frame_count() {
+        let .Some(frame) = seq.frame(i) else { assert false; return }
+        assert frame.time_us == i * 23_000 && frame.duration_us == 23_000
+        assert frame.line == lines[i % 4] && frame.text == expected[i % 4]
+    }
+    let blank = draw_movie("fg red\n# no marks\nrefresh", timing: .Step(21))?
+    assert blank.frame_count() == 1
+    assert blank.frame(0) is .Some(f) && f.text == "\n" && f.duration_us == 21_000
+}
+
+test "drawing playback fixes the origin across signed growth and clear without extending tiles" {
+    let script = "background .\nrefresh\ntext -2 -1 e 界\nrefresh\nclear\ntext 2 1 e X"
+    let movie = draw_movie(script)?
+    assert movie.bounds() == Rect { x: -2, y: -1, width: 5, height: 3 }
+    assert movie.frame_count() == 3
+    assert movie.frame(2) is .Some(c) && c.text == "\n\n    X\n"
+    assert movie.frame(0) is .Some(a) && a.text == "\n  .\n\n"
+    assert movie.frame(1) is .Some(b) && b.text == "界.\n...\n\n"
+    let capped = draw_movie(script, frames: 1)?
+    assert capped.frame_count() == 1 && capped.bounds() == movie.bounds()
+    assert capped.frame(0) is .Some(a) && a.text == "\n  .\n\n"
+    let ascii = draw_movie(script, ascii: true)?
+    assert ascii.frame(1) is .Some(b) && b.text == "??.\n...\n\n"
+    let painted = draw_movie("fg red\ntext 0 0 e X\nrefresh\ntext -1 0 e Y", colour: .Truecolour)?
+    assert painted.frame(0) is .Some(a) && a.text == " \x1b[31mX\x1b[0m\n"
+}
+
+test "drawing playback validates the entire script and stops inspecting on the first failure" {
+    let inspected = 0u64
+    let script = "refresh\ncell 0 0\ntext 0 0 e ok\nrefresh\nfill 5 0 #\nbounds\nunknown"
+    let result = try animate_drawing(script, DrawOptions { frames: 1, loops: 12 }) { _ => inspected += 1 }
+    assert result is .Err(e) && e.kind == .Outside && e.line == 5
+    assert inspected == 1
+    let wide = "text -4095 0 e A\nrefresh\nclear\ntext 1 0 e B\nrefresh"
+    assert (try draw_movie(wide)) is .Err(e) && e.kind == .Bounds && e.line == 5
+    assert (try draw_movie(wide, frames: 1)) is .Err(e) && e.kind == .Bounds && e.line == 5
+    assert (try draw_movie("text 0 0 e X\nrefresh -1", timing: .Step(3))) is .Err(e) && e.line == 2
+}
+
+test "drawing playback bounds clocks padded cells and repeated encoded bytes" {
+    for ms in [0u64, 60_001, std.u64.MAX] {
+        assert (try draw_movie("clear", timing: .Step(ms))) is .Err(e) && e.kind == .Syntax
+    }
+    for loops in [0u64, 1_000_001, std.u64.MAX] {
+        assert (try draw_movie("clear", loops: loops)) is .Err(e) && e.kind == .Limit
+    }
+    assert (try draw_movie("clear", frames: std.u64.MAX)) is .Err(e) && e.kind == .Limit
+    let million = draw_movie("refresh 60000\nrefresh 60000", loops: 1_000_000, frames: 1_000_000)?
+    assert million.pictures.len() == 2 && million.frame_count() == 1_000_000
+    assert million.frame(999_999) is .Some(f) && f.time_us + f.duration_us == 60_000_000_000_000
+    assert (try draw_movie("refresh\nrefresh", loops: 500_001)) is .Err(e) && e.line == 2
+    let expand = "grow 0 0 5 1\nrefresh\nclear\ngrow -4 0 5 1\nrefresh"
+    assert (try draw_movie(expand, loops: 500_000)) is .Err(e) && e.line == 5 && e.kind == .Limit
+    assert draw_movie(expand, loops: 500_000, frames: 9)?.frame_count() == 9
+    // One 255-byte grapheme and a newline reach the 64 MiB output limit
+    // after 262144 frames without allocating a separate copy for each.
+    let mark = std.text.repeat("\u{301}", 127)
+    let script = "text 0 0 e A$mark"
+    assert draw_movie(script, loops: 262_144)?.frame_count() == 262_144
+    assert (try draw_movie(script, loops: 262_145)) is .Err(e) && e.kind == .Limit
+    assert (try draw_movie(std.text.repeat("#", MAX_INPUT + 1))) is .Err(e) && e.kind == .Limit
+}
+
+test "drawing snapshots preserve grid bounds, style and report inspections only once" {
+    let src = "fg red\ntext 0 0 e X\nrefresh\nbounds\ntext -2 -1 e 界\nrefresh\nclear\ntext 1 1 e Y"
+    let opts = DrawOptions { loops: 2, colour: .Truecolour }
+    let movie = draw_movie(src, opts)?
+    for i in 0..movie.frame_count() {
+        let reports = 0u64
+        let frame = snapshot_drawing(src, opts, i) { _ => reports += 1 }?
+        assert reports == 1
+        let .Some(grid) = frame else { assert false; continue }
+        assert grid.width() == 4 && grid.height() == 3
+        assert movie.frame(i) is .Some(f) && grid.to_text(.Truecolour) == f.text
+    }
+    assert snapshot_drawing(src, opts, 6) { _ => }? is .None
+}

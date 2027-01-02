@@ -362,6 +362,9 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions text --blank-lines) == *" squeeze "* ]] || exit 13
             [[ $(suggestions text --filter) == *" rotate-45 "* ]] || exit 14
             [[ $(suggestions draw) == *" --repl "* ]] || exit 15
+            [[ $(suggestions draw) == *" --play "* ]] || exit 33
+            [[ $(suggestions draw) == *" --step-ms "* ]] || exit 34
+            [[ $(suggestions draw --step-ms) != *"--"* ]] || exit 35
             [[ $(suggestions image --symbols) == *" braille "* ]] || exit 16
             [[ $(suggestions diagram) == *" --coordinates "* ]] || exit 23
             [[ $(suggestions animate) == *" --snapshot "* ]] || exit 27
@@ -414,6 +417,9 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions text --blank-lines) == *" trim "* ]] || exit 11
                 [[ $(suggestions banner --filter) == *" metallic "* ]] || exit 12
                 [[ $(suggestions draw) == *" --repl "* ]] || exit 13
+                [[ $(suggestions draw) == *" --play "* ]] || exit 33
+                [[ $(suggestions draw) == *" --step-ms "* ]] || exit 34
+                [[ $(suggestions draw --step-ms) != *"--"* ]] || exit 35
                 [[ $(suggestions image --symbols) == *" half "* ]] || exit 14
                 [[ $(suggestions diagram) == *" --coordinates "* ]] || exit 21
                 [[ $(suggestions animate) == *" --snapshot "* ]] || exit 27
