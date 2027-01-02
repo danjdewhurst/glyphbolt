@@ -136,6 +136,7 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 - [x] Render [local graphs and flowcharts](docs/diagrams.md#flowcharts) with [multiline node labels](docs/diagrams.md#multiline-node-labels), [shape and label attributes](docs/diagrams.md#shape-and-label-attributes), [compound outlines](docs/diagrams.md#compound-node-shapes) and [links to named subgraphs](docs/diagrams.md#links-to-named-subgraphs). [237]
 - [x] Support layout direction, spacing, padding, width warnings, coordinates, routed labels, edge styles, grouped endpoints, class colours and subgraphs. [238–247]
 - [x] Render [local sequence diagrams](docs/diagrams.md#sequence-diagrams) with inline or multiline input, directives that bind to the next message and frames around the lanes they use. [248]
+- [ ] Extend sequence diagrams to handle late participant groups that skip lanes and entity codes in labels. [248]
 - [x] Add actors, aliases, boxes, creation and destruction, nested activation highlighting, message variants, numbering, notes and nested control fragments. [249–259]
 - [x] Add [entity relationships](docs/diagrams.md#entity-relationship-diagrams) with all cardinality forms, relationship types, routed labels, attributes, keys, comments, aliases and self-links. [260–265]
 

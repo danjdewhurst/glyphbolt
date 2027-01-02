@@ -37,6 +37,9 @@ priv fn seq_tag(src: str, mut at: u64) -> str {
                 "else" | "and" | "option" | "end") { return "" }
         // Keep names such as end-user and loop.cache intact. A fragment
         // can have an adjacent condition or an arrow in its heading.
+        // A single -x can also be part of the sender, as in opt-xml.
+        // Let the message parser choose between it and any later arrow.
+        if src[at..].starts_with("-x") { return "" }
         if !(src.byte(at) is '(' | '[' | ':' | '"') && seq_operator(src, at).is_none() { return "" }
     }
     diagram_gap(src, mut at)

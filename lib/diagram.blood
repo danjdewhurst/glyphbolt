@@ -125,7 +125,10 @@ priv fn diagram_header(src: str) -> DiagramHeader fails { DiagramError } {
         let body = if cut < comment { start + cut + 1 } else { pos }
         let escaped = false
         if sequence || text.starts_with("graph") || text.starts_with("flowchart") {
-            let limit = if sequence && cut == comment { raw.len() } else { cut }
+            // In a physical file the rest of the header comment is data,
+            // including a path such as C:\notes.
+            let single = sequence && cut == comment && comment < raw.len() && std.text.trim_view(src[pos..]).is_empty()
+            let limit = if single { raw.len() } else { cut }
             if (try raw[..limit].find("\\n")) is .Ok(index) {
                 cut = std.num.min(index, cut)
                 body = start + index + 2

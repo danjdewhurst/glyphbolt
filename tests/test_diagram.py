@@ -563,6 +563,13 @@ class DiagramCLI(unittest.TestCase):
         self.error("invalid_diagram", "sequenceDiagram\\nA->B: ok %% \x1b[2J\\nB->A: done",
                    line=1, kind="control")
 
+    def test_sequence_header_comment_and_hyphenated_senders(self):
+        body = "opt-xml->>end-xfer: one\\ntwo\nend-xfer-->>opt-xml: reply"
+        plain = self.render("sequenceDiagram\n" + body)
+        self.assertEqual(self.render(data=("sequenceDiagram %% C:\\notes\r\n" + body).encode()), plain)
+        for token in (b"opt-xml", b"end-xfer", b"one", b"two", b"reply"):
+            self.assertIn(token, plain)
+
     def test_sequence_quoted_participants(self):
         src = 'sequenceDiagram; "Input->Output" ->> "Build: CI": Start; Note over "Build: CI": Ready'
         art = self.render(src, "--width", "72")

@@ -50,7 +50,8 @@ ${export_help()}
 Reduce spacing and wrap sequence text if needed. Warn on stderr if still
 wider than the target. The complete diagram goes to stdout or --output FILE.
 Limits: 1 MiB of input, 1,048,576 cells. Flowcharts allow 128 nodes, 256 links
-and 32 subgraphs. Sequences allow 64 participants, 2048 events and depth 16.
+and 32 subgraphs. Sequences allow 64 participants, 8192 statements, 2048
+events and depth 16.
 An erDiagram allows 64 entities, 256 relationships and 1024 attributes.
 Exit: 0 success, width warning or closed pipe, 1 I/O error, 2 usage or diagram error.
 

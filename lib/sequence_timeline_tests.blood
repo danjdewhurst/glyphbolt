@@ -7,6 +7,8 @@ test "sequence single-argument sources keep comments, labels and physical line n
     assert chart.message_count() == 2 && chart.events[1].line == 1
     assert chart.events[0].text.lines == ["one", "two"].to_vec()
     assert parse_sequence("sequenceDiagram %% header\\nA->>B: hi\\nB->>A: ok")?.message_count() == 2
+    let path = parse_sequence("sequenceDiagram %% C:\\notes\r\nA->>B: one\\ntwo")?
+    assert path.events[0].line == 2 && path.events[0].text.lines == ["one", "two"].to_vec()
     let label = "sequenceDiagram; A->>B: one\\ntwo; B-->>A: reply"
     let lines = "sequenceDiagram\r\nA->>B: one<br>two\r\nB-->>A: reply"
     for ascii in [true, false] {
@@ -88,7 +90,8 @@ test "sequence circles, spaced activation signs and keyword senders preserve the
         assert seq_example(src)? == seq_example(src.replace("+ ()", "() +").replace("- ()", "() -"))?
     }
     for sender in ["Note", "activate job", "deactivate job", "destroy cache", "create job", "autonumber",
-                   "end-user", "loop.service", "par=job", "alt_cache", "opt-in"] {
+                   "end-user", "loop.service", "par=job", "alt_cache", "opt-in",
+                   "opt-xml", "end-xfer", "par-x1", "loop-xray"] {
         let chart = parse_sequence("sequenceDiagram; $sender ->> build--svc: hi")?
         assert chart.people[0].name.lines[0] == sender && chart.people[1].name.lines[0] == "build--svc"
     }
@@ -100,6 +103,8 @@ test "sequence circles, spaced activation signs and keyword senders preserve the
 }
 
 test "sequence autonumber uses message ordinals and keeps explicit starts" {
+    let reset = parse_sequence("sequenceDiagram; autonumber 10 5; A->>B: a; autonumber off; B->>A: b; autonumber; A->>B: c")?
+    assert reset.events[2].text.lines[0] == "3. c"
     let src = "sequenceDiagram; A->>B: x; Note over A: wait; autonumber; B->>A: y; autonumber; A->B:"
     let chart = parse_sequence("$src; autonumber 0 2; A->B: zero; B->A: two; autonumber off; A->B: last")?
     for (i, label) in [(2u64, "2. y"), (3, "3."), (4, "0. zero"), (5, "2. two"), (6, "last")] {
@@ -156,6 +161,19 @@ test "nested sequence frames clear notes, self loops, created actors and long di
     }
     let dead = "sequenceDiagram; loop run; create actor W; destroy W; A->>W: invoke; end"
     assert render_sequence(dead, .{ padding: 16 })?.grid.to_text(.Plain).contains("╳")
+}
+
+test "empty sequence fragments fit their headings inside a parent on two middle lanes" {
+    let lanes = "sequenceDiagram; participant Outside; participant Left; participant Right; participant Other"
+    for body in ["opt y; end; Left->>Right: hi", "Left->>Right: hi; opt y; end"] {
+        let chart = parse_sequence("$lanes; alt x; $body; end")?
+        let scene = seq_scene(chart, .{ padding: 0 }, false)?
+        let outer = scene.layout.rows[0]
+        let inner = scene.layout.rows[if chart.events[1].action is .Start { .. } { 1u64 } else { 2u64 }]
+        assert scene.layout.columns[0].x < outer.left && outer.right < scene.layout.columns[3].x
+        assert outer.left < inner.left && inner.right < outer.right
+        assert inner.right - inner.left + 1 >= inner.text.width + 6
+    }
 }
 
 test "sequence handoff has deterministic edges at compact, exact and wide widths" {

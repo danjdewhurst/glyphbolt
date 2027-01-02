@@ -287,7 +287,7 @@ priv fn seq_occupied(layout: SeqLayout, x: u64) -> bool {
 // visits each event once and keeps the outer border clear of nested notes,
 // self-messages and headers drawn at the point of creation.
 priv fn seq_frame_span(chart: SequenceDiagram, layout: SeqLayout, start: u64, end: u64,
-                       depth: u64, width: u64, padding: u64) -> (u64, u64) {
+                       depth: u64, width: u64, padding: u64, centre: u64) -> (u64, u64) {
     let left = width
     let right = 0u64
     let label = layout.rows[start].text.width
@@ -320,7 +320,7 @@ priv fn seq_frame_span(chart: SequenceDiagram, layout: SeqLayout, start: u64, en
     }
     let floor = depth * 2
     let ceiling = width - floor - 1
-    if left > right { return (floor, ceiling) }
+    if left > right { left = centre; right = centre }
     left = std.num.max(floor, seq_room(left, 2))
     right = std.num.min(ceiling, right + 2)
     // A long heading or divider may need more room than the participants.
@@ -333,6 +333,29 @@ priv fn seq_frame_span(chart: SequenceDiagram, layout: SeqLayout, start: u64, en
     (left, right)
 }
 
+// An empty fragment has no lanes of its own. Find a point inside
+// each enclosing frame so empty children can share the same centre,
+// even if their parent's first message comes later.
+priv fn seq_frame_centres(chart: SequenceDiagram, layout: SeqLayout) -> Vec<u64> {
+    let centres = Vec.filled<u64>(chart.events.len(), 0)
+    let last = 0u64
+    let centre = 0u64
+    for i in 0..chart.events.len() {
+        match chart.events[i].action {
+            .Message { source: a, target: b, .. } | .Note { first: a, last: b, .. } =>
+                centre = (layout.columns[a].x + layout.columns[b].x) / 2,
+            .Toggle { person, .. } => centre = layout.columns[person].x,
+            .End { start, .. } => {
+                if last > start { centres[start] = centre }
+                continue
+            },
+            _ => continue,
+        }
+        last = i
+    }
+    move centres
+}
+
 // Remove unused outer gutters before testing the target width. A fragment
 // between two interior lanes may need no extra columns at either edge.
 priv fn seq_frames(chart: SequenceDiagram, mut layout: SeqLayout, width: u64, padding: u64) -> u64 {
@@ -340,9 +363,13 @@ priv fn seq_frames(chart: SequenceDiagram, mut layout: SeqLayout, width: u64, pa
     let left = layout.columns[0].x - layout.columns[0].left
     let last = layout.columns.len() - 1
     let right = layout.columns[last].x + layout.columns[last].right
+    let centres = seq_frame_centres(chart, layout)
+    let active = Vec.filled<u64>(chart.depth + 1, width / 2)
     for i in 0..chart.events.len() {
-        if chart.events[i].action is .End { depth, start } {
-            let (a, b) = seq_frame_span(chart, layout, start, i, depth, width, padding)
+        if chart.events[i].action is .Start { depth, .. } {
+            active[depth + 1] = if centres[i] == 0 { active[depth] } else { centres[i] }
+        } else if chart.events[i].action is .End { depth, start } {
+            let (a, b) = seq_frame_span(chart, layout, start, i, depth, width, padding, active[depth + 1])
             layout.rows[start].left = a
             layout.rows[start].right = b
             left = std.num.min(left, a)
