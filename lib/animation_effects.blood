@@ -5,13 +5,15 @@ pub enum TextEffect {
     Wipe, Slide, Expand, MiddleOut, Scattered, Rain, Pour, RandomSequence,
     ColorShift, Highlight, Sweep, Waves, Beams, LaserEtch, Spotlights, SynthGrid,
     BinaryPath, Decrypt, ErrorCorrect, Matrix, Print, Unstable, VhsTape,
+    BlackHole, BouncyBalls, Bubbles, Crumble, OrbittingVolley, Rings, Swarm,
 }
 
 /// Catalogue order also fixes the order of candidates for seeded selection.
-pub const TEXT_EFFECTS: [TextEffect; 23] = [
+pub const TEXT_EFFECTS: [TextEffect; 30] = [
     .Wipe, .Slide, .Expand, .MiddleOut, .Scattered, .Rain, .Pour, .RandomSequence,
     .ColorShift, .Highlight, .Sweep, .Waves, .Beams, .LaserEtch, .Spotlights, .SynthGrid,
     .BinaryPath, .Decrypt, .ErrorCorrect, .Matrix, .Print, .Unstable, .VhsTape,
+    .BlackHole, .BouncyBalls, .Bubbles, .Crumble, .OrbittingVolley, .Rings, .Swarm,
 ]
 
 pub fn TextEffect.name(effect: TextEffect) -> str {
@@ -22,6 +24,8 @@ pub fn TextEffect.name(effect: TextEffect) -> str {
         .Beams => "beams", .LaserEtch => "laseretch", .Spotlights => "spotlights", .SynthGrid => "synthgrid",
         .BinaryPath => "binarypath", .Decrypt => "decrypt", .ErrorCorrect => "errorcorrect", .Matrix => "matrix",
         .Print => "print", .Unstable => "unstable", .VhsTape => "vhstape",
+        .BlackHole => "blackhole", .BouncyBalls => "bouncyballs", .Bubbles => "bubbles", .Crumble => "crumble",
+        .OrbittingVolley => "orbittingvolley", .Rings => "rings", .Swarm => "swarm",
     }
 }
 
@@ -278,5 +282,12 @@ priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fai
         .Print => light_text(mut movie, .Print(movie.len()), seed)?,
         .Unstable => light_text(mut movie, .Unstable, seed)?,
         .VhsTape => light_text(mut movie, .VhsTape, seed)?,
+        .BlackHole => fly_text(mut movie, .BlackHole, seed)?,
+        .BouncyBalls => fly_text(mut movie, .BouncyBalls, seed)?,
+        .Bubbles => fly_text(mut movie, .Bubbles, seed)?,
+        .Crumble => fly_text(mut movie, .Crumble, seed)?,
+        .OrbittingVolley => fly_text(mut movie, .OrbittingVolley, seed)?,
+        .Rings => fly_text(mut movie, .Rings, seed)?,
+        .Swarm => fly_text(mut movie, .Swarm, seed)?,
     }
 }

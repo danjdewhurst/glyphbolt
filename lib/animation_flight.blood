@@ -1,0 +1,97 @@
+namespace glyphbolt
+
+// Time, distance and angles use millionths. A seek computes both position
+// and appearance from the same point on a flight, without a list of keys.
+priv const TURN: u64 = 1_000_000
+
+@derive(Copy)
+priv enum FlightKind { BlackHole, BouncyBalls, Bubbles, Crumble, OrbittingVolley, Rings, Swarm }
+
+@derive(Copy)
+priv struct GlyphPose {
+    at: Point
+    accent: u8 = 0
+    tint: u32 = 0
+    strength: u64 = 0
+}
+
+@derive(Copy)
+priv struct Flight {
+    home: Point
+    id: u64
+    count: u64
+    key: u64
+    time: u64
+    // Last valid leading column and row for this particular glyph.
+    right: u64
+    bottom: u64
+}
+
+priv fn fly_text(mut movie: Animation, kind: FlightKind, seed: u64) fails { AnimationError } {
+    // Later movie.add calls must not change the spacing or group sizes.
+    light_text(mut movie, .Flight { kind, count: movie.len() }, seed)?
+}
+
+priv fn sampled_pose(movie: Animation, id: u64, sample: LightFrame) -> GlyphPose {
+    if sample.progress > 0 && movie.lighting is .Some(field) && field.pattern is .Flight { kind, count } {
+        let actor: view Actor = movie.actors[id]
+        let f = Flight { home: actor.sprite.at, id, count, key: std.rand.splitmix_word(field.seed, id),
+                         time: sample.progress, right: movie.columns - actor.width.to_u64(), bottom: movie.rows - 1 }
+        return match kind {
+            .BlackHole => black_hole(f, field),
+            .BouncyBalls => bouncy_ball(f),
+            .Bubbles => bubble(f, field, movie),
+            .Crumble => crumble(f, field),
+            .OrbittingVolley => orbitting_volley(f, field),
+            .Rings => rings(f, field),
+            .Swarm => swarm(f, field),
+        }
+    }
+    .{ at: signal_position(movie, id, sample) }
+}
+
+// Express the start and duration in thousandths, retaining the full
+// input precision within a stage even on a 16,384-row canvas.
+priv fn flight_stage(time: u64, start: u64, duration: u64) -> u64 {
+    if time <= start * 1000 { return 0 }
+    std.num.min(TURN, (time - start * 1000) * 1000 / duration)
+}
+
+priv fn glide(from: Point, to: Point, phase: u64) -> Point {
+    let a = (TURN - phase).to_i64()
+    let b = phase.to_i64()
+    .{ x: (from.x * a + to.x * b + 500_000) / 1_000_000,
+       y: (from.y * a + to.y * b + 500_000) / 1_000_000 }
+}
+
+priv fn slow_stop(phase: u64) -> u64 { phase * (2 * TURN - phase) / TURN }
+
+// A rational sine approximation on each half-turn. At quarter turns
+// the result is exactly +/-1,000,000. The largest numerator is 2.5e17.
+priv fn orbit_wave(phase: u64) -> i64 {
+    let x = phase % 500_000
+    let arc = x * (500_000 - x)
+    let value = (4_000_000 * arc / (312_500_000_000 - arc)).to_i64()
+    if phase / 500_000 % 2 == 0 { value } else { -value }
+}
+
+// Use diameters so even two rows or columns can show both extremes.
+@derive(Copy)
+priv struct Orbit { left: u64, top: u64, dx: u64, dy: u64 }
+
+priv fn orbit_around(f: Flight, x: u64, y: u64, width: u64, height: u64) -> Orbit {
+    let dx = std.num.min(f.right, width)
+    let dy = std.num.min(f.bottom, height)
+    .{ left: std.num.min(x - std.num.min(x, dx / 2), f.right - dx),
+       top: std.num.min(y - std.num.min(y, dy / 2), f.bottom - dy), dx, dy }
+}
+
+priv fn orbit_coordinate(origin: u64, diameter: u64, offset: i64) -> i64 {
+    origin.to_i64() + ((1_000_000 + offset) * diameter.to_i64() + 1_000_000) / 2_000_000
+}
+
+priv fn on_orbit(ring: Orbit, phase: u64, radius: u64 = TURN) -> Point {
+    let a = orbit_wave(phase + 250_000) * radius.to_i64() / 1_000_000
+    let b = orbit_wave(phase) * radius.to_i64() / 1_000_000
+    .{ x: orbit_coordinate(ring.left, ring.dx, a), y: orbit_coordinate(ring.top, ring.dy, b) }
+}

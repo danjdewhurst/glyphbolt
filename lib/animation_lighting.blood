@@ -8,6 +8,7 @@ priv enum LightPattern {
     Beams, LaserEtch { count: u64 }, Spotlights, SynthGrid,
     BinaryPath, Decrypt, ErrorCorrect { count: u64 }, Matrix,
     Print { count: u64 }, Unstable, VhsTape,
+    Flight { kind: FlightKind, count: u64 },
 }
 
 @derive(Copy)
@@ -47,8 +48,8 @@ priv fn spectrum_at(phase: u64) -> Colour {
 
 // Keep backgrounds, including painted spaces. The original position
 // stays in the text bounds even when a tracking fault shifts the row.
-priv fn illuminate(mut ink: FrameGlyph, home: Point, field: Lighting, sample: LightFrame,
-                   opts: AnimationOptions) -> bool {
+priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, movie: Animation) -> bool {
+    let opts: view AnimationOptions = movie.options
     // Beams and grid lines can hit either column of a wide glyph. The
     // laser passes behind already etched letters and stops at the tip.
     if sample.projection is .Beams { .. } | .Grid { .. } {
@@ -61,8 +62,8 @@ priv fn illuminate(mut ink: FrameGlyph, home: Point, field: Lighting, sample: Li
         }
     }
     let t = sample.progress / 1000
-    let x = home.x.to_u64() - field.left
-    let y = home.y.to_u64() - field.top
+    let x = ink.x - field.left
+    let y = ink.y - field.top
     let across = if field.seed & 1 == 0 { x } else { field.span - x }
     let target = ink.style.fg
     let original = animation_rgb(target, opts.foreground)
@@ -158,7 +159,21 @@ priv fn illuminate(mut ink: FrameGlyph, home: Point, field: Lighting, sample: Li
             correct_letter(mut ink, field.seed, sample.progress, count, original)
             return true
         },
-        .Print(_) | .Unstable | .VhsTape => return signal_ink(mut ink, sample, original),
+        .Print(_) | .Unstable | .VhsTape | .Flight { .. } => {
+            // Only these patterns move the sprite. Clip the displaced
+            // glyph as a whole before it enters the overlap map.
+            let pose = sampled_pose(movie, ink.actor.to_u64(), sample)
+            if pose.at.x < 0 || pose.at.y < 0 || pose.at.x.to_u64() + ink.width.to_u64() > movie.columns ||
+               pose.at.y.to_u64() >= movie.rows { return false }
+            ink.x = pose.at.x.to_u64()
+            ink.y = pose.at.y.to_u64()
+            if !(field.pattern is .Flight { .. }) { return signal_ink(mut ink, sample, original) }
+            ink.accent = pose.accent
+            if pose.strength > 0 {
+                ink.style.fg = blend_rgb(original, pose.tint, pose.strength.to_i64(), 1_000_000)
+            }
+            return true
+        },
     }
     if t > 800 { ink.style.fg = scene_blend(ink.style.fg, target, .{ at: (t - 800).to_i64(), span: 200 }, opts.foreground) }
     true

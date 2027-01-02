@@ -21,7 +21,9 @@ ORIGINAL = ("wipe", "slide", "expand", "middleout", "scattered", "rain", "pour",
 LIGHTS = ("colorshift", "highlight", "sweep", "waves", "beams", "laseretch", "spotlights", "synthgrid")
 CODES = ("binarypath", "decrypt", "errorcorrect", "matrix")
 SIGNAL = ("print", "unstable", "vhstape")
-SAMPLED = LIGHTS + CODES + SIGNAL
+GRAVITY = ("blackhole", "bouncyballs", "bubbles", "crumble")
+FORMATIONS = ("orbittingvolley", "rings", "swarm")
+SAMPLED = LIGHTS + CODES + SIGNAL + GRAVITY + FORMATIONS
 EFFECTS = ORIGINAL + SAMPLED
 HIDE = b"\x1b[?25l"
 RESTORE = b"\x1b[0m\x1b[?25h"
@@ -82,9 +84,13 @@ class AnimationTests(unittest.TestCase):
                 b'_glyphbolt; printf "%s\\n" "${COMPREPLY[@]}"\n'
         bash += b'COMP_WORDS=(gbolt animate --effect matrix,vh); COMP_CWORD=3\n' \
                 b'_glyphbolt; printf "%s\\n" "${COMPREPLY[@]}"\n'
+        bash += b'COMP_WORDS=(gbolt animate --effect random --include matrix,bo); COMP_CWORD=5\n' \
+                b'_glyphbolt; printf "%s\\n" "${COMPREPLY[@]}"\n'
+        bash += b'COMP_WORDS=(gbolt animate --effect rings,or); COMP_CWORD=3\n' \
+                b'_glyphbolt; printf "%s\\n" "${COMPREPLY[@]}"\n'
         self.assertEqual(subprocess.check_output(["bash"], input=bash, timeout=3),
-                         b"slide\nscattered\nsweep\nspotlights\nsynthgrid\nrain,pour\npour,rain\n"
-                         b"pour,randomsequence\nmatrix,decrypt\nmatrix,vhstape\n")
+                         b"slide\nscattered\nsweep\nspotlights\nsynthgrid\nswarm\nrain,pour\npour,rain\n"
+                         b"pour,randomsequence\nmatrix,decrypt\nmatrix,vhstape\nmatrix,bouncyballs\nrings,orbittingvolley\n")
 
     def test_effects_replay_unicode_gradient_frames_without_a_terminal(self):
         text = "A界é!\nB\tC\nGlyphbolt"
@@ -151,6 +157,22 @@ class AnimationTests(unittest.TestCase):
                     self.assertEqual(self.both(*flags, "--frames", "31", "--snapshot", short),
                                      self.both(*flags, "--frames", "1000000", "--snapshot", long))
 
+    def test_blackhole_collapse_is_visible_at_the_default_frame_count(self):
+        cmd = ("--effect", "blackhole", "--input", "benchmarks/banner.txt", "--seed", "7",
+               "--width", "40", "--height", "9", "--text-anchor", "s", "--no-colour")
+        self.assertEqual(self.both(*cmd, "--snapshot", "18").strip(), b"@")
+        self.assertEqual(self.both(*cmd, "--frames", "31", "--snapshot", "19").strip(), b"@")
+
+    def test_flights_reject_blank_input_and_move_a_painted_two_column_space_intact(self):
+        painted = "\x1b[45m\u3000\x1b[0m"
+        for effect in GRAVITY + FORMATIONS:
+            with self.subTest(effect=effect):
+                flags = ("--effect", effect, "--frames", "9", "--seed", "7", "--width", "5", "--height", "3")
+                self.error("animation_error", *flags, data=b"   \n")
+                rgb = self.both(*flags, "--preserve-colour", "--colour", "rgb", painted)
+                self.assertEqual(rgb.count("45m\u3000\x1b[0m".encode()), 8)
+                self.assertTrue(rgb.endswith(painted.encode() + b"\n\n\n"))
+
     def test_rain_preserves_coloured_spaces_in_flight(self):
         text = "A\x1b[41m   \x1b[0mB"
         flags = ("--effect", "rain", "--seed", "7", "--frames", "30", "--width", "5",
@@ -178,12 +200,17 @@ class AnimationTests(unittest.TestCase):
             ("18446744073709551615", ("--include", ",".join(ORIGINAL)), "randomsequence"),
             ("0", ("--include", ",".join(ORIGINAL + LIGHTS)), "wipe"),
             ("0", ("--include", ",".join(ORIGINAL + LIGHTS + CODES)), "binarypath"),
-            ("18446744073709551615", ("--exclude", ",".join(SIGNAL)), "synthgrid"),
-            ("0", (), "expand"),
-            ("18446744073709551615", (), "binarypath"),
+            ("18446744073709551615", ("--include", ",".join(ORIGINAL + LIGHTS + CODES)), "synthgrid"),
+            ("0", ("--include", ",".join(ORIGINAL + LIGHTS + CODES + SIGNAL)), "expand"),
+            ("18446744073709551615", ("--exclude", ",".join(GRAVITY + FORMATIONS)), "binarypath"),
+            ("18446744073709551615", ("--exclude", ",".join(FORMATIONS)), "randomsequence"),
+            ("0", (), "crumble"),
+            ("18446744073709551615", (), "bubbles"),
             ("7", ("--include", "sweep,highlight", "--exclude", "sweep"), "highlight"),
             ("7", ("--include", "decrypt,matrix", "--exclude", "matrix"), "decrypt"),
             ("7", ("--include", "unstable,print,vhstape", "--exclude", "vhstape,print"), "unstable"),
+            ("7", ("--include", "bubbles,crumble", "--exclude", "crumble"), "bubbles"),
+            ("7", ("--include", "rings,swarm,orbittingvolley", "--exclude", "rings,swarm"), "orbittingvolley"),
         ):
             with self.subTest(seed=seed, flags=flags):
                 args = (*opts, *flags, "--effect", "random", "--seed", seed)
@@ -318,7 +345,9 @@ class AnimationTests(unittest.TestCase):
         accents = {"rain": b"|", "highlight": b"*", "sweep": b"\\/+*", "waves": b"~",
                    "beams": b"-|+", "laseretch": b"\\/+|*", "synthgrid": b"-|+", "binarypath": b"01",
                    "decrypt": b"@#$%&*?=:+<>/[]0123456789ABCDEF", "errorcorrect": b"!?+",
-                   "matrix": b"0123456789ABCDEF", "print": b"_", "unstable": b"*", "vhstape": b".-=~"}
+                   "matrix": b"0123456789ABCDEF", "print": b"_", "unstable": b"*", "vhstape": b".-=~",
+                   "blackhole": b"@*+", "bouncyballs": b"O_o", "bubbles": b"o.+", "crumble": b"#:.,",
+                   "orbittingvolley": b"<^>v*", "rings": b"O", "swarm": b"*+."}
         for effect in EFFECTS:
             args = ("--effect", effect, "--frames", "7", "--width", "3", "--preserve-colour")
             plain = self.both(*args, data=text)

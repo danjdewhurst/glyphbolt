@@ -92,30 +92,40 @@ priv fn animation_grid(movie: Animation, frame: u64) -> Grid {
     let next_column = 0u64
     for i in 0..movie.len() {
         let actor: view Actor = movie.actors[i]
-        let point = if actor.lit { signal_position(movie, i, lights) } else { actor_position(actor, frame) }
-        if point.x < 0 || point.y < 0 || point.x >= movie.columns.to_i64() || point.y >= movie.rows.to_i64() {
-            continue
-        }
-        let next = next_scene(actor.track.scenes, frame)
-        // Keep the measured sprite width unless the scene replaces its text.
-        let source = if next > 0 && !actor.track.scenes[next - 1].text.is_empty() { next } else { 0u64 }
-        let width = if source == 0 { actor.width.to_u64() } else { std.text.grapheme_width(actor_text(actor, source)) }
-        if point.x.to_u64() + width > movie.columns { continue }
-        let .Some(style) = actor_style(actor, next, frame, movie.options) else { continue }
-        let x = point.x.to_u64()
-        let y = point.y.to_u64()
-        let ink = FrameGlyph { actor: i.to_u32(), source: source.to_u32(), x, y, width: width.to_u8(), style }
-        if actor.lit && frame + 1 < movie.frame_count() && movie.lighting is .Some(field) {
-            if frame == 0 || !illuminate(mut ink, actor.sprite.at, field, lights, movie.options) { continue }
-            if ink.accent != 0 && (width > 1 || animation_space(actor.sprite.text)) {
-                ink.accent = 0
-                if field.pattern is .SynthGrid {
-                    // A passing grid line must not reveal a protected tile early.
-                    let (_, start) = grid_tile(field, x, y)
-                    ink.mask_stroke = lights.progress / 1000 < start
+        let ink = if actor.lit && movie.lighting is .Some(field) {
+            // A sampled effect starts in the original layout and has
+            // no scene keys. Replacing a sprite's track clears lit.
+            let home = actor.sprite.at
+            let mark = FrameGlyph { actor: i.to_u32(), source: 0, x: home.x.to_u64(), y: home.y.to_u64(),
+                                    width: actor.width, style: actor.sprite.style }
+            if frame + 1 < movie.frame_count() {
+                if frame == 0 || !illuminate(mut mark, field, lights, movie) { continue }
+                if mark.accent != 0 && (mark.width > 1 || animation_space(actor.sprite.text)) {
+                    mark.accent = 0
+                    if field.pattern is .SynthGrid {
+                        // A passing grid line must not reveal a protected tile early.
+                        let (_, start) = grid_tile(field, mark.x, mark.y)
+                        mark.mask_stroke = lights.progress / 1000 < start
+                    }
                 }
             }
+            mark
+        } else {
+            let point = actor_position(actor, frame)
+            if point.x < 0 || point.y < 0 || point.x >= movie.columns.to_i64() || point.y >= movie.rows.to_i64() {
+                continue
+            }
+            let next = next_scene(actor.track.scenes, frame)
+            let source = if next > 0 && !actor.track.scenes[next - 1].text.is_empty() { next } else { 0u64 }
+            let width = if source == 0 { actor.width.to_u64() } else { std.text.grapheme_width(actor_text(actor, source)) }
+            if point.x.to_u64() + width > movie.columns { continue }
+            let .Some(style) = actor_style(actor, next, frame, movie.options) else { continue }
+            FrameGlyph { actor: i.to_u32(), source: source.to_u32(), x: point.x.to_u64(),
+                         y: point.y.to_u64(), width: width.to_u8(), style }
         }
+        let x = ink.x
+        let y = ink.y
+        let width = ink.width.to_u64()
         left = std.num.min(left, x)
         right = std.num.max(right, x + width)
         top = std.num.min(top, y)

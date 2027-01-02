@@ -365,6 +365,30 @@ printf 'Glyph\nbolt' | ./gbolt animate --width 5 --height 4 --text-anchor s --fr
 blood bench -k bench_animation_signal --samples 31
 ```
 
+## Gravity effects v1
+
+The two rows above the letters leave room for bounces and bubbles.
+Check [all 28 plain frames](gravity.txt) against the CLI. The library
+uses a centred 80×24 banner and 30 RGB frames per effect.
+
+```sh
+printf 'Glyph\nbolt' | ./gbolt animate --width 5 --height 4 --text-anchor s --frames 7 \
+    --seed 7 --no-colour --effect blackhole,bouncyballs,bubbles,crumble | cmp - benchmarks/gravity.txt
+blood bench -k bench_animation_gravity --samples 31
+```
+
+## Orbit and swarm effects v1
+
+Check [the 21 plain frames](formations.txt) at 9×5. The CLI anchors the
+text at the bottom of the canvas. The library benchmark uses a centred
+80×24 banner and 30 RGB frames per effect.
+
+```sh
+./gbolt animate Glyphbolt --width 9 --height 5 --text-anchor s --frames 7 \
+    --seed 7 --no-colour --effect orbittingvolley,rings,swarm | cmp - benchmarks/formations.txt
+blood bench -k bench_animation_formations --samples 31
+```
+
 ## Simulations v1
 
 The CLI comparison samples frame 15 of each [simulation](../docs/simulations.md)
