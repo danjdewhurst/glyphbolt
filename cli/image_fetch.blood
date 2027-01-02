@@ -27,7 +27,8 @@ priv fn image_download(url: str, limit: u64) -> std.sys.Command {
     // for only the final HTTP status on stderr. Never print child output.
     let cmd = std.sys.command("/usr/bin/curl")
     cmd.env = .Some(["LC_ALL=C"])
-    cmd.timeout_ns = 15_000_000_000
+    // Let curl enforce the deadline. A Blood timeout would start it in a
+    // separate process group where a terminal interrupt cannot reach it.
     cmd.args = [
         "-q", "--silent", "--fail", "--globoff", "--disallow-username-in-url",
         "--proto", protocols.clone(), "--proto-redir", protocols.clone(),

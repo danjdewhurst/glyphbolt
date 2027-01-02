@@ -35,7 +35,7 @@ glyphbolt image ridge.png --width 40 --symbols braille --outline 12:32 --no-colo
 glyphbolt image ridge.png --width 80 --symbols half --colour rgb
 ```
 
-**Remote image.** For a trusted HTTP or HTTPS image, use `glyphbolt image --url "$url" --width 80 --no-colour`. This needs `/usr/bin/curl` and follows up to three redirects. Omit credentials and secret query parameters. Paths and lists stay local.
+**Remote image.** For a trusted HTTP or HTTPS image, use `glyphbolt image --url "$url" --width 80 --no-colour`. This needs `/usr/bin/curl` 7.63.0 or later and follows up to three redirects. Omit credentials and secret query parameters. Paths and lists stay local.
 
 **Contact sheet.** Place up to 64 local files in reading order. The width includes borders, gaps and labels. Use `--files-from - --null` for a piped list of NUL-separated paths.
 

@@ -41,7 +41,7 @@ url='https://raw.githubusercontent.com/danjdewhurst/glyphbolt/main/examples/ridg
 ```
 
 - Use a quoted HTTP or HTTPS URL of up to 4096 ASCII bytes. Percent-encode spaces and non-ASCII text. Omit credentials. Avoid secret URLs because they can appear in shell history and process listings.
-- Glyphbolt starts `/usr/bin/curl` directly with its configuration file disabled and a clean environment. It uses the system trust store. Proxy and certificate environment settings do not apply. If you need a different client, pipe its output to `gbolt image`.
+- Glyphbolt needs `/usr/bin/curl` [7.63.0 or later](https://curl.se/ch/7.63.0.html) to keep the status code separate from the image bytes. It starts curl directly with its configuration file disabled and a clean environment. It uses the system trust store. Proxy and certificate environment settings do not apply. If you need a different client, pipe its output to `gbolt image`.
 - The request allows five seconds to connect and twelve seconds in total. It follows at most three redirects. Redirects can change the host and reach local addresses. An HTTPS input can only redirect to HTTPS. Use HTTPS for private data.
 - The response must have a final 2xx status and contain 1 byte to 16 MiB. Detection uses its bytes, so a footerless TGA still needs a local filename. `--play`, `--snapshot` and `--record` use the same single download. Omit paths, `--input`, lists, labels, links, watching and slideshows.
 - With `--json-errors`, an invalid option gives `invalid_arguments` (exit 2). A missing client, transfer failure or refused redirect gives `input_error` (exit 1). Empty or oversized responses give `invalid_input` (exit 2). The normal decoding errors apply to the image itself. Diagnostics omit the URL and response.

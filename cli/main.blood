@@ -134,11 +134,11 @@ priv fn run(args: Vec<str>, json: bool) -> u8
         render_request(req, json)?
     } catch {
         ImageFetchError.Unavailable => {
-            report(json, "input_error", "Use /usr/bin/curl for --url, or pipe an image to glyphbolt image.")
+            report(json, "input_error", "Use /usr/bin/curl 7.63.0 or later for --url, or pipe an image to glyphbolt image.")
             1
         },
         ImageFetchError.Transfer => {
-            report(json, "input_error", "Cannot fetch image. Check the HTTP status, connection and redirects. See glyphbolt image --help.")
+            report(json, "input_error", "Cannot fetch image. Check the HTTP status, connection and redirects. Use /usr/bin/curl 7.63.0 or later.")
             1
         },
         ImageFetchError.Size => {

@@ -17,10 +17,11 @@ test "curl uses a single bounded transfer without a shell, config or downgrade f
     let url = "hTTps://example.invalid/{a,b}?x=1&y=2"
     let cmd = image_download(image_url(url)?, glyphbolt.MAX_IMAGE_BYTES)
     assert cmd.program == "/usr/bin/curl" && cmd.args[0] == "-q"
-    assert cmd.env == .Some(["LC_ALL=C"].to_vec()) && cmd.timeout_ns == 15_000_000_000
+    assert cmd.env == .Some(["LC_ALL=C"].to_vec()) && cmd.timeout_ns == 0
     assert cmd.args[cmd.args.len() - 1] == url
     for (key, value) in [("--proto", "=https"), ("--proto-redir", "=https"),
-                          ("--max-redirs", "3"), ("--max-time", "12"), ("--max-filesize", "16777216")] {
+                          ("--max-redirs", "3"), ("--connect-timeout", "5"), ("--max-time", "12"),
+                          ("--max-filesize", "16777216"), ("--write-out", "%{stderr}%{http_code}")] {
         let found = false
         for i in 0..cmd.args.len() - 1 {
             if cmd.args[i] == key && cmd.args[i + 1] == value { found = true }

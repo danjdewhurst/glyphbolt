@@ -248,9 +248,10 @@ stylesheets, DTD subsets or filters. Up to 2 MiB, 2097152 pixels and
 fewer opacity layers.
 
   --formats           List input formats built into this version, one per line.
-  --url URL           Fetch one HTTP(S) image with /usr/bin/curl. Only this
-                      option uses the network. Quote a trusted URL up to 4096
-                      ASCII bytes. Omit credentials. Percent-encode spaces.
+  --url URL           Fetch one HTTP(S) image with /usr/bin/curl 7.63.0 or
+                      later. Only this option uses the network. Quote a trusted
+                      URL up to 4096 ASCII bytes. Omit credentials. Encode
+                      spaces as %20.
                       Up to 16 MiB, 3 redirects, 12 s total. HTTPS stays HTTPS.
                       No list, labels, links, watch or slideshow. Use --play
                       or --snapshot N for an animation.
