@@ -21,7 +21,7 @@ The sunset above fits in 80 columns and 20 rows. Glyphbolt uses the foreground a
 - **Banners.** Turn a line of text into a heading with the built-in ASCII font or load a FIGlet or TOIlet font.
 - **Still images.** Pick ASCII for a plain text file, Braille for fine detail or colour blocks for a landscape.
 - **Image animation.** Play a GIF, APNG or animated WebP. Select any frame or run a slideshow of local files.
-- **Text animation.** Choose from [thirty-seven effects](docs/animation.md#choosing-an-effect) or let a seed pick one. Play a sequence on one canvas or capture one frame.
+- **Text animation.** Choose from [thirty-seven effects](docs/animation.md#choosing-an-effect) or define a [custom effect](docs/animation.md#local-effect-plugins). Select by seed, play a sequence or capture one frame.
 - **Simulations.** Watch sparks drift above a fire or a pulsing BLOOD banner drip into a rising pool.
 - **Scripted drawings.** Draw shapes, fill regions and place text on a grid. Try commands interactively or [play a script](docs/drawing.md#timed-drawing) in timed steps.
 - **Mermaid diagrams.** Render flowcharts, sequences and entity relationships from a file, a pipe or a short snippet.
@@ -110,6 +110,13 @@ Run `./gbolt animate --list-effects` to see the names. Try `--effect rain --heig
 Use `--effect colorshift,highlight` for a moving rainbow followed by a gold glint. Add `--colour rgb` to capture the colours in a pipe.
 
 Try `--effect matrix --height 10 --text-anchor s` to watch falling green digits form the letters. Use the same extra rows with `--effect bouncyballs,bubbles` to see the letters bounce and float.
+
+Give the letters a curved path with the [arc plugin](examples/arc.effect). The first command lists the controls declared in the file. The second sets the height of the jump and captures one frame.
+
+```sh
+./gbolt animate --plugin examples/arc.effect --help
+./gbolt animate Glyphbolt --plugin examples/arc.effect --fx-rise 6 --width 25 --height 6 --text-anchor s --frames 31 --snapshot 15 --colour rgb
+```
 
 ### Simulate fire and dripping letters
 

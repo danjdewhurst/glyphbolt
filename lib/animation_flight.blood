@@ -55,6 +55,9 @@ priv fn sampled_pose(movie: Animation, id: u64, sample: LightFrame) -> GlyphPose
             .Smoke => smoke(f, field),
         }
     }
+    if sample.progress > 0 && movie.lighting is .Some(field) && field.pattern is .Plugin {
+        return plugin_pose(movie.actors[id].sprite.at, id, sample.progress, field, movie.plugin)
+    }
     .{ at: signal_position(movie, id, sample) }
 }
 

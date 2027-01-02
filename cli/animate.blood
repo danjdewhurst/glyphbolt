@@ -29,6 +29,13 @@ priv fn animation_options(play: Playback) -> glyphbolt.AnimationOptions {
     move opts
 }
 
+priv fn text_sequence(grid: glyphbolt.Grid, play: Playback, seed: u64)
+    -> glyphbolt.TextSequence fails { glyphbolt.AnimationError } {
+    let opts = animation_options(play)
+    if play.plugin is .Some(plugin) { return grid.animate_plugin(plugin, seed, play.loops, opts)? }
+    grid.animate_sequence(play.effects, seed, play.loops, opts)?
+}
+
 priv fn animate_command(req: Request, grid: glyphbolt.Grid, mode: glyphbolt.ColourMode,
                         input_bytes: u64, terminal: bool, raster: Option<glyphbolt.RasterFont>, json: bool)
     -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } {
@@ -37,7 +44,7 @@ priv fn animate_command(req: Request, grid: glyphbolt.Grid, mode: glyphbolt.Colo
         report(json, "animation_error", "Supply visible text to animate.")
         return 2
     }
-    let movie = grid.animate_sequence(play.effects, req.seed, play.loops, animation_options(play)) catch { e => {
+    let movie = text_sequence(grid, play, req.seed) catch { e => {
         report(json, "animation_error", e.message())
         return 2
     } }

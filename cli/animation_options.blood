@@ -5,6 +5,9 @@ priv struct Playback {
     loops: u64 = 0
     list_effects: bool = false
     picker: bool = false
+    plugin_file: str = ""
+    overrides: Vec<glyphbolt.EffectOverride> = []
+    plugin: Option<glyphbolt.EffectPlugin> = .None
     random: bool = false
     include: Vec<glyphbolt.TextEffect> = []
     exclude: Vec<glyphbolt.TextEffect> = []
@@ -94,6 +97,7 @@ priv fn set_animation_value(mut play: Playback, key: str, value: str) fails { Us
                 _ => fail Usage { message: "Use horizontal, vertical, diagonal or reverse-diagonal for --gradient-direction." },
             }
         },
+        _ if key == "--plugin" || key.starts_with(SETTING_PREFIX) => plugin_option(mut play, key, value)?,
         _ => fail Usage { message: "Unknown animation option. See glyphbolt animate --help." },
     }
 }
@@ -140,10 +144,10 @@ priv fn check_animation_options(mut req: Request, seen: Set<str>) fails { Usage 
     } else if seen.contains("--include") || seen.contains("--exclude") {
         fail Usage { message: "Use --include and --exclude only with --effect random." }
     }
-    if req.playback.effects.is_empty() { req.playback.effects.push(.Wipe) }
+    if req.playback.effects.is_empty() && req.playback.plugin_file.is_empty() { req.playback.effects.push(.Wipe) }
     if req.playback.loops == 0 { req.playback.loops = 1 }
     // The effect list is at most 512 bytes and each numeric factor is at most one million.
-    let total = req.playback.frames * req.playback.effects.len() * req.playback.loops
+    let total = req.playback.frames * std.num.max(1, req.playback.effects.len()) * req.playback.loops
     if req.animation_format.is_some() && total > glyphbolt.MAX_ENCODED_FRAMES {
         fail Usage { message: "Use at most 2046 frames across all effects and loops for GIF or WebP." }
     }
@@ -161,7 +165,13 @@ priv fn animation_help() -> str {
 of equal height without delays or cursor controls. Frame 0 starts blank.
 One frame shows the finished text. Use --output with --snapshot or --format gif or webp.
 
-  --list-effects     Print one name per line and exit. Use on its own.
+  --list-effects     Print built-in names one per line and exit. Use alone.
+  --plugin FILE      Read one local declarative effect (regular file, no
+                     final symlink, up to 8192 bytes). Omit --effect,
+                     --picker, --list-effects, --include and --exclude.
+  --fx-NAME VALUE    Set a declared number or quoted #RRGGBB colour.
+                     Run animate --plugin FILE --help for names, bounds
+                     and defaults. No plugins are loaded automatically.
   --picker           Browse effects on an ANSI terminal (stdin and stdout,
                      40x8 or larger). Start with TEXT, --input FILE or
                      Glyphbolt, one named effect and the middle frame.
@@ -195,6 +205,22 @@ Terminal playback only:
                      Omit --frames, --loops and --hold-ms.
   --alternate-screen Restore the previous screen on exit (default inline).
   --hold-ms N        Extra time on the final frame, 0..60000 ms (default 0).
+
+Plugin files use printable ASCII with LF or CRLF. Put one instruction on
+each line of up to 160 bytes. Start comment lines with #. Names start
+with a letter. Use 1..24 lowercase letters, digits or single internal hyphens.
+  effect NAME        First instruction. Choose a new lowercase name.
+  number NAME DEFAULT MIN MAX   Decimal integers, 0..16384 (up to 5 digits).
+  colour NAME #RRGGBB           Up to 8 settings. Declare before use.
+  offset X Y         Start relative to the final cell (default 0 0).
+  scatter X Y        Seeded random radii (nonnegative, default 0 0).
+  bend X Y           Quadratic control from the final cell (default line).
+  stagger ORDER N    columns, reverse, rows or random. Delay 0..95% (default 0).
+  ease NAME          linear (default), in-quad, out-quad, in-out-quad or smooth.
+  tint #RRGGBB       Fade from this foreground to the original (default off).
+Use each setting as $$NAME in place of a number or colour. Prefix negative
+offsets and controls with a minus sign. Choose at least one offset, scatter,
+bend, stagger or tint. Use each at most once. Try examples/arc.effect.
 
 Animate up to 65536 visible or styled cells, 256 bytes per grapheme.
 At most 134217728 canvas cells and as many decoded input bytes counted

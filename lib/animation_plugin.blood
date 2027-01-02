@@ -1,0 +1,212 @@
+namespace glyphbolt
+
+pub const MAX_PLUGIN_BYTES: u64 = 8192
+pub const MAX_PLUGIN_SETTINGS: u64 = 8
+pub const MAX_PLUGIN_NAME: u64 = 24
+
+@derive(Copy, Eq)
+pub enum PluginProblem {
+    Header, Name, Duplicate, Syntax, Number, Colour, Reference, Unused,
+    Empty, Limit, Control, UnknownSetting, InvalidSetting,
+}
+
+/// Lines count from one. Zero denotes a problem without a specific source line.
+@derive(Copy, Eq)
+pub struct PluginError { pub line: u64, pub kind: PluginProblem }
+
+pub fn PluginError.message(error: PluginError) -> str {
+    match error.kind {
+        .Header => "Start with effect NAME. Choose a name other than random or a built-in effect.",
+        .Name => "Use 1..24 lowercase ASCII letters or digits, starting with a letter, with optional single hyphens between words.",
+        .Duplicate => "Declare each setting and each motion or styling instruction only once.",
+        .Syntax => "Check the instruction, argument count and allowed values.",
+        .Number => "Use decimal numbers in 0..16384 and percentages in 0..95. Keep defaults and references in range.",
+        .Colour => "Use a colour in #RRGGBB form.",
+        .Reference => "Reference a previously declared setting of the correct type.",
+        .Unused => "Use each declared setting in the effect.",
+        .Empty => "Supply at least one offset, scatter, bend, stagger or tint.",
+        .Limit => "Use at most 8192 bytes, 160 bytes per line and 8 settings.",
+        .Control => "Use printable ASCII and LF or CRLF line endings.",
+        .UnknownSetting => "Use only declared settings and override each at most once.",
+        .InvalidSetting => "Setting outside its declared range or type.",
+    }
+}
+
+/// A missing range denotes an RGB colour. The default is unchanged by overrides.
+pub struct EffectSetting {
+    pub name: str
+    pub initial: str
+    pub range: Option<(u64, u64)>
+    priv line: u64
+    priv value: u64
+    priv used: bool = false
+}
+
+pub struct EffectOverride { pub name: str, pub value: str }
+
+/// A validated, resolved motion description. Parsing and rendering require no host access.
+pub struct EffectPlugin {
+    priv name: str
+    priv settings: Vec<EffectSetting> = []
+    priv motion: PluginMotion = .{}
+}
+
+pub fn EffectPlugin.name(plugin: EffectPlugin) -> view str { plugin.name }
+pub fn EffectPlugin.settings(plugin: EffectPlugin) -> view Vec<EffectSetting> { plugin.settings }
+
+priv fn plugin_name(name: str) fails { PluginProblem } {
+    if name.is_empty() || name.len() > MAX_PLUGIN_NAME || name.ends_with("-") { fail .Name }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b >= 'a' && b <= 'z' { continue }
+        if i == 0 || !(std.text.is_ascii_digit(b) || (b == '-' && name.byte(i - 1) != '-')) { fail .Name }
+    }
+}
+
+priv fn plugin_number(text: str, max: u64) -> u64 fails { PluginProblem } {
+    if text.is_empty() || text.len() > 5 { fail .Number }
+    let value = 0u64
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if !std.text.is_ascii_digit(b) { fail .Number }
+        value = 10 * value + (b - '0').to_u64()
+    }
+    if value > max { fail .Number }
+    value
+}
+
+priv fn plugin_value(text: str, range: Option<(u64, u64)>) -> u64 fails { PluginProblem } {
+    if range is .Some((low, high)) {
+        let value = plugin_number(text, high)?
+        if value < low { fail .Number }
+        return value
+    }
+    let .Some(.Rgb { r, g, b }) = parse_colour(text) else { fail .Colour }
+    r.to_u64() * 65536 + g.to_u64() * 256 + b.to_u64()
+}
+
+priv fn declare_setting(mut plugin: EffectPlugin, words: [str], line: u64, overrides: [EffectOverride])
+    fails { PluginProblem } {
+    let number = words[0] == "number"
+    if words.len() != (if number { 5 } else { 3 }) { fail .Syntax }
+    plugin_name(words[1])?
+    if (plugin.settings.any { item => item.name == words[1] }) { fail .Duplicate }
+    if plugin.settings.len() == MAX_PLUGIN_SETTINGS { fail .Limit }
+    let range: Option<(u64, u64)> = .None
+    if number {
+        range = .Some((plugin_number(words[3], 16384)?, plugin_number(words[4], 16384)?))
+    }
+    // Validate the default even if the caller supplies a replacement.
+    let value = plugin_value(words[2], range)?
+    for item in overrides {
+        if item.name == words[1] {
+            value = plugin_value(item.value, range) ?? fail .InvalidSetting
+        }
+    }
+    plugin.settings.push(EffectSetting { name: words[1].clone(), initial: words[2].clone(), range, line, value })
+}
+
+// Check the full declared range at each use. Every advertised setting value
+// works in every instruction that references it, including percentages.
+priv fn plugin_operand(mut plugin: EffectPlugin, word: str, range: Option<(u64, u64)>) -> u64 fails { PluginProblem } {
+    if !word.starts_with("$$") { return plugin_value(word, range)? }
+    for item in mut plugin.settings {
+        if item.name != word[1..] { continue }
+        if range.is_some() != item.range.is_some() { fail .Reference }
+        if range is .Some((_, max)) && item.range is .Some((_, high)) && high > max { fail .Number }
+        item.used = true
+        return item.value
+    }
+    fail .Reference
+}
+
+priv fn plugin_axis(mut plugin: EffectPlugin, word: str, signed: bool) -> i64 fails { PluginProblem } {
+    let negative = signed && word.starts_with("-")
+    let start = if negative { 1u64 } else { 0u64 }
+    let n = plugin_operand(mut plugin, word[start..], .Some((0, 16384)))?
+    if negative { -n.to_i64() } else { n.to_i64() }
+}
+
+priv fn plugin_instruction(mut plugin: EffectPlugin, words: [str], line: u64, overrides: [EffectOverride],
+                           mut seen: Set<str>) fails { PluginProblem } {
+    let key: view str = words[0]
+    if plugin.name.is_empty() {
+        if key != "effect" || words.len() != 2 { fail .Header }
+        plugin_name(words[1])?
+        if words[1] == "random" || (TEXT_EFFECTS.any { effect => effect.name() == words[1] }) { fail .Header }
+        plugin.name = words[1].clone()
+        return
+    }
+    if key is "number" | "colour" { return declare_setting(mut plugin, words, line, overrides)? }
+    if key == "effect" || !seen.insert(key.to_owned()) { fail .Duplicate }
+    match key {
+        "offset" | "bend" | "scatter" if words.len() == 3 => {
+            let x = plugin_axis(mut plugin, words[1], key != "scatter")?
+            let y = plugin_axis(mut plugin, words[2], key != "scatter")?
+            let point = Point { x, y }
+            if key == "offset" { plugin.motion.offset = point }
+            else if key == "bend" { plugin.motion.bend = .Some(point) }
+            else { plugin.motion.scatter = point }
+        },
+        "stagger" if words.len() == 3 => {
+            plugin.motion.order = match words[1] {
+                "columns" => .Columns, "reverse" => .Reverse, "rows" => .Rows, "random" => .Random,
+                _ => fail .Syntax,
+            }
+            let percent = plugin_operand(mut plugin, words[2], .Some((0, 95)))?
+            plugin.motion.stagger = percent * 10_000
+        },
+        "ease" if words.len() == 2 => {
+            plugin.motion.ease = match words[1] {
+                "linear" => .Linear, "in-quad" => .InQuad, "out-quad" => .OutQuad,
+                "in-out-quad" => .InOutQuad, "smooth" => .Smooth, _ => fail .Syntax,
+            }
+        },
+        "tint" if words.len() == 2 => {
+            let tint = plugin_operand(mut plugin, words[1], .None)?
+            plugin.motion.tint = .Some(tint.to_u32())
+        },
+        _ => fail .Syntax,
+    }
+}
+
+/// Parse a single effect and bind its optional, named overrides. All names
+/// and values are data. No part of the source is evaluated as a program.
+pub fn EffectPlugin.parse(source: str, overrides: [EffectOverride] = []) -> EffectPlugin fails { PluginError } {
+    if source.len() > MAX_PLUGIN_BYTES || overrides.len() > MAX_PLUGIN_SETTINGS {
+        fail PluginError { line: 0, kind: .Limit }
+    }
+    let plugin = EffectPlugin { name: "" }
+    let seen = Set.new<str>()
+    let next = 0u64
+    let line = 0u64
+    while next < source.len() {
+        line += 1
+        let start = next
+        let end = std.bytes.next_line(source, mut next)
+        if end - start > 160 { fail PluginError { line, kind: .Limit } }
+        if next == source.len() && source.ends_with("\r") { fail PluginError { line, kind: .Control } }
+        for i in start..end {
+            if source.byte(i) < 32 || source.byte(i) > 126 { fail PluginError { line, kind: .Control } }
+        }
+        let words = source[start..end].split_whitespace()
+        if words.is_empty() || words[0].starts_with("#") { continue }
+        plugin_instruction(mut plugin, words, line, overrides, mut seen) catch { kind =>
+            fail PluginError { line, kind }
+        }
+    }
+    if plugin.name.is_empty() { fail PluginError { line: 1, kind: .Header } }
+    for setting in plugin.settings {
+        if !setting.used { fail PluginError { line: setting.line, kind: .Unused } }
+    }
+    if seen.is_empty() || (seen.len() == 1 && seen.contains("ease")) {
+        fail PluginError { line: std.num.max(1, line), kind: .Empty }
+    }
+    let given = Set.new<str>()
+    for item in overrides {
+        if !(plugin.settings.any { setting => setting.name == item.name }) || !given.insert(item.name.clone()) {
+            fail PluginError { line: 0, kind: .UnknownSetting }
+        }
+    }
+    move plugin
+}

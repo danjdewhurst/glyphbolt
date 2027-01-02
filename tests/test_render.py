@@ -377,7 +377,7 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions image --polite) == *" off "* ]] || exit 53
             [[ $(suggestions image --duration-ms) != *"--"* ]] || exit 54
             [[ $(suggestions diagram) == *" --coordinates "* ]] || exit 23
-            [[ $(suggestions animate) == *" --snapshot "* ]] || exit 27
+            [[ $(suggestions animate) == *" --snapshot "* && $(suggestions animate) == *" --plugin "* ]] || exit 27
             [[ $(suggestions animate --effect) == *" slide "* ]] || exit 28
             [[ $(suggestions animate --colour) == *" 16 "* ]] || exit 29
             [[ $(suggestions animate --gradient-direction) == *" diagonal "* ]] || exit 30
@@ -395,6 +395,9 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions image --dither) == *" diffusion "* ]] || exit 19
             [[ $(suggestions image --grid) != *"--"* ]] || exit 27
             [[ $(suggestions image --margin) != *"--"* ]] || exit 28
+            COMP_WORDS=(gbolt animate --plugin examples/ar); COMP_CWORD=3
+            _glyphbolt
+            [[ " ${COMPREPLY[*]} " == *" examples/arc.effect "* ]] || exit 33
             COMP_WORDS=(gbolt image --files-from examples/ri); COMP_CWORD=3
             _glyphbolt
             [[ " ${COMPREPLY[*]} " == *" examples/ridge.png "* ]] || exit 29
@@ -442,7 +445,7 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions image --polite) == *" off "* ]] || exit 53
                 [[ $(suggestions image --duration-ms) != *"--"* ]] || exit 54
                 [[ $(suggestions diagram) == *" --coordinates "* ]] || exit 21
-                [[ $(suggestions animate) == *" --snapshot "* ]] || exit 27
+                [[ $(suggestions animate) == *" --snapshot "* && $(suggestions animate) == *" --plugin "* ]] || exit 27
                 [[ $(suggestions animate --effect) == *" slide "* ]] || exit 28
                 [[ $(suggestions animate --colour) == *" 16 "* ]] || exit 29
                 [[ $(suggestions animate --gradient-direction) == *" diagonal "* ]] || exit 30
@@ -461,6 +464,8 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions image --grid) != *"--"* ]] || exit 25
                 [[ $(suggestions image --margin) != *"--"* ]] || exit 26
                 _files() { print -r -- "files $PREFIX" }
+                words=(gbolt animate --plugin examples/ar); CURRENT=4; PREFIX=examples/ar
+                [[ $(_glyphbolt) == "files examples/ar" ]] || exit 33
                 words=(gbolt image --files-from examples/ri); CURRENT=4; PREFIX=examples/ri
                 [[ $(_glyphbolt) == "files examples/ri" ]] || exit 27
                 for command in image draw; do

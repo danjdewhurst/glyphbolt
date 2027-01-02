@@ -447,7 +447,10 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
     if !req.font.is_empty() && !(req.command is .Banner) {
         fail Usage { message: "Use --font with banner." }
     }
-    if req.command is .Animate && !req.help { check_animation_options(mut req, seen)? }
+    if req.command is .Animate {
+        check_plugin_options(req.playback)?
+        if !req.help { check_animation_options(mut req, seen)? }
+    }
     if !(req.command is .Text | .Banner | .Draw | .Animate) && !seen.is_empty() {
         fail Usage { message: "Render options need text or banner." }
     }

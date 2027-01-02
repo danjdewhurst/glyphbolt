@@ -454,6 +454,20 @@ printf 'Glyph\nbolt' | ./gbolt animate --width 5 --height 4 --text-anchor s --fr
 blood bench -k bench_animation_atmosphere --samples 31
 ```
 
+## Local text effect v1
+
+Load [arc.effect](../examples/arc.effect), override two settings and compare
+all [nine plain frames](plugin.txt) on a 17×6 canvas. A baseline needs the
+same file and fixture. The library benchmark parses a separate effect,
+binds a setting, applies seeded scatter and samples frame 500,000 of a
+million-frame animation. It includes RGB encoding on an 80×24 banner.
+
+```sh
+./gbolt animate Glyphbolt --width 17 --height 6 --text-anchor s --frames 9 --seed 7 \
+    --no-colour --plugin examples/arc.effect --fx-rise 6 --fx-drift 4 | cmp - benchmarks/plugin.txt
+blood bench -k bench_animation_plugin --samples 31
+```
+
 ## Simulations v1
 
 The CLI comparison samples frame 15 of each [simulation](../docs/simulations.md)

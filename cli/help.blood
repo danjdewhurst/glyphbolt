@@ -140,6 +140,7 @@ collision. The smush mode uses the font's own rules.
                      else { "Save instead of writing to stdout. Default: create only." }
         let examples = if command is .Animate {
             "  glyphbolt animate --list-effects
+  glyphbolt animate --plugin examples/arc.effect --help
   gbolt animate Glyphbolt --picker --effect waves --frames 31 --seed 7
   glyphbolt animate 'Hello!' --effect random --include rain,pour --seed 7
   glyphbolt animate 'Hello!' --effect slide,expand --frames 40 --fps 20 --loops 2
@@ -240,7 +241,7 @@ Exit codes: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout erro
 priv fn completions(shell: str) -> str fails { Usage } {
     let flags = "--format --raster-font --raster-bg --input --encoding --control --paragraphs --blank-lines --filter --output --overwrite --width --height --wrap --tab-width --text-anchor --canvas-anchor --viewport --ignore-terminal --ascii --colour --no-colour --preserve-colour --fg --bg --json-errors --help"
     let effects = effect_names(" ")
-    let animation = "--plays $flags --list-effects --picker --effect --include --exclude --frames --loops --fps --seed --snapshot --continuous --alternate-screen --hold-ms --no-newline --fade-background --gradient --gradient-steps --gradient-direction"
+    let animation = "--plays $flags --list-effects --picker --plugin --effect --include --exclude --frames --loops --fps --seed --snapshot --continuous --alternate-screen --hold-ms --no-newline --fade-background --gradient --gradient-steps --gradient-direction"
     let banner = "$flags --font --font-entry --direction --horizontal --vertical --show-hardblank"
     let actions = "list inspect preview validate install"
     let diagrams = "--format --raster-font --raster-bg --direction --spacing-x --spacing-y --padding --coordinates --width --ignore-terminal --ascii --colour --no-colour --input --output --overwrite --json-errors --help"
@@ -284,7 +285,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
         esac
     done
     case \"$${COMP_WORDS[COMP_CWORD-1]}\" in
-        --input|--files-from|--control|--output|--font|--raster-font|--to|install|list|inspect|validate|preview) paths=2 ;;
+        --input|--files-from|--plugin|--control|--output|--font|--raster-font|--to|install|list|inspect|validate|preview) paths=2 ;;
         --) (( paths )) || return; paths=2 ;;
         --width|--height|--spacing-x|--spacing-y|--padding|--tab-width|--viewport|--font-entry|--sample|bash|zsh) return ;;
         --effect|--include|--exclude)
@@ -299,7 +300,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
             fi
             words='$classes' ;;
         --gradient-direction) words='horizontal vertical diagonal reverse-diagonal' ;;
-        --plays|--frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--duration-ms|--step-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
+        --fx-*|--plays|--frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--duration-ms|--step-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
         --raster-bg) words='transparent' ;;
         --format) if (( movie )); then words='$EXPORT_NAMES'; else words='$STILL_NAMES'; fi ;;
         --filter) words='$filters' ;;
@@ -365,7 +366,7 @@ _glyphbolt() {
         esac
     done
     case $$words[CURRENT-1] in
-        --input|--files-from|--control|--output|--font|--raster-font|--to|install|list|inspect|validate|preview) _files; return ;;
+        --input|--files-from|--plugin|--control|--output|--font|--raster-font|--to|install|list|inspect|validate|preview) _files; return ;;
         --) if (( paths )); then _files; fi; return ;;
         --width|--height|--spacing-x|--spacing-y|--padding|--tab-width|--viewport|--font-entry|--sample|bash|zsh) return ;;
         --effect|--include|--exclude)
@@ -375,7 +376,7 @@ _glyphbolt() {
                 elif [[ $$words[CURRENT-1] == --effect ]]; then choices=($effects random); fi
             else choices=($classes); fi ;;
         --gradient-direction) choices=(horizontal vertical diagonal reverse-diagonal) ;;
-        --plays|--frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--duration-ms|--step-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
+        --fx-*|--plays|--frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--duration-ms|--step-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
         --raster-bg) choices=(transparent) ;;
         --format) if (( movie )); then choices=($EXPORT_NAMES); else choices=($STILL_NAMES); fi ;;
         --filter) choices=($filters) ;;

@@ -1,0 +1,129 @@
+namespace glyphbolt
+
+test "animation plugin resolves typed references and follows a quadratic arc in display cells" {
+    let source = "effect arc-2\r\nnumber step 4 1 8\r\ncolour glow #ffff00\r\n
+offset $$step 0
+bend 2 -$$step
+tint $$glow"
+    let plugin = EffectPlugin.parse(source, [.{ name: "glow", value: "#0000ff" }])?
+    assert plugin.name() == "arc-2" && plugin.settings().len() == 2
+    assert plugin.settings()[0].range == .Some((1, 8))
+    assert plugin.settings()[1].range.is_none() && plugin.settings()[1].initial == "#ffff00"
+    let grid = layout("A界é", width: 8, height: 5, text_anchor: .SW,
+                      style: .{ fg: .Rgb { r: 255, g: 0, b: 0 }, bg: .Indexed(4) })?
+    let seq = grid.animate_plugin(plugin, 0, 1, frames: 5)?
+    assert seq.sprite_count() == 3 && seq.frame_count() == 5
+    assert seq.frame(0)?.grid.to_text(.Truecolour) == "\n\n\n\n\n"
+    let mid = seq.frame(2)?.grid
+    assert mid.to_text(.Plain) == "\n\n  A界é\n\n\n"
+    let .Some(cell) = mid.cell(3, 2) else { assert false; return }
+    assert cell.text == "界" && cell.style.bg == .Indexed(4)
+    assert cell.style.fg == .Rgb { r: 128, g: 0, b: 128 }
+    assert seq.frame(4)?.grid.to_text(.Truecolour) == grid.to_text(.Truecolour)
+    let other = EffectPlugin.parse(source, [.{ name: "step", value: "2" }])?
+    let changed = grid.animate_plugin(other, 0, 1, frames: 5)?
+    assert changed.frame(2)?.grid.to_text(.Plain) == "\n\n\n  A界é\n\n"
+    assert seq.frame(2)?.grid.to_text(.Truecolour) == mid.to_text(.Truecolour)
+}
+
+test "animation plugin staggers by the leading display cell and drops clipped glyphs whole" {
+    let grid = layout("A界BC\nZ", width: 5)?
+    let cols = EffectPlugin.parse("effect scan\nstagger columns 80")?
+    let reverse = EffectPlugin.parse("effect scan\nstagger reverse 80")?
+    let rows = EffectPlugin.parse("effect scan\nstagger rows 80")?
+    let slide = EffectPlugin.parse("effect shift\noffset -4 0")?
+    let a = grid.animate_plugin(cols, 0, 1, frames: 11)?
+    let b = grid.animate_plugin(reverse, 0, 1, frames: 11)?
+    let c = grid.animate_plugin(rows, 0, 1, frames: 11)?
+    let d = grid.animate_plugin(slide, 0, 1, frames: 11)?
+    assert a.frame(2)?.grid.to_text(.Plain) == "A界\nZ\n"
+    assert b.frame(2)?.grid.to_text(.Plain) == "   BC\n\n"
+    assert c.frame(2)?.grid.to_text(.Plain) == "A界BC\n\n"
+    assert d.frame(5)?.grid.to_text(.Plain) == " BC\n\n"
+}
+
+test "animation plugin preserves the seed, loop clock, gradient and viewport across direct seeks" {
+    let plugin = EffectPlugin.parse("effect fountain\nscatter 3 2\nease smooth\nstagger random 47\nbend 0 -3\ntint #e06010")?
+    let grid = layout("A界é\nGlyphbolt", width: 13, height: 6, text_anchor: .Centre,
+                      viewport_width: 15, viewport_height: 8, canvas_anchor: .SE)?
+    let opts = AnimationOptions { frames: 31, fps: 29, gradient: .Some(.{ stops: [0x00ff00, 0x0000ff] }) }
+    let seq = grid.animate_plugin(plugin, 7, 2, opts)?
+    let other = grid.animate_plugin(plugin, 8, 1, opts)?
+    let (cols, rows) = seq.extent()
+    assert cols == 15 && rows == 8
+    assert seq.frame(15)?.grid.to_text(.Truecolour) != other.frame(15)?.grid.to_text(.Truecolour)
+    for i in [46u64, 0, 61, 30, 15, 31, 50] {
+        let frame = seq.frame(i)?
+        assert frame.index == i && frame.time_us == i * 1_000_000 / 29
+        assert frame.grid.to_text(.Truecolour) == seq.frame(i % 31)?.grid.to_text(.Truecolour)
+    }
+    let expected = grid.animate(opts)?.frame(0)?.grid.to_text(.Truecolour)
+    assert seq.frame(61)?.grid.to_text(.Truecolour) == expected
+    opts.frames = 1
+    let one = grid.animate_plugin(plugin, 0, 2, opts)?
+    assert one.frame(1)?.grid.to_text(.Truecolour) == expected
+    opts.frames = MAX_ANIMATION_FRAMES
+    let long = grid.animate_plugin(plugin, 7, 1, opts)?
+    assert long.frame(999_999)?.grid.to_text(.Truecolour) == expected
+    assert long.frame(333_333)?.grid.to_text(.Truecolour) == seq.frame(10)?.grid.to_text(.Truecolour)
+    assert (try long.frame(MAX_ANIMATION_FRAMES)) is .Err(.InvalidFrame)
+    assert (try grid.animate_plugin(plugin, 0, 2, opts)) is .Err(.InvalidClock)
+    assert (try grid.animate_plugin(plugin, 0, 0, frames: 1)) is .Err(.InvalidClock)
+    assert (try grid.animate_plugin(plugin, 0, 1, frames: 0)) is .Err(.InvalidClock)
+    assert (try grid.animate_plugin(plugin, 0, std.u64.MAX, frames: std.u64.MAX)) is .Err(.InvalidClock)
+}
+
+test "animation plugin checks declarations and every possible value before applying overrides" {
+    for name in ["", "A", "1x", "x--y", "-x", "x-", "x_y", "a=b", "abcdefghijklmnopqrstuvwxyz", "random", "slide"] {
+        assert (try EffectPlugin.parse("effect $name\noffset 0 1")) is .Err(PluginError { line: 1, .. })
+    }
+    for line in ["effect two", "oops", "loop forever", "offset 0", "offset 0 1 2", "offset 0 16385",
+                 "offset +2 1", "scatter -1 0", "ease bouncy", "tint red", "stagger random 96", "stagger x 1",
+                 "number n 11 1 10", "number n 1 2 1", "tint $$n", "offset $$n 0", "tint #000000\t", "# \x1b",
+                 "# \u{202e}", "# \x7f", "# comment\r", std.text.repeat("a", 161)] {
+        assert (try EffectPlugin.parse("effect one\n$line")) is .Err(PluginError { line: 2, .. })
+    }
+    for pair in ["offset 0 1\noffset 1 0", "number n 1 0 2\ncolour n #ff00ff", "number n 1 0 2\ntint $$n",
+                 "number n 1 0 96\nstagger rows $$n", "colour c #ff0000\nbend 2 $$c", "ease smooth\nease linear"] {
+        assert (try EffectPlugin.parse("effect one\n$pair")) is .Err(PluginError { line: 3, .. })
+    }
+    assert (try EffectPlugin.parse("effect one\nease linear")) is .Err(PluginError { kind: .Empty, .. })
+    assert (try EffectPlugin.parse("effect one\nnumber n 1 0 2\ntint #ff0000")) is .Err(PluginError { kind: .Unused, line: 2 })
+    let src = "effect one\nnumber dx 1 0 2\noffset $$dx 0"
+    for value in ["-1", "3", "000001", "", "1.0", "#00ff00"] {
+        assert (try EffectPlugin.parse(src, [.{ name: "dx", value: value.clone() }])) is .Err(PluginError { kind: .InvalidSetting, line: 2 })
+    }
+    let flag = EffectOverride { name: "dx", value: "1" }
+    assert (try EffectPlugin.parse(src, [flag.clone(), flag])) is .Err(PluginError { kind: .UnknownSetting, line: 0 })
+    assert (try EffectPlugin.parse(src, [.{ name: "n", value: "1" }])) is .Err(PluginError { kind: .UnknownSetting, line: 0 })
+    assert (try EffectPlugin.parse(std.text.repeat("#", MAX_PLUGIN_BYTES + 1))) is .Err(PluginError { kind: .Limit, .. })
+}
+
+test "animation plugin accepts all eight operands within the source and coordinate limits" {
+    let script = "effect edge
+number a 16384 0 16384
+number b 16384 0 16384
+number c 16384 0 16384
+number d 16384 0 16384
+number e 16384 0 16384
+number f 16384 0 16384
+number g 95 0 95
+colour h #08f9ac
+offset -$$a $$b
+bend $$c -$$d
+scatter $$e $$f
+stagger random $$g
+tint $$h
+ease smooth
+"
+    let extra = std.text.repeat("\n", MAX_PLUGIN_BYTES - script.len())
+    let plugin = EffectPlugin.parse("$script$extra")?
+    assert plugin.settings().len() == MAX_PLUGIN_SETTINGS
+    let grid = layout("界", width: 2, height: MAX_HEIGHT, text_anchor: .S)?
+    let seq = grid.animate_plugin(plugin, std.u64.MAX, 1, frames: MAX_ANIMATION_FRAMES)?
+    let sample = seq.frame(970_000)?
+    assert sample.grid.height() == MAX_HEIGHT
+    assert seq.frame(999_999)?.grid.to_text(.Plain) == grid.to_text(.Plain)
+    assert (try EffectPlugin.parse("${script}number i 0 0 1")) is .Err(PluginError { kind: .Limit, line: 16 })
+    assert (try EffectPlugin.parse("$script$extra\n")) is .Err(PluginError { kind: .Limit, line: 0 })
+}

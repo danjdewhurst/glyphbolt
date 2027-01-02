@@ -38,6 +38,9 @@ pub fn TextSequence.sprite_count(seq: TextSequence) -> u64 { seq.movie.len() }
 pub fn TextSequence.frame(mut seq: TextSequence, index: u64) -> AnimationFrame fails { AnimationError } {
     if index >= seq.frames { fail .InvalidFrame }
     let count = seq.movie.frame_count()
+    let local = index % count
+    // A plugin has its own prepared motion and no built-in effects to switch.
+    if seq.effects.is_empty() { return animation_frame(seq.movie, local, index - local) }
     // All reveals have the same endpoints. Without intermediate frames
     // one set of tracks can serve the whole sequence, even on random seeks.
     let effect = if count <= 2 { TextEffect.Wipe } else { seq.effects[index / count % seq.effects.len()] }
@@ -46,6 +49,5 @@ pub fn TextSequence.frame(mut seq: TextSequence, index: u64) -> AnimationFrame f
         set_text_effect(mut seq.movie, effect, seq.seed)?
         seq.active = .Some(effect)
     }
-    let local = index % count
     animation_frame(seq.movie, local, index - local)
 }

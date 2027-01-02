@@ -1,0 +1,8 @@
+# Slide each glyph sideways by a different seeded distance.
+effect skitter
+number reach 6 0 32
+number lag 35 0 95
+scatter $reach 0
+stagger random $lag
+ease out-quad
+tint #8e8cff
