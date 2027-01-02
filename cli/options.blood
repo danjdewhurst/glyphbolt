@@ -16,6 +16,8 @@ priv struct Request {
     auto_symbols: bool = false
     quantisation: glyphbolt.Quantisation = .Rgb
     auto_orient: bool = true
+    graphics: GraphicsMode = .Characters
+    graphics_options: glyphbolt.GraphicsOptions = glyphbolt.GraphicsOptions { compress: false }
     batch: ImageBatch = ImageBatch {}
     motion: ImagePlayback = ImagePlayback {}
     shapes: ShapeOptions = ShapeOptions {}
@@ -210,6 +212,7 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
                 },
                 "--speed" => { req.motion.speed = animation_number(key, value, 1, 10_000)? },
                 "--slideshow-ms" => { req.motion.slides_ms = animation_number(key, value, 1, 60_000)? },
+                "--graphics" | "--passthrough" | "--escape-compression" => { set_graphics(mut req, key, value)? },
                 "--files-from" => {
                     req.batch.from_list = true
                     req.input = value.clone()

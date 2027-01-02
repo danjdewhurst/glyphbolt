@@ -1,0 +1,87 @@
+namespace glyphbolt
+
+test "graphics rejects bad sizes, overflow and partial RGBA before encoding" {
+    for protocol in [GraphicsProtocol.Kitty, .ITerm2, .Sixel] {
+        let src = PixelImage { width: 0, height: 1, rgba: [] }
+        assert (try src.to_graphics(protocol)) is .Err(.InvalidImage)
+        src.width = 1
+        src.rgba = [1, 2, 3]
+        assert (try src.to_graphics(protocol)) is .Err(.InvalidImage)
+        src.width = std.u64.MAX
+        src.height = std.u64.MAX
+        assert (try src.to_graphics(protocol)) is .Err(.PixelLimit)
+        src.width = MAX_GRAPHICS_SIDE
+        src.height = MAX_GRAPHICS_PIXELS / src.width + 1
+        assert (try src.to_graphics(protocol)) is .Err(.PixelLimit)
+    }
+}
+
+test "graphics Kitty sends direct RGBA, quiet continuations and optional deflate" {
+    let one = PixelImage { width: 1, height: 1, rgba: [255, 0, 0, 128] }
+    assert one.to_graphics(.Kitty)? == "\x1b_Ga=T,t=d,f=32,s=1,v=1,q=2,m=0;/wAAgA==\x1b\\"
+    let src = PixelImage { width: 769, height: 1, rgba: Vec.filled<u8>(3076, 0) }
+    let plain = src.to_graphics(.Kitty, compress: false)?
+    let first = "\x1b_Ga=T,t=d,f=32,s=769,v=1,q=2,m=1;"
+    assert plain.starts_with(first)
+    assert plain[first.len()..first.len() + 4096] == std.text.repeat("A", 4096)
+    assert plain.ends_with("\x1b\\\x1b_Gq=2,m=0;AAAAAA==\x1b\\")
+    let packed = src.to_graphics(.Kitty)?
+    assert packed.contains(",o=z,q=2,m=0;") && packed.len() < plain.len()
+    assert src.to_graphics(.Kitty, compress: false)? == plain
+}
+
+test "graphics iTerm2 re-encodes straight alpha as an inline PNG" {
+    let src = PixelImage { width: 2, height: 1, rgba: [1, 2, 3, 4, 10, 20, 30, 0] }
+    let wire = src.to_graphics(.ITerm2)?
+    let parts = wire.split(":")
+    assert parts.len() == 2 && parts[1].ends_with("\x1b\\")
+    let png = std.enc.base64_decode_vec(parts[1][..parts[1].len() - 2], .Standard)?
+    assert parts[0] == "\x1b]1337;File=inline=1;size=${png.len()}"
+    let roundtrip = decode_image(png)?
+    assert roundtrip.width == 2 && roundtrip.height == 1
+    assert roundtrip.rgba.view_of().eq(src.rgba.view_of())
+}
+
+test "graphics Sixel keeps empty bands, partial alpha and vertical bit order" {
+    let src = PixelImage { width: 2, height: 13, rgba: Vec.filled<u8>(104, 0) }
+    assert src.to_graphics(.Sixel)? == "\x1bP0;1q\"1;1;2;13?-?-?\x1b\\"
+    for i in [0u64, 2, 10, 25] {
+        src.rgba[i * 4] = 255
+        src.rgba[i * 4 + 3] = 128
+    }
+    // 63 + (1 + 2 + 32) = 98, 'b'. The last band uses column one.
+    assert src.to_graphics(.Sixel)? == "\x1bP0;1q\"1;1;2;13#0;2;50;0;0#0b-?-#0?@\x1b\\"
+}
+
+test "graphics Sixel compresses long runs and skips only trailing blank columns" {
+    let src = PixelImage { width: 260, height: 6, rgba: Vec.filled<u8>(6240, 255) }
+    let packed = src.to_graphics(.Sixel)?
+    let plain = src.to_graphics(.Sixel, compress: false)?
+    assert packed.ends_with("#0!255~!5~\x1b\\")
+    let repeated = std.text.repeat("~", 260)
+    assert plain.ends_with("$repeated\x1b\\")
+    assert packed.len() < plain.len()
+    assert src.to_graphics(.Sixel)? == packed
+}
+
+test "graphics passthrough doubles tmux escapes and splits screen string terminators" {
+    let out = ""
+    append_packet(mut out, "\x1b_Gtest", .Tmux)?
+    assert out == "\x1bPtmux;\x1b\x1b_Gtest\x1b\x1b\\\x1b\\"
+    out = ""
+    append_packet(mut out, "\x1bPq", .Screen)?
+    assert out == "\x1bP\x1bPq\x1b\x1b\\\x1bP\\\x1b\\"
+    let length = out.len()
+    assert (try append_packet(mut out, std.text.repeat("x", TMUX_COMMAND_LIMIT + 1), .Tmux)) is .Err(.TmuxLimit)
+    assert out.len() == length
+}
+
+test "graphics ANSI repeats preserve style boundaries, width, clusters and plain text" {
+    let text = "AAAAABBBBBB████ééé界界界"
+    let grid = layout(text, width: 40, style: .{ fg: .Indexed(1) })?
+    assert grid.to_text(.Plain, .Rgb, true) == "$text\n"
+    assert grid.to_text(.Ansi) == "\x1b[31m$text\x1b[0m\n"
+    assert grid.to_text(.Ansi, .Rgb, true) == "\x1b[31mAAAAAB\x1b[5b█\x1b[3bééé界界界\x1b[0m\n"
+    let mixed = layout("aaaaaa\x1b[32maaaaaa  ", width: 20, preserve_colour: true)?
+    assert mixed.to_text(.Ansi, .Rgb, true) == "a\x1b[5b\x1b[32ma\x1b[5b\x1b[0m\n"
+}

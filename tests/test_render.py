@@ -366,6 +366,11 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions draw) == *" --step-ms "* ]] || exit 34
             [[ $(suggestions draw --step-ms) != *"--"* ]] || exit 35
             [[ $(suggestions image --symbols) == *" braille "* ]] || exit 16
+            [[ $(suggestions image --graphics) == *" kitty "* ]] || exit 40
+            [[ $(suggestions image --graphics) == *" iterm2 "* ]] || exit 41
+            [[ $(suggestions image --graphics) == *" sixel "* ]] || exit 42
+            [[ $(suggestions image --passthrough) == *" screen "* ]] || exit 43
+            [[ $(suggestions image --escape-compression) == *" on "* ]] || exit 44
             [[ $(suggestions diagram) == *" --coordinates "* ]] || exit 23
             [[ $(suggestions animate) == *" --snapshot "* ]] || exit 27
             [[ $(suggestions animate --effect) == *" slide "* ]] || exit 28
@@ -421,6 +426,11 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions draw) == *" --step-ms "* ]] || exit 34
                 [[ $(suggestions draw --step-ms) != *"--"* ]] || exit 35
                 [[ $(suggestions image --symbols) == *" half "* ]] || exit 14
+                [[ $(suggestions image --graphics) == *" kitty "* ]] || exit 40
+                [[ $(suggestions image --graphics) == *" iterm2 "* ]] || exit 41
+                [[ $(suggestions image --graphics) == *" sixel "* ]] || exit 42
+                [[ $(suggestions image --passthrough) == *" screen "* ]] || exit 43
+                [[ $(suggestions image --escape-compression) == *" on "* ]] || exit 44
                 [[ $(suggestions diagram) == *" --coordinates "* ]] || exit 21
                 [[ $(suggestions animate) == *" --snapshot "* ]] || exit 27
                 [[ $(suggestions animate --effect) == *" slide "* ]] || exit 28

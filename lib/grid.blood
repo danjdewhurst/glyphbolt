@@ -125,8 +125,37 @@ priv fn visible_end(row: Row, mode: ColourMode) -> (u64, u64) {
     (count, end)
 }
 
+// REP repeats one graphic character. Keep wide cells and clusters with
+// combining marks literal. Only touch the text inside a single style run.
+priv fn repeat_cells(mut out: str, text: str) {
+    let literal = 0u64
+    let at = 0u64
+    while at < text.len() {
+        let next = std.text.next_grapheme(text, at)
+        let glyph = text[at..next]
+        let end = next
+        while end < text.len() {
+            let after = std.text.next_grapheme(text, end)
+            if text[end..after] != glyph { break }
+            end = after
+        }
+        // A one-digit repeat costs four bytes. Longer counts always save.
+        if end - next > 4 && std.text.decode_char(glyph, 0).len == glyph.len() &&
+           std.text.grapheme_width(glyph) == 1 {
+            out.push(text[literal..next])
+            out.push("\x1b[")
+            std.text.push_u64(mut out, (end - next) / glyph.len())
+            out.push("b")
+            literal = end
+        }
+        at = end
+    }
+    out.push(text[literal..])
+}
+
 // A row restores the default style before another image or a line break.
-priv fn write_row(mut out: str, row: Row, left: u64, mode: ColourMode, quantisation: Quantisation) {
+priv fn write_row(mut out: str, row: Row, left: u64, mode: ColourMode, quantisation: Quantisation,
+                  compress: bool) {
     let active = Style {}
     let (count, end) = visible_end(row, mode)
     if count == 0 { return }
@@ -138,7 +167,10 @@ priv fn write_row(mut out: str, row: Row, left: u64, mode: ColourMode, quantisat
             change_style(mut out, active, next, mode)
             active = next
         }
-        if i + 1 == count { out.push(run.text[..end]) }
+        if compress && !(mode is .Plain) {
+            let stop = if i + 1 == count { end } else { run.text.len() }
+            repeat_cells(mut out, run.text[..stop])
+        } else if i + 1 == count { out.push(run.text[..end]) }
         else { out.push(run.text) }
     }
     change_style(mut out, active, Style {}, mode)
@@ -147,18 +179,21 @@ priv fn write_row(mut out: str, row: Row, left: u64, mode: ColourMode, quantisat
 /// A viewport positions the canvas without clipping it or filling the rest of the screen.
 /// ANSI uses 16 theme colours. Indexed RGB keeps the xterm cube and grey
 /// ramp. DIN99d selects the nearest fixed colour by perceptual distance.
-pub fn Grid.to_text(grid: Grid, mode: ColourMode, quantisation: Quantisation = .Rgb) -> str {
+/// Plain output never contains REP, even when compression is requested.
+pub fn Grid.to_text(grid: Grid, mode: ColourMode, quantisation: Quantisation = .Rgb,
+                    compress: bool = false) -> str {
     let out = ""
-    let _ = write_grid_text(mut out, grid, mode, quantisation, std.u64.MAX)
+    let _ = write_grid_text(mut out, grid, mode, quantisation, std.u64.MAX, compress)
     out
 }
 
 // Explicit exports can exceed the file limit even when the input fits.
 // Stop at a row boundary and let the caller discard the partial result.
-priv fn write_grid_text(mut out: str, grid: Grid, mode: ColourMode, quantisation: Quantisation, limit: u64) -> bool {
+priv fn write_grid_text(mut out: str, grid: Grid, mode: ColourMode, quantisation: Quantisation,
+                        limit: u64, compress: bool = false) -> bool {
     for _ in 0..grid.above + grid.top { out.push("\n") }
     for row in grid.rows {
-        write_row(mut out, row, grid.left, mode, quantisation)
+        write_row(mut out, row, grid.left, mode, quantisation, compress)
         out.push("\n")
         if out.len() > limit { return false }
     }

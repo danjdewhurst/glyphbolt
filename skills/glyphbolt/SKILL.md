@@ -41,6 +41,8 @@ glyphbolt image ridge.png --width 80 --symbols half --colour rgb
 glyphbolt image ridge.png beacon.svg --grid 2 --width 79 --frame --labels --centre-x --ascii --no-colour
 ```
 
+**Terminal graphics.** For a single still, `glyphbolt image FILE --graphics auto` tries Kitty or iTerm2 and keeps a character fallback. Choose `--graphics kitty`, `iterm2` or `sixel` only for a known target. An explicit protocol emits terminal controls even in a pipe. For unattended checks pipe to `wc -c` or use a decoder. Omit `--format`, `--output` and character settings.
+
 **Animated images.** Start with a zero-based `--snapshot` of one GIF, APNG or animated WebP. For a bounded stream, replace it with `--play --frames 12`. The CLI uses stored timing on a terminal and in animated exports. Use `--slideshow-ms 900` for a list of stills.
 
 ```sh

@@ -1,0 +1,46 @@
+namespace glyphbolt
+
+// Share the 640x360 gradient, hard edges and alpha mask with image_grid.
+// Time only the terminal encoder, with no I/O or terminal detection.
+priv fn measure_graphics(mut b: std.perf.Bencher, protocol: GraphicsProtocol, compress: bool,
+                         hd: bool = false) -> u64 {
+    let src = if hd { bench_image_source(1920, 1080) } else { bench_image_source() }
+    let total = 0u64
+    while b.step() {
+        let wire = src.to_graphics(protocol, compress: compress) ?? return 0
+        total += wire.len().black_box()
+    }
+    total
+}
+
+pub fn bench_graphics_kitty(mut b: std.perf.Bencher) -> u64 {
+    measure_graphics(mut b, .Kitty, true)
+}
+
+pub fn bench_graphics_kitty_raw(mut b: std.perf.Bencher) -> u64 {
+    measure_graphics(mut b, .Kitty, false)
+}
+
+pub fn bench_graphics_iterm2(mut b: std.perf.Bencher) -> u64 {
+    measure_graphics(mut b, .ITerm2, true)
+}
+
+pub fn bench_graphics_sixel(mut b: std.perf.Bencher) -> u64 {
+    measure_graphics(mut b, .Sixel, true)
+}
+
+pub fn bench_graphics_sixel_raw(mut b: std.perf.Bencher) -> u64 {
+    measure_graphics(mut b, .Sixel, false)
+}
+
+pub fn bench_graphics_kitty_hd(mut b: std.perf.Bencher) -> u64 {
+    measure_graphics(mut b, .Kitty, true, true)
+}
+
+pub fn bench_graphics_iterm2_hd(mut b: std.perf.Bencher) -> u64 {
+    measure_graphics(mut b, .ITerm2, true, true)
+}
+
+pub fn bench_graphics_sixel_hd(mut b: std.perf.Bencher) -> u64 {
+    measure_graphics(mut b, .Sixel, true, true)
+}

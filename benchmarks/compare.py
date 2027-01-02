@@ -1,5 +1,6 @@
 """Benchmark prebuilt Glyphbolt binaries. Run from the repository root."""
 import argparse
+import base64
 import json
 import math
 import os
@@ -75,6 +76,9 @@ def benchmark(paths, workload="startup-v2", fixture_name="startup.txt", args=())
             expected[name] = b"Glyphbolt (development build)\n"
         else:
             expected[name] = fixture.read_bytes()
+            if fixture.suffix == ".b64":
+                # Keep terminal control sequences out of the fixture on disk.
+                expected[name] = base64.b64decode(expected[name].strip(), validate=True)
     for name in order:
         for _ in range(5):
             measure(paths[name], expected[name], args)
@@ -179,6 +183,8 @@ def main():
         "flight": ("APNG playback (32 × 7, 8 frames)", ("examples/flight.png",),
                    ("image", "examples/flight.png", "--play", "--frames", "8", "--width", "32",
                     "--ascii", "--no-colour")),
+        "sixel": ("Flight to Sixel (64 × 28 pixels)", ("examples/flight.png",),
+                  ("image", "examples/flight.png", "--graphics", "sixel")),
         "sheet": ("Labelled PNG and SVG sheet (79 columns)", ("examples/ridge.png", "examples/beacon.svg"),
                   ("image", "examples/ridge.png", "examples/beacon.svg", "--grid", "2", "--width", "79",
                    "--frame", "--labels", "--centre-x", "--ascii", "--no-colour")),
@@ -192,7 +198,7 @@ def main():
                 ("image", "examples/beacon.svg", "--width", "72", "--ascii", "--no-colour")),
     }
     for name, (_, sources, arguments) in workloads.items():
-        extension = {"gif-export": "gif", "webp-export": "webp"}.get(name, "txt")
+        extension = {"gif-export": "gif", "webp-export": "webp", "sixel": "b64"}.get(name, "txt")
         fixture = f"{name}.{extension}"
         builds = comparable_builds(paths, fixture, *sources)
         if "candidate" in builds:

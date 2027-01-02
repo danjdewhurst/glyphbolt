@@ -1,0 +1,138 @@
+namespace glyphbolt
+
+// Bound both the raster handed to a compressor and the final wire format.
+// The latter includes base64, escape sequences and multiplexer envelopes.
+pub const MAX_GRAPHICS_SIDE: u64 = 4096
+pub const MAX_GRAPHICS_PIXELS: u64 = 2_097_152
+pub const MAX_GRAPHICS_BYTES: u64 = 16_777_216
+
+@derive(Copy, Eq)
+pub enum GraphicsProtocol { Kitty, ITerm2, Sixel }
+
+@derive(Copy, Eq)
+pub enum Passthrough { None, Tmux, Screen }
+
+@derive(Copy)
+pub struct GraphicsOptions {
+    pub passthrough: Passthrough = .None
+    pub compress: bool = true
+}
+
+@derive(Copy, Eq)
+pub enum GraphicsError { InvalidImage, PixelLimit, OutputLimit, TmuxLimit, Png }
+
+pub fn GraphicsError.message(error: GraphicsError) -> str {
+    match error {
+        .InvalidImage => "Expected a non-empty image with four RGBA bytes per pixel.",
+        .PixelLimit => "Terminal graphics allow 4096 pixels per side and 2097152 pixels in total. Use a smaller image or --graphics characters.",
+        .OutputLimit => "Terminal graphics exceed 16 MiB. Use a smaller image or --graphics characters.",
+        .TmuxLimit => "Sixel requires one tmux packet up to 1 MiB. Use a smaller image or --graphics characters.",
+        .Png => "Cannot encode the decoded pixels as an inline PNG.",
+    }
+}
+
+// Commands here contain a leading ESC and generated ASCII. Append ST
+// before returning. tmux can insert controls between passthrough packets,
+// so a Sixel image (which has no continuations) must fit one packet.
+priv const TMUX_COMMAND_LIMIT: u64 = 1_048_576 - 13
+
+priv fn graphics_packet(move command: str, via: Passthrough) -> str fails { GraphicsError } {
+    if command.len() + 2 > MAX_GRAPHICS_BYTES { fail .OutputLimit }
+    if via is .None {
+        command.push("\x1b\\")
+        return command
+    }
+    if via is .Tmux {
+        if command.len() > TMUX_COMMAND_LIMIT { fail .TmuxLimit }
+        // Double both the initial ESC and the one in the inner ST.
+        return "\x1bPtmux;\x1b$command\x1b\x1b\\\x1b\\"
+    }
+    // Keep payloads within 200 bytes for older screen buffers. Leave
+    // one byte for the ESC in the inner ST, then wrap its '\' separately.
+    let size = command.len() + 2 + 4 * ((command.len() + 198) / 199 + 1)
+    if size > MAX_GRAPHICS_BYTES { fail .OutputLimit }
+    let out = std.text.with_capacity(size)
+    let at = 0u64
+    while at < command.len() {
+        let end = std.num.min(command.len(), at + 199)
+        out.push("\x1bP")
+        out.push(command[at..end])
+        if end == command.len() { out.push("\x1b") }
+        out.push("\x1b\\")
+        at = end
+    }
+    out.push("\x1bP\\\x1b\\")
+    out
+}
+
+priv fn append_packet(mut out: str, move command: str, via: Passthrough) fails { GraphicsError } {
+    let packet = graphics_packet(move command, via)?
+    if out.len() + packet.len() > MAX_GRAPHICS_BYTES { fail .OutputLimit }
+    out.push(packet)
+}
+
+// Drop an unhelpful trial before allocating the output. The zlib flag
+// costs four characters, the size of one padded base64 group.
+priv fn kitty_compressed(rgba: [u8]) -> Vec<u8> {
+    let packed = std.compress.deflate.deflate_zlib_level(rgba, 1)
+    if (packed.len() + 2) / 3 + 1 >= (rgba.len() + 2) / 3 { return [] }
+    move packed
+}
+
+priv fn kitty_packets(src: view PixelImage, opts: GraphicsOptions) -> str fails { GraphicsError } {
+    let packed = if opts.compress { kitty_compressed(src.rgba) } else { [] }
+    let data = if packed.is_empty() { src.rgba.view_of() } else { packed.view_of() }
+    let out = std.text.with_capacity((data.len() + 2) / 3 * 4 + (data.len() / 3072 + 1) * 32 + 64)
+    let at = 0u64
+    while at < data.len() {
+        // 3072 input bytes become exactly 4096 padded base64 characters.
+        let end = std.num.min(at + 3072, data.len())
+        let body = if at == 0 {
+            "\x1b_Ga=T,t=d,f=32,s=${src.width},v=${src.height},"
+        } else { "\x1b_G" }
+        if at == 0 && !packed.is_empty() { body.push("o=z,") }
+        body.push(if end < data.len() { "q=2,m=1;" } else { "q=2,m=0;" })
+        std.enc.push_base64(mut body, data[at..end], end - at, .Standard)
+        append_packet(mut out, move body, opts.passthrough)?
+        at = end
+    }
+    out
+}
+
+// iTerm2 3.5 added multipart transfer. Leave 128 bytes for headers,
+// terminators and tmux so each complete command stays below 1 MiB.
+priv const ITERM_CHUNK: u64 = 3 * 262_112
+
+priv fn iterm_packets(src: view PixelImage, via: Passthrough) -> str fails { GraphicsError } {
+    let png = image.png_encode(image.Image {
+        w: src.width.to_u32(), h: src.height.to_u32(), pixels: src.rgba.clone(),
+    }) catch { _ => fail .Png }
+    let out = std.text.with_capacity((png.len() + 2) / 3 * 4 + 512)
+    let multipart = png.len() > ITERM_CHUNK
+    if multipart { append_packet(mut out, "\x1b]1337;MultipartFile=inline=1;size=${png.len()}", via)? }
+    let at = 0u64
+    while at < png.len() {
+        let end = std.num.min(png.len(), at + ITERM_CHUNK)
+        let body = if multipart { "\x1b]1337;FilePart=" } else { "\x1b]1337;File=inline=1;size=${png.len()}:" }
+        std.enc.push_base64(mut body, png[at..end], end - at, .Standard)
+        append_packet(mut out, move body, via)?
+        at = end
+    }
+    if multipart { append_packet(mut out, "\x1b]1337;FileEnd", via)? }
+    out
+}
+
+/// Encode one validated, source-size raster as terminal graphics, with no
+/// trailing newline, terminal queries or input metadata. Optional compression
+/// uses Kitty zlib or Sixel repeats. iTerm2 always carries a fresh PNG.
+pub fn PixelImage.to_graphics(src: view PixelImage, protocol: GraphicsProtocol,
+                              opts: GraphicsOptions = GraphicsOptions {}) -> str fails { GraphicsError } {
+    if src.width > MAX_GRAPHICS_SIDE || src.height > MAX_GRAPHICS_SIDE ||
+       src.width * src.height > MAX_GRAPHICS_PIXELS { fail .PixelLimit }
+    if (try src.validate()).is_err() { fail .InvalidImage }
+    match protocol {
+        .Kitty => kitty_packets(src, opts)?,
+        .ITerm2 => iterm_packets(src, opts.passthrough)?,
+        .Sixel => sixel_packet(src, opts)?,
+    }
+}

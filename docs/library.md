@@ -99,6 +99,23 @@ For a slideshow, prepare a stack with zero columns. After adding the final image
 
 Use `centre_x` and `centre_y` to centre within a tile. Set `margin_x` and `margin_y` in cells per side. The layout's `ascii` setting affects frames and labels. Choose ASCII image symbols separately. A third argument to `add` can supply an absolute local path for an OSC 8 label link. Supply it only for a terminal that accepts links. The renderer escapes the label and encodes the path. Neither string can exceed 4,096 UTF-8 bytes. Plain output always omits links.
 
+## Terminal graphics
+
+Call [`PixelImage.to_graphics`](../lib/graphics.blood) to encode a validated raster without a terminal. The result is the entire protocol stream with no newline. The caller chooses where to write it. The source stays available for another render.
+
+```blood
+let pixels = glyphbolt.decode_image(bytes)?
+let direct = pixels.to_graphics(.Kitty)?
+let wrapped = pixels.to_graphics(.ITerm2, passthrough: .Screen)?
+let literal = pixels.to_graphics(.Sixel, passthrough: .Tmux, compress: false)?
+let grid = pixels.to_grid(width: 80, symbols: .Half, palette: .Rgb)?
+let repeated = grid.to_text(.Indexed, .Rgb, true)
+```
+
+`GraphicsOptions` defaults to `.None` for passthrough and `true` for optional Kitty and Sixel compression. iTerm2 always uses PNG. The third argument to `Grid.to_text` enables ANSI REP and defaults to `false`. Plain text never uses REP.
+
+Catch `GraphicsError` for an invalid raster, pixel limit, output limit, tmux packet limit or PNG encoding failure. The [protocol limits and alpha rules](images.md#terminal-graphics) apply before any stream is returned. Automatic detection and character fallback belong to the CLI.
+
 ## Mermaid diagrams
 
 Call [`detect_diagram(source)?`](../lib/diagram.blood) to identify a graph or flowchart, sequence diagram or entity relationship header. Detection stops at the header. Use `glyphbolt.parse_diagram(source)?` to validate the body and get `.Flowchart(chart)`, `.Sequence(chart)` or `.EntityRelationship(chart)`. For a known family, parse once to reuse the [diagram](diagrams.md). For a single render use `glyphbolt.render_flowchart(source, options)?`, `glyphbolt.render_sequence(source, options)?` or `glyphbolt.render_entity_diagram(source, options)?`.

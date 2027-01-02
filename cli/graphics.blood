@@ -1,0 +1,120 @@
+namespace cli
+
+@derive(Copy)
+priv enum GraphicsMode { Characters, Auto, Explicit { protocol: glyphbolt.GraphicsProtocol } }
+
+priv fn set_graphics(mut req: Request, key: str, value: str) fails { Usage } {
+    match key {
+        "--graphics" => {
+            req.graphics = match value {
+                "characters" => .Characters, "auto" => .Auto, "kitty" => .Explicit(.Kitty),
+                "iterm2" => .Explicit(.ITerm2), "sixel" => .Explicit(.Sixel),
+                _ => fail Usage { message: "Use --graphics characters, auto, kitty, iterm2 or sixel." },
+            }
+        },
+        "--passthrough" => {
+            req.graphics_options.passthrough = match value {
+                "none" => .None, "tmux" => .Tmux, "screen" => .Screen,
+                _ => fail Usage { message: "Use --passthrough none, tmux or screen." },
+            }
+        },
+        _ => {
+            req.graphics_options.compress = match value {
+                "on" => true, "off" => false,
+                _ => fail Usage { message: "Use --escape-compression on or off." },
+            }
+        },
+    }
+}
+
+priv fn check_graphics(mut req: Request, seen: Set<str>) fails { Usage } {
+    if seen.contains("--passthrough") && !(req.graphics is .Explicit(_)) {
+        fail Usage { message: "Use --passthrough with --graphics kitty, iterm2 or sixel." }
+    }
+    if req.graphics is .Characters {
+        if req.graphics_options.compress && (req.auto_colour || req.options.colour is .Plain ||
+           !req.output.is_empty() || req.format.is_some() || req.animation_format.is_some() ||
+           req.motion.play || req.motion.slides_ms != 0 || req.playback.snapshot.is_some()) {
+            fail Usage { message: "For character compression use still images with --colour 16, 256 or rgb on stdout. Omit --format." }
+        }
+        return
+    }
+    if seen.contains("--escape-compression") && (req.graphics is .Auto | .Explicit(.ITerm2)) {
+        fail Usage { message: "Use --escape-compression with Kitty, Sixel or ANSI characters." }
+    }
+    if req.batch.from_list || req.batch.files.len() != 1 {
+        if req.graphics is .Auto { req.graphics = .Characters; return }
+        fail Usage { message: "Use one image file or pipe with terminal graphics. Omit --files-from." }
+    }
+    // Do not let automatic graphics silently bypass a requested transform,
+    // cell size, colour mode or file destination.
+    for flag in seen.items_view() {
+        if flag is "--input" | "--no-orient" | "--graphics" | "--passthrough" | "--escape-compression" {
+            continue
+        }
+        if req.graphics is .Auto { req.graphics = .Characters; return }
+        fail Usage { message: "Terminal graphics send source-size pixels to stdout. Omit --output and character options. See glyphbolt image --help." }
+    }
+    if !seen.contains("--escape-compression") { req.graphics_options.compress = true }
+}
+
+// Positive, matching terminal hints only. Do not send a query or read
+// stdin, which can still be carrying the image.
+priv fn graphics_protocol(mode: GraphicsMode) -> Option<glyphbolt.GraphicsProtocol>
+    needs { std.sys.Env, std.sys.Stdio } {
+    if mode is .Characters { return .None }
+    if mode is .Explicit(protocol) { return .Some(protocol) }
+    if !std.sys.Stdio.is_tty(1) || !(std.sys.Env.var("NO_COLOR") ?? "").is_empty() ||
+       std.sys.Env.var("TMUX").is_some() || std.sys.Env.var("STY").is_some() { return .None }
+    let term = std.sys.Env.var("TERM") ?? ""
+    let kitty = (std.num.parse_u64(std.sys.Env.var("KITTY_WINDOW_ID") ?? "") ?? 0) > 0
+    let iterm = std.sys.Env.var("TERM_PROGRAM") == .Some("iTerm.app") &&
+                !(std.sys.Env.var("ITERM_SESSION_ID") ?? "").is_empty()
+    if term == "xterm-kitty" && kitty && !iterm { return .Some(.Kitty) }
+    // A large PNG needs multipart transfer. Only auto-select iTerm2
+    // when the reported version supports both sizes of transfer.
+    if term == "xterm-256color" && iterm && !kitty {
+        let version = (std.sys.Env.var("TERM_PROGRAM_VERSION") ?? "").split(".")
+        if version.len() < 2 { return .None }
+        let major = std.num.parse_u64(version[0]) ?? return .None
+        let minor = std.num.parse_u64(version[1]) ?? return .None
+        if major > 3 || (major == 3 && minor >= 5) { return .Some(.ITerm2) }
+    }
+    .None
+}
+
+priv fn graphics_fit(src: view glyphbolt.PixelImage) -> bool needs { std.os.Libc } {
+    let size: Option<std.sys.Winsize> = try std.os.term_winsize(1)
+    let .Some(dims) = size else { return false }
+    // Reserve a line for the prompt. Missing pixel dimensions are common
+    // on PTYs and are not enough evidence to select a native-size image.
+    dims.rows > 1 && src.width <= dims.x_pixels.to_u64() &&
+        src.height <= dims.y_pixels.to_u64() * (dims.rows.to_u64() - 1) / dims.rows.to_u64()
+}
+
+// tmux restores its own cursor after passthrough. Without these newlines
+// the next shell prompt can overwrite the second line of the picture.
+priv fn tmux_lines(height: u64) -> u64 needs { std.os.Libc } {
+    let size: Option<std.sys.Winsize> = try std.os.term_winsize(1)
+    let .Some(dims) = size else { return 1 }
+    if dims.rows == 0 || dims.y_pixels < dims.rows { return 1 }
+    let cell = dims.y_pixels.to_u64() / dims.rows.to_u64()
+    std.num.min(dims.rows.to_u64(), (height + cell - 1) / cell)
+}
+
+priv fn print_graphics(req: Request, src: view glyphbolt.PixelImage,
+                       protocol: glyphbolt.GraphicsProtocol, json: bool) -> Option<u8>
+    needs { std.sys.Stdio, std.os.Libc } {
+    if req.graphics is .Auto && !graphics_fit(src) { return .None }
+    let wire = src.to_graphics(protocol, req.graphics_options) catch { e => {
+        if req.graphics is .Auto { return .None }
+        let code = if e is .PixelLimit | .OutputLimit | .TmuxLimit { "image_limit" } else { "image_layout" }
+        report(json, code, e.message())
+        return .Some(2)
+    } }
+    if std.sys.Stdio.is_tty(1) {
+        let lines = if req.graphics_options.passthrough is .Tmux { tmux_lines(src.height) } else { 1u64 }
+        for _ in 0..lines { wire.push("\n") }
+    }
+    .Some(stdout(wire, json))
+}

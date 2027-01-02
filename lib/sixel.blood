@@ -1,0 +1,178 @@
+namespace glyphbolt
+
+// Quantise in two passes. First pool nearby colours in a 5-bit-per-channel
+// histogram. Keep the original sums for the final RGB percentages.
+@derive(Copy)
+priv struct SixelBin {
+    count: u32 = 0
+    r: u32 = 0
+    g: u32 = 0
+    b: u32 = 0
+}
+
+priv const SIXEL_BLANK: u16 = 32_768
+
+priv fn sixel_histogram(rgba: [u8], mut bins: Vec<SixelBin>, mut used: Vec<u16>) -> Vec<u16> {
+    let pixels = Vec.filled<u16>(rgba.len() / 4, SIXEL_BLANK)
+    for i in 0..pixels.len() {
+        let a = rgba[i * 4 + 3].to_u32()
+        if a == 0 { continue }
+        // Sixel has binary transparency. Composite partial alpha over black.
+        let r = (rgba[i * 4].to_u32() * a + 127) / 255
+        let g = (rgba[i * 4 + 1].to_u32() * a + 127) / 255
+        let b = (rgba[i * 4 + 2].to_u32() * a + 127) / 255
+        let key = ((r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)).to_u16()
+        if bins[key].count == 0 { used.push(key) }
+        bins[key].count += 1
+        bins[key].r += r
+        bins[key].g += g
+        bins[key].b += b
+        pixels[i] = key
+    }
+    move pixels
+}
+
+// Each box owns a disjoint range of the occupied bin numbers. Split at
+// the midpoint of the longest axis. The 15-bit keys limit depth to 15.
+@derive(Copy)
+priv struct SixelBox { first: u64, end: u64, shift: u16, cut: u16, score: u64 }
+
+priv fn sixel_box(bins: [SixelBin], used: [u16], first: u64, end: u64) -> SixelBox {
+    let lo = [31u16; 3]
+    let hi = [0u16; 3]
+    let count = 0u64
+    for key in used[first..end] {
+        count += bins[key].count.to_u64()
+        for i in 0u16..3 {
+            let value = (key >> (5 * i)) & 31
+            lo[i] = std.num.min(lo[i], value)
+            hi[i] = std.num.max(hi[i], value)
+        }
+    }
+    let axis = 0u16
+    for i in 1u16..3 {
+        if hi[i] - lo[i] > hi[axis] - lo[axis] { axis = i }
+    }
+    let span = (hi[axis] - lo[axis]).to_u64()
+    SixelBox { first, end, shift: axis * 5, cut: (lo[axis] + hi[axis]) / 2, score: span * span * count }
+}
+
+priv fn sixel_palette(mut body: str, bins: [SixelBin], mut used: Vec<u16>, mut slots: Vec<u8>) -> u64 {
+    if used.is_empty() { return 0 }
+    let boxes: Vec<SixelBox> = [sixel_box(bins, used, 0, used.len())]
+    while boxes.len() < 256 {
+        let best = 0u64
+        for i in 1..boxes.len() {
+            if boxes[i].score > boxes[best].score { best = i }
+        }
+        let box = boxes[best]
+        if box.score == 0 { break }
+        let mid = box.first
+        for i in box.first..box.end {
+            if ((used[i] >> box.shift) & 31) <= box.cut {
+                used.swap(mid, i)
+                mid += 1
+            }
+        }
+        boxes[best] = sixel_box(bins, used, box.first, mid)
+        boxes.push(sixel_box(bins, used, mid, box.end))
+    }
+    for i in 0..boxes.len() {
+        let box = boxes[i]
+        let sum = SixelBin {}
+        for key in used[box.first..box.end] {
+            slots[key] = i.to_u8()
+            sum.count += bins[key].count
+            sum.r += bins[key].r
+            sum.g += bins[key].g
+            sum.b += bins[key].b
+        }
+        let scale = 255 * sum.count.to_u64()
+        body.push("#$i;2")
+        for channel in [sum.r, sum.g, sum.b] {
+            body.push(";")
+            std.text.push_u64(mut body, (channel.to_u64() * 100 + scale / 2) / scale)
+        }
+    }
+    boxes.len()
+}
+
+// A colour plane stores only columns with ink. Even for a 256-colour
+// photograph, a band needs at most six entries per source column.
+@derive(Copy)
+priv struct SixelMark { x: u64, mask: u8 }
+
+priv fn sixel_mark(mut plane: Vec<SixelMark>, x: u64, mask: u8) {
+    let n = plane.len()
+    if n > 0 && plane[n - 1].x == x { plane[n - 1].mask |= mask }
+    else { plane.push(SixelMark { x, mask }) }
+}
+
+priv fn sixel_run(mut body: str, mask: u8, count: u64, compress: bool) {
+    if count == 0 { return }
+    let remaining = count
+    let glyph = std.text.Char(mask.to_u32() + 63)
+    // Use short counts for decoders with an eight-bit repeat counter.
+    while compress && remaining > 3 {
+        let n = std.num.min(remaining, 255)
+        body.push("!")
+        std.text.push_u64(mut body, n)
+        std.text.push_char(mut body, glyph)
+        remaining -= n
+    }
+    if remaining == 1 { std.text.push_char(mut body, glyph) }
+    else if remaining > 1 { std.text.push_pad_start(mut body, "", remaining, glyph) }
+}
+
+priv fn sixel_plane(mut body: str, plane: [SixelMark], compress: bool) fails { GraphicsError } {
+    let x = 0u64
+    let i = 0u64
+    while i < plane.len() {
+        let mark = plane[i]
+        sixel_run(mut body, 0, mark.x - x, compress)
+        x = mark.x + 1
+        i += 1
+        while i < plane.len() && plane[i].x == x && plane[i].mask == mark.mask {
+            x += 1
+            i += 1
+        }
+        sixel_run(mut body, mark.mask, x - mark.x, compress)
+        // At most one source row's width can be added between checks.
+        if body.len() > MAX_GRAPHICS_BYTES { fail .OutputLimit }
+    }
+}
+
+priv fn sixel_packet(src: view PixelImage, opts: GraphicsOptions) -> str fails { GraphicsError } {
+    let body = "\x1bP0;1q\"1;1;${src.width};${src.height}"
+    let bins = Vec.filled<SixelBin>(32_768, .{})
+    let used: Vec<u16> = []
+    let pixels = sixel_histogram(src.rgba, mut bins, mut used)
+    let slots = Vec.filled<u8>(32_768, 0)
+    let colours = sixel_palette(mut body, bins, mut used, mut slots)
+    let planes = Vec.filled<Vec<SixelMark>>(colours, [])
+    let y = 0u64
+    while y < src.height {
+        if y > 0 { body.push("-") }
+        let rows = std.num.min(6, src.height - y)
+        for x in 0..src.width {
+            for dy in 0..rows {
+                let key = pixels[(y + dy) * src.width + x]
+                if key != SIXEL_BLANK { sixel_mark(mut planes[slots[key]], x, 1u8 << dy.to_u8()) }
+            }
+        }
+        let blank = true
+        for i in 0..colours {
+            if planes[i].is_empty() { continue }
+            if !blank { body.push("$$") }
+            blank = false
+            body.push("#")
+            std.text.push_u64(mut body, i)
+            sixel_plane(mut body, planes[i], opts.compress)?
+            planes[i].clear()
+        }
+        if blank { body.push("?") }
+        if opts.passthrough is .Tmux && body.len() > TMUX_COMMAND_LIMIT { fail .TmuxLimit }
+        y += 6
+    }
+    graphics_packet(move body, opts.passthrough)?
+}
