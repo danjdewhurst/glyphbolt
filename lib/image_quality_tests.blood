@@ -1,0 +1,60 @@
+namespace glyphbolt
+
+test "image effort previews pick centred samples and leave defaults exact" {
+    let src = still(9, 1, [0, 40, 0, 40, 255, 40, 0, 200, 0])
+    let exact = src.to_grid(width: 1, palette: .Rgb, symbols: .Blocks)?
+    assert exact.to_text(.Truecolour) == "\x1b[38;2;64;64;64m█\x1b[0m\n"
+    let fast = src.to_grid(width: 1, palette: .Rgb, symbols: .Blocks, effort: .Fast)?
+    assert fast.to_text(.Truecolour) == "\x1b[38;2;255;255;255m█\x1b[0m\n"
+    let balanced = src.to_grid(width: 1, palette: .Rgb, symbols: .Blocks, effort: .Balanced)?
+    assert balanced.to_text(.Truecolour) == "\x1b[38;2;80;80;80m█\x1b[0m\n"
+    let median = src.to_grid(width: 1, palette: .Rgb, symbols: .Blocks, effort: .Balanced, cell_colour: .Median)?
+    assert median.to_text(.Truecolour) == "\x1b[38;2;40;40;40m█\x1b[0m\n"
+    assert src.to_grid(width: 1, effort: .Exact, palette: .Rgb, symbols: .Blocks)?.to_text(.Truecolour) ==
+           exact.to_text(.Truecolour)
+}
+
+test "image effort previews mirror even spans before rounding" {
+    let src = still(4, 4, [0, 0, 0, 0, 0, 255, 0, 128, 0, 0, 0, 0, 0, 255, 0, 255])
+    let opts = ImageOptions { width: 2, height: 2, stretch: true, effort: .Fast }
+    assert src.to_grid(opts)?.to_text(.Plain) == "@+\n@@\n"
+    opts.flip_x = true
+    opts.flip_y = true
+    assert src.to_grid(opts)?.to_text(.Plain) == "@@\n+@\n"
+}
+
+test "image effort balances alpha and skips invisible ink in both passes" {
+    let src = still(9, 1, [0, 40, 0, 40, 255, 200, 0, 200, 0])
+    src.rgba[7] = 0
+    src.rgba[15] = 0
+    let opts = ImageOptions { width: 1, palette: .Rgb, symbols: .Blocks, effort: .Balanced, cell_colour: .Median }
+    assert src.to_grid(opts)?.to_text(.Truecolour) == "\x1b[38;2;100;100;100m█\x1b[0m\n"
+    opts.alpha_threshold = 129
+    assert src.to_grid(opts)?.to_text(.Truecolour) == "\n"
+    opts.alpha_threshold = 0
+    src.rgba[23] = 0
+    src.rgba[31] = 0
+    assert src.to_grid(opts)?.to_text(.Truecolour) == "\n"
+}
+
+test "image preprocessing stretches visible levels and boosts chroma for uniform colour" {
+    let src = still(3, 1, [100, 110, 120])
+    assert src.to_grid(width: 3, preprocess: true)?.to_text(.Plain) == " +@\n"
+    assert src.to_grid(width: 3, preprocess: true, invert: true)?.to_text(.Plain) == "@=\n"
+    let pixel = PixelImage { width: 1, height: 1, rgba: [150, 100, 50, 255] }
+    let opts = ImageOptions { width: 1, symbols: .Blocks, palette: .Rgb, preprocess: true }
+    assert pixel.to_grid(opts)?.to_text(.Truecolour) == "\x1b[38;2;160;99;36m█\x1b[0m\n"
+    opts.preprocess = false
+    assert pixel.to_grid(opts)?.to_text(.Truecolour) == "\x1b[38;2;150;100;50m█\x1b[0m\n"
+}
+
+test "image effort below the preview threshold keeps area weights" {
+    let src = still(3, 1, [255, 0, 255])
+    let opts = ImageOptions { width: 2, palette: .Rgb, symbols: .Blocks, effort: .Balanced }
+    assert src.to_grid(opts)?.to_text(.Truecolour) == "\x1b[38;2;170;170;170m██\x1b[0m\n"
+    opts.width = 7
+    opts.effort = .Fast
+    let up = src.to_grid(opts)?
+    opts.effort = .Exact
+    assert src.to_grid(opts)?.to_text(.Truecolour) == up.to_text(.Truecolour)
+}

@@ -75,6 +75,13 @@ priv fn set_image_value(mut opts: glyphbolt.ImageOptions, key: str, value: str)
             opts.brightness = level
         },
         "--contrast" => { opts.contrast = image_amount(value, 400)? },
+        "--preprocess" => { opts.preprocess = image_switch(key, value)? },
+        "--effort" => {
+            opts.effort = match value {
+                "fast" => .Fast, "balanced" => .Balanced, "exact" => .Exact,
+                _ => fail Usage { message: "Use --effort fast, balanced or exact." },
+            }
+        },
         "--matte" => {
             let .Rgb { r, g, b } = colour(value)? else {
                 fail Usage { message: "Use --matte '#RRGGBB'." }
@@ -118,7 +125,7 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
                    "--classes" | "--exclude" | "--fill" | "--font" | "--font-entry" | "--glyphs" |
                    "--palette" | "--fg" | "--cell-colour" | "--quantise" | "--threshold" | "--alpha-threshold" | "--brightness" |
                    "--dither" | "--grain" | "--intensity" | "--seed" | "--outline" | "--auto-contrast" |
-                   "--contrast" | "--matte" | "--cell-aspect" { continue }
+                   "--preprocess" | "--effort" | "--contrast" | "--matte" | "--cell-aspect" { continue }
         fail Usage { message: "Unsupported image option. See glyphbolt image --help." }
     }
     check_image_inputs(mut req, seen.contains("--input"))?

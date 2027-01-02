@@ -22,3 +22,13 @@ pub fn bench_image_outline(mut b: std.perf.Bencher) -> u64 {
     }
     total
 }
+
+pub fn bench_image_preview(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_image_source()
+    let total = 0u64
+    while b.step() {
+        let grid = src.to_grid(width: 80, effort: .Balanced) ?? return 0
+        total += grid.to_text(.Plain).len().black_box()
+    }
+    total
+}

@@ -50,12 +50,16 @@ priv fn median_sample(src: PixelView, opts: ImageOptions, horizontal: SampleSpan
             add_median(mut bins, mut used, 2, src.rgba[at + 2], weight.to_u32())
         }
     }
+    median_ink(mut bins, used, total, src.width * src.height, opts)
+}
+
+priv fn median_ink(mut bins: [u32], used: view [u64; 12], total: u64, area: u64, opts: ImageOptions) -> ImageSample {
     let sum = Coverage {
         r: median_channel(mut bins, used, 0, total),
         g: median_channel(mut bins, used, 1, total),
         b: median_channel(mut bins, used, 2, total), a: total,
     }
-    image_sample(sum, src.width * src.height, opts)
+    image_sample(sum, area, opts)
 }
 
 // One axis can shrink while the other grows by thousands. Reuse any

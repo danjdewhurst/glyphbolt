@@ -86,11 +86,27 @@ priv struct ImageSampler {
     median_bins: Vec<u32> = []
     median_cache: Vec<ImageSample> = []
     median_y: u64 = MAX_IMAGE_SIDE
+    taps_x: u64 = 0
+    taps_y: u64 = 0
+    columns: Vec<u64> = []
 }
 
 priv fn image_sampler(src: PixelView, shape: ImageShape, opts: ImageOptions) -> ImageSampler {
     let width = shape.columns * shape.across
     let height = shape.rows * shape.down
+    let cap = match opts.effort { .Exact => 0u64, .Balanced => 4, .Fast => 1 }
+    let median = opts.cell_colour is .Median && !(opts.palette is .Plain) && opts.outline is .None
+    if cap > 0 && (src.width > width * cap || src.height > height * cap) {
+        let nx = std.num.min(cap, (src.width + width - 1) / width)
+        let ny = std.num.min(cap, (src.height + height - 1) / height)
+        let plan = ImageSampler { width, height, sums: [], taps_x: nx, taps_y: ny }
+        plan.columns.reserve(width * nx)
+        for i in 0..width * nx {
+            plan.columns.push(preview_point(i, width * nx, src.width, opts.flip_x))
+        }
+        if median && nx * ny > 1 { plan.median_bins = Vec.filled<u32>(768, 0) }
+        return move plan
+    }
     // Usually reduce source columns vertically, then combine horizontally.
     // When shrinking X but enlarging Y, reduce X first and reuse a source
     // row across all its destination rows. Thus both pass costs are linear
@@ -100,8 +116,7 @@ priv fn image_sampler(src: PixelView, shape: ImageShape, opts: ImageOptions) -> 
     let plan = ImageSampler { width, height, sums: Vec.filled<Coverage>(count, .{}) }
     if horizontal_first { plan.cache = Vec.filled<Coverage>(width, .{}) }
     // Exact pixel replication never mixes source colours.
-    if opts.cell_colour is .Median && !(opts.palette is .Plain) && opts.outline is .None &&
-       (width % src.width != 0 || height % src.height != 0) {
+    if median && (width % src.width != 0 || height % src.height != 0) {
         plan.median_bins = Vec.filled<u32>(768, 0)
         if horizontal_first { plan.median_cache = Vec.filled<ImageSample>(width, .{}) }
     }
@@ -111,6 +126,10 @@ priv fn image_sampler(src: PixelView, shape: ImageShape, opts: ImageOptions) -> 
 
 priv fn sample_row(src: PixelView, opts: ImageOptions, mut plan: ImageSampler,
                    y: u64, mut band: Vec<ImageSample>, offset: u64) {
+    if plan.taps_x != 0 {
+        preview_row(src, opts, mut plan, y, mut band, offset)
+        return
+    }
     let vertical = sample_span(y, src.height, plan.height, opts.flip_y)
     for sum in mut plan.sums { sum = .{} }
     for row in vertical.first..vertical.end {
@@ -143,5 +162,47 @@ priv fn sample_row(src: PixelView, opts: ImageOptions, mut plan: ImageSampler,
             }
         } else { sum = plan.sums[x] }
         band[offset + x] = image_sample(sum, src.width * src.height, opts)
+    }
+}
+
+// Select the centre of each equal subinterval. Reverse the lattice before
+// rounding to pixels so a flipped preview is the mirror of the same samples.
+priv fn preview_point(i: u64, count: u64, source: u64, flip: bool) -> u64 {
+    let k = if flip { count - i - 1 } else { i }
+    (2 * k + 1) * source / (2 * count)
+}
+
+priv fn preview_row(src: PixelView, opts: ImageOptions, mut plan: ImageSampler,
+                    y: u64, mut band: Vec<ImageSample>, offset: u64) {
+    let nx = plan.taps_x
+    let ny = plan.taps_y
+    let rows = [0u64; 4]
+    for i in 0..ny {
+        rows[i] = preview_point(y * ny + i, plan.height * ny, src.height, opts.flip_y) * src.width
+    }
+    let median = !plan.median_bins.is_empty()
+    for x in 0..plan.width {
+        let sum = Coverage {}
+        let used = [0u64; 12]
+        for j in 0..ny {
+            for k in x * nx..(x + 1) * nx {
+                let pos = 4 * (rows[j] + plan.columns[k])
+                add_pixel(mut sum, src.rgba, pos, 1)
+                if median {
+                    let a = src.rgba[pos + 3].to_u32()
+                    if a == 0 { continue }
+                    for channel in 0u64..3 {
+                        add_median(mut plan.median_bins.view_of_mut(), mut used, channel, src.rgba[pos + channel], a)
+                    }
+                }
+            }
+        }
+        let point = image_sample(sum, nx * ny, opts)
+        if median {
+            let ink = median_ink(mut plan.median_bins.view_of_mut(), used, sum.a, nx * ny, opts)
+            ink.level = point.level
+            point = ink
+        }
+        band[offset + x] = point
     }
 }

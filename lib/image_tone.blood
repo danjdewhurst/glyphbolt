@@ -46,25 +46,37 @@ priv fn tone_channel(c: u8, old: u8, target: u8) -> u8 {
 priv fn tone_row(src: PixelView, opts: ImageOptions, mut plan: ImageSampler,
                  y: u64, mut band: Vec<ImageSample>, offset: u64, tones: [u8]) {
     sample_row(src, opts, mut plan, y, mut band, offset)
-    if !plan.median_bins.is_empty() { median_row(src, opts, mut plan, y, mut band, offset) }
-    if tones.is_empty() { return }
+    if plan.taps_x == 0 && !plan.median_bins.is_empty() { median_row(src, opts, mut plan, y, mut band, offset) }
+    let enhance = opts.preprocess && opts.palette is .Rgb
+    if tones.is_empty() && !enhance { return }
     for i in offset..offset + plan.width {
         let point = band[i]
         if point.alpha == 0 { continue }
         let old = if opts.invert { 255 - point.level } else { point.level }
-        let target = tones[old.to_u64()]
+        let target = if tones.is_empty() { old } else { tones[old.to_u64()] }
         point.level = if opts.invert { 255 - target } else { target }
         if !(opts.palette is .Plain) {
             // Median ink can differ from the mean used to choose a glyph.
             // Apply the same tone curve at the ink's own luminance.
             if !plan.median_bins.is_empty() {
                 old = image_luminance(point.r, point.g, point.b)
-                target = tones[old.to_u64()]
+                target = if tones.is_empty() { old } else { tones[old.to_u64()] }
             }
             point.r = tone_channel(point.r, old, target)
             point.g = tone_channel(point.g, old, target)
             point.b = tone_channel(point.b, old, target)
+            if enhance {
+                point.r = enrich(point.r, target)
+                point.g = enrich(point.g, target)
+                point.b = enrich(point.b, target)
+            }
         }
         band[i] = point
     }
+}
+
+// Boost chroma by a quarter, leaving neutral greys unchanged.
+priv fn enrich(value: u8, level: u8) -> u8 {
+    let v = value.to_i32()
+    std.num.clamp(v + (v - level.to_i32()) / 4, 0, 255).to_u8()
 }

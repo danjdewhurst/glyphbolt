@@ -246,7 +246,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
     let actions = "list inspect preview validate install"
     let diagrams = "--format --raster-font --raster-bg --direction --spacing-x --spacing-y --padding --coordinates --width --ignore-terminal --ascii --colour --no-colour --input --output --overwrite --json-errors --help"
     let drawing = "--plays --format --raster-font --raster-bg --repl --input --output --overwrite --ascii --colour --no-colour --play --step-ms --loops --frames --snapshot --no-newline --alternate-screen --hold-ms --json-errors --help"
-    let images = "--plays --format --raster-font --raster-bg --formats --graphics --passthrough --escape-compression --relative --polite --clear --watch --duration-ms --play --fps --frames --speed --loops --snapshot --slideshow-ms --alternate-screen --continuous --hold-ms --no-newline --no-orient --files-from --null --grid --margin --centre-x --centre-y --frame --labels --links --input --output --overwrite --viewport --canvas-anchor --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --repeat --classes --exclude --font --font-entry --glyphs --fill --palette --cell-colour --fg --quantise --threshold --alpha-threshold --matte --brightness --contrast --auto-contrast --dither --grain --intensity --seed --outline --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
+    let images = "--plays --format --raster-font --raster-bg --formats --graphics --passthrough --escape-compression --relative --polite --effort --preprocess --clear --watch --duration-ms --play --fps --frames --speed --loops --snapshot --slideshow-ms --alternate-screen --continuous --hold-ms --no-newline --no-orient --files-from --null --grid --margin --centre-x --centre-y --frame --labels --links --input --output --overwrite --viewport --canvas-anchor --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --repeat --classes --exclude --font --font-entry --glyphs --fill --palette --cell-colour --fg --quantise --threshold --alpha-threshold --matte --brightness --contrast --auto-contrast --dither --grain --intensity --seed --outline --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
     let simulation = "--plays --format --raster-font --raster-bg --width --height --ignore-terminal --ascii --colour --no-colour --frames --fps --seed --snapshot --continuous --alternate-screen --hold-ms --no-newline --output --overwrite --json-errors --help"
     let commands = "text banner diagram draw fonts image animate simulate completions --help --export-formats --version --json-errors"
     let symbols = "ascii dense blocks half braille sextants octants match"
@@ -306,11 +306,12 @@ priv fn completions(shell: str) -> str fails { Usage } {
         --filter) words='$filters' ;;
         --graphics) words='characters auto probe kitty iterm2 sixel' ;;
         --passthrough) words='none tmux screen' ;;
-        --escape-compression|--relative|--polite) words='on off' ;;
+        --escape-compression|--relative|--polite|--preprocess) words='on off' ;;
         --symbols) words='$symbols' ;;
         --classes) words='$classes' ;;
         --dither) words='none ordered diffusion noise' ;;
         --palette) words='rgb greyscale green amber sepia' ;;
+        --effort) words='fast balanced exact' ;;
         --cell-colour) words='average median' ;;
         --quantise) words='rgb din99d' ;;
         --margin|--grid|--seed|--outline|--grain|--intensity|--cell-aspect|--brightness|--contrast|--threshold|--alpha-threshold|--matte|--ramp|--repeat|--glyphs|--fill) return ;;
@@ -382,11 +383,12 @@ _glyphbolt() {
         --filter) choices=($filters) ;;
         --graphics) choices=(characters auto probe kitty iterm2 sixel) ;;
         --passthrough) choices=(none tmux screen) ;;
-        --escape-compression|--relative|--polite) choices=(on off) ;;
+        --escape-compression|--relative|--polite|--preprocess) choices=(on off) ;;
         --symbols) choices=($symbols) ;;
         --classes) choices=($classes) ;;
         --dither) choices=(none ordered diffusion noise) ;;
         --palette) choices=(rgb greyscale green amber sepia) ;;
+        --effort) choices=(fast balanced exact) ;;
         --cell-colour) choices=(average median) ;;
         --quantise) choices=(rgb din99d) ;;
         --margin|--grid|--seed|--outline|--grain|--intensity|--cell-aspect|--brightness|--contrast|--threshold|--alpha-threshold|--matte|--ramp|--repeat|--glyphs|--fill) return ;;

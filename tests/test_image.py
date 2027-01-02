@@ -344,6 +344,30 @@ class ImageCLI(ImageCommands, unittest.TestCase):
                 self.assertEqual(self.render("--quantise", metric, *args, data=pair),
                                  f"\x1b[{code}m▀\x1b[0m\n".encode())
 
+    def test_effort_and_preprocessing(self):
+        stripe = b"P5\n9 1\n255\n" + bytes([0, 40, 0, 40, 255, 40, 0, 200, 0])
+        args = ("--width", "1", "--colour", "rgb", "--ramp", "0123456789")
+        original = self.render(*args, data=stripe)
+        self.assertEqual(original, self.render(*args, "--preprocess", "off", "--effort", "exact", data=stripe))
+        self.assertEqual(original, b"\x1b[38;2;64;64;64m2\x1b[0m\n")
+        fast = self.render(*args, "--effort", "fast", data=stripe)
+        self.assertEqual(fast, b"\x1b[38;2;255;255;255m9\x1b[0m\n")
+        for ink, level in (("average", b"80"), ("median", b"40")):
+            out = self.render(*args, "--effort", "balanced", "--cell-colour", ink, data=stripe)
+            self.assertEqual(out, b"\x1b[38;2;" + b";".join([level] * 3) + b"m3\x1b[0m\n")
+        low = b"P5\n3 1\n255\ndnx"
+        plain = ("--width", "3", "--no-colour", "--ascii")
+        self.assertEqual(self.render(*plain, "--preprocess", "on", data=low), b" +@\n")
+        self.assertEqual(self.render(*plain, "--preprocess", "on", "--auto-contrast", data=low), b" +@\n")
+        self.assertNotEqual(self.render(*plain, data=low), b" +@\n")
+        self.assertEqual(self.render(*args, "--preprocess", "on", data=b"P6\n1 1\n255\n\x96\x64\x32"),
+                         b"\x1b[38;2;160;99;36m4\x1b[0m\n")
+
+    def test_effort_failures_before_input(self):
+        for args in (("--effort", "high"), ("--preprocess", "auto"), ("--effort", "fast", "--effort", "exact"),
+                     ("--preprocess", "on", "--graphics", "kitty"), ("--effort", "fast", "--formats")):
+            self.error("invalid_arguments", *args, "missing.png")
+
     def test_invalid_image_colours(self):
         for args in (("--colour", "8"), ("--cell-colour", "mean"), ("--palette", "red"),
                      ("--fg", "pink"), ("--fg", "red", "--palette", "rgb"),
