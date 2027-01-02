@@ -332,3 +332,53 @@ class PickerTests(PlaybackTerminal, unittest.TestCase):
                 self.proc.send_signal(sig)
                 self.assertTrue(self.read(None).endswith(b"\x1b[0m" + CLOSE))
                 self.assertIn(self.proc.returncode, (-sig, 128 + sig))
+
+    def test_slow_terminal_restores_before_print_or_quit(self):
+        for keys, expected in ((b"e!\r\r", b"Bolt!\r\n"), (b"q", b"")):
+            with self.picker("./glyphbolt", "Bolt", "--frames", "1", "--no-colour"):
+                termios.tcflow(self.slave, termios.TCOOFF)
+                try:
+                    os.write(self.master, keys)
+                    time.sleep(1.5)
+                finally:
+                    termios.tcflow(self.slave, termios.TCOON)
+                data = self.read(None)
+                self.assertEqual(data.split(CLOSE)[1:], [expected])
+                self.assertEqual(self.proc.returncode, 0)
+
+    def test_ctrl_c_cancels_a_blocked_selection(self):
+        with self.picker("./gbolt", "Bolt", "--frames", "1"):
+            termios.tcflow(self.slave, termios.TCOOFF)
+            try:
+                os.write(self.master, b"\r")
+                time.sleep(0.1)
+                os.write(self.master, b"\x03")
+                self.wait_cooked()
+            finally:
+                termios.tcflow(self.slave, termios.TCOON)
+            self.assertTrue(self.read(None).endswith(CLOSE))
+            self.assertIn(self.proc.returncode, (-signal.SIGINT, 130))
+
+    def test_idle_cursor_prefix_recovers_but_split_paste_stays_opaque(self):
+        with self.picker("./gbolt", "Bolt"):
+            self.send(b"e", b" discard")
+            os.write(self.master, b"\x1b[")
+            time.sleep(0.45)
+            self.assertIn(b"Bolt2027 |", self.send(b"2027 ", b" discard"))
+            os.write(self.master, b"\x1b[20")
+            time.sleep(0.45)
+            self.assertIn(b"Bolt2027 q|", self.send(b"0~q" + DONE, b" discard"))
+            self.finish(b"\x03")
+
+    def test_playback_does_not_race_to_catch_up_after_a_stall(self):
+        with self.picker("./gbolt", "Bolt", "--frames", "15", "--fps", "10"):
+            termios.tcflow(self.slave, termios.TCOOFF)
+            try:
+                os.write(self.master, b" ")
+                time.sleep(0.6)
+            finally:
+                termios.tcflow(self.slave, termios.TCOON)
+            start = time.monotonic()
+            self.read(b"Frame 10  ")
+            self.assertGreaterEqual(time.monotonic() - start, 0.16)
+            self.finish()

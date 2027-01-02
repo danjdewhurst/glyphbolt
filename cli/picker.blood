@@ -215,11 +215,11 @@ priv fn picker_loop(mut p: Picker, req: Request, opts: glyphbolt.Options, mut si
     let last_key = 0u64
     let screen = ""
     let sent = 0u64
-    let deadline = 0u64
+    let write_start = 0u64
     let dirty = true
     let clear = true
     loop {
-        let expired = !screen.is_empty() && clock.elapsed_ns() >= deadline
+        let expired = !screen.is_empty() && clock.elapsed_ns() - write_start >= FRAME_WRITE_MS * 1_000_000
         let current = picker_size()
         if std.os.term_exit_take_resumed() != 0 || current != size {
             size = current
@@ -240,7 +240,7 @@ priv fn picker_loop(mut p: Picker, req: Request, opts: glyphbolt.Options, mut si
             if dirty {
                 screen = picker_screen(p, opts, size, clear, req.seed) ?? return .FrameFailed
                 sent = 0
-                deadline = clock.elapsed_ns() + FRAME_WRITE_MS * 1_000_000
+                write_start = clock.elapsed_ns()
                 dirty = false
                 clear = false
             }
@@ -254,8 +254,12 @@ priv fn picker_loop(mut p: Picker, req: Request, opts: glyphbolt.Options, mut si
             if owned == 0 { return .WriteFailed }
             if n > 0 { sent += n.to_u64() }
             else if n != -std.os.EAGAIN.to_i64() && n != -std.os.EINTR.to_i64() { return .WriteFailed }
-            if sent == screen.len() { screen.clear() }
-            else {
+            if sent == screen.len() {
+                screen.clear()
+                // Keep the normal player’s pacing after a slow terminal drains.
+                let now = clock.elapsed_ns()
+                if p.playing && now - write_start >= std.num.max(250_000_000, period) { due = now + period }
+            } else {
                 let writable = std.os.term_poll(1, std.os.POLLOUT, 25)
                 if writable == -std.os.EINTR { continue }
                 if writable < 0 { return .WriteFailed }
@@ -279,9 +283,10 @@ priv fn picker_loop(mut p: Picker, req: Request, opts: glyphbolt.Options, mut si
                 let result = picker_key(mut p, req, opts, size, .Escape)
                 if result != .Continue { return result }
                 dirty = true
-            } else if (keys.mode is .String | .StringEscape) && idle >= 250_000_000 {
-                // Alt+] can look like an unterminated OSC. Never expire a
-                // bracketed paste, whose contents must stay out of commands.
+            } else if idle >= 250_000_000 && ((keys.mode is .String | .StringEscape) ||
+                      (keys.mode is .Sequence && keys.bytes.is_empty())) {
+                // Alt+] and Alt+[ can look like incomplete control sequences.
+                // Preserve a split paste marker and the entire paste.
                 keys.mode = .Normal
             }
             continue
@@ -303,11 +308,7 @@ priv fn picker_loop(mut p: Picker, req: Request, opts: glyphbolt.Options, mut si
                 // During backpressure the signal guard restores cooked
                 // input first. Normal teardown writes the inverse first.
                 if buf[i] == 3 && std.os.term_poll(1, std.os.POLLOUT, 0) == 0 {
-                    let pid = std.os.current_pid().to_i32()
-                    if pid <= 0 { return .ReadFailed }
-                    provide { std.sys.ProcSys } {
-                        let _ = std.sys.ProcSys.send_signal(pid, std.os.SIGINT) ?? return .ReadFailed
-                    }
+                    return interrupt_picker()
                 }
                 return result
             }
@@ -325,6 +326,35 @@ priv fn picker_loop(mut p: Picker, req: Request, opts: glyphbolt.Options, mut si
             p.tracks_dirty = false
         }
         if result == .Print { return result }
+    }
+}
+
+priv fn interrupt_picker() -> PickResult needs { std.os.Libc } {
+    let pid = std.os.current_pid().to_i32()
+    if pid <= 0 { return .ReadFailed }
+    provide { std.sys.ProcSys } {
+        let _ = std.sys.ProcSys.send_signal(pid, std.os.SIGINT) ?? return .ReadFailed
+    }
+    .Cancel
+}
+
+// The runtime has only a short budget for sending the inverse sequences.
+// Keep them armed until there is room to write, still accepting Ctrl+C.
+priv fn picker_close(result: PickResult) -> PickResult needs { std.sys.Clock, std.os.Libc } {
+    if !(result is .Print | .Cancel) { return result }
+    let timer = std.time.Timer.start()
+    let buf = [0u8; 512]
+    loop {
+        let ready = std.os.term_poll(1, std.os.POLLOUT, 25)
+        if ready > 0 { return result }
+        if ready < 0 && ready != -std.os.EINTR { return .WriteFailed }
+        if timer.elapsed_ns() >= FRAME_WRITE_MS * 1_000_000 { return .WriteFailed }
+        let (n, owned) = std.os.term_exit_read_owned_once(0, mut buf)
+        if n == -std.os.EINTR.to_i64() || n == -std.os.EAGAIN.to_i64() { continue }
+        if owned == 0 || n <= 0 { return .ReadFailed }
+        for i in 0..n.to_u64() {
+            if buf[i] == 3 { return interrupt_picker() }
+        }
     }
 }
 
@@ -362,7 +392,7 @@ priv fn pick_text(req: Request, opts: glyphbolt.Options, input: str, move grid: 
     let off = if opts.colour is .Plain { "" } else { "\x1b[0m" }
     off.push("\x1b[?2004l\x1b[?25h\x1b[?1049l")
     let result = if std.os.term_exit_step_for(1, 1, on, off) == 0 {
-        picker_loop(mut p, req, opts, mut size)
+        picker_close(picker_loop(mut p, req, opts, mut size))
     } else { PickResult.WriteFailed }
     if std.os.term_exit_finish_for(1, 1) != 0 || result == .WriteFailed {
         report(json, "output_error", "Could not write the picker or restore terminal state.")
