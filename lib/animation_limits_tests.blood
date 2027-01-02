@@ -77,6 +77,16 @@ test "animation bounds sparse and dense grids without limiting blank canvas area
 }
 
 @tag("stress")
+test "animation keeps the last scene index at the key limit" {
+    let movie = layout("A", width: 2)?.animate(frames: MAX_ANIMATION_KEYS)?
+    let keys = Vec.with_capacity<Scene>(MAX_ANIMATION_KEYS)
+    for i in 0..MAX_ANIMATION_KEYS - 1 { keys.push(Scene { frame: i }) }
+    keys.push(Scene { frame: MAX_ANIMATION_KEYS - 1, text: "界" })
+    movie.track(0, .{ scenes: move keys })?
+    assert movie.frame(MAX_ANIMATION_KEYS - 1)?.grid.to_text(.Plain) == "界\n"
+}
+
+@tag("stress")
 test "animation bounds total keys and text and releases capacity on track replacement" {
     let movie = layout("AB", width: 2)?.animate(frames: MAX_ANIMATION_FRAMES)?
     movie.track(0, .{ scenes: [.{ frame: 0, text: "*" }] })?

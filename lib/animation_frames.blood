@@ -43,10 +43,12 @@ pub fn Animation.seek_us(mut movie: Animation, time_us: u64) {
 
 @derive(Copy)
 priv struct FrameGlyph {
-    actor: u64, source: u64, x: u64, y: u64, width: u8, style: Style
+    // MAX_SPRITES and MAX_ANIMATION_KEYS keep both indices below 2^32.
+    actor: u32, source: u32, x: u64, y: u64, width: u8
     // Zero keeps the original grapheme. Light effects only use printable ASCII accents.
     accent: u8 = 0
     mask_stroke: bool = false
+    style: Style
 }
 
 // Slot 0 is blank, 1 continues a wide glyph and 2 can show a projection.
@@ -90,7 +92,7 @@ priv fn animation_grid(movie: Animation, frame: u64) -> Grid {
         let .Some(style) = actor_style(actor, next, frame, movie.options) else { continue }
         let x = point.x.to_u64()
         let y = point.y.to_u64()
-        let ink = FrameGlyph { actor: i, source, x, y, width: width.to_u8(), style }
+        let ink = FrameGlyph { actor: i.to_u32(), source: source.to_u32(), x, y, width: width.to_u8(), style }
         if actor.lit && frame + 1 < movie.frame_count() && movie.lighting is .Some(field) {
             if frame == 0 || !illuminate(mut ink, field, lights, movie.options) { continue }
             if ink.accent != 0 && (width > 1 || animation_space(actor.sprite.text)) {
@@ -113,7 +115,7 @@ priv fn animation_grid(movie: Animation, frame: u64) -> Grid {
     let empty = if lights.projection is .None { 0u32 } else { 2u32 }
     let slots = Vec.filled<u32>(stride * (bottom - top), empty)
     for i in 0..marks.len() {
-        let glyph = marks[i]
+        let glyph: view FrameGlyph = marks[i]
         let offset = (glyph.y - top) * stride + glyph.x - left
         if glyph.mask_stroke {
             // Suppress just the projection. Keep any other sprite in front of it.
@@ -138,9 +140,10 @@ priv fn animation_grid(movie: Animation, frame: u64) -> Grid {
                 }
                 continue
             }
-            let ink = marks[mark.to_u64() - 3]
-            let text = if ink.accent == 0 { actor_text(movie.actors[ink.actor], ink.source).to_owned() }
-                       else { accent_text(ink.accent) }
+            let ink: view FrameGlyph = marks[mark.to_u64() - 3]
+            let text = if ink.accent == 0 {
+                actor_text(movie.actors[ink.actor.to_u64()], ink.source.to_u64()).to_owned()
+            } else { accent_text(ink.accent) }
             put_filtered(mut row, mut cursor, ink.x, text, ink.width.to_u64(), ink.style)
         }
         grid.rows.push(move row)

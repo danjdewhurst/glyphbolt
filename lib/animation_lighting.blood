@@ -127,15 +127,16 @@ priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, opt
             ink.style.fg = blend_rgb(glow, original, age.to_i64(), 180_000)
         },
         .LaserEtch(count) => {
+            let index = ink.actor.to_u64()
             if sample.projection is .Laser { id, .. } {
-                if ink.actor > id { return false }
-                if ink.actor == id {
+                if index > id { return false }
+                if index == id {
                     ink.accent = '*'
                     ink.style.fg = .Rgb { r: 255, g: 248, b: 194 }
                     return true
                 }
             }
-            let age = t - ink.actor * 900 / count
+            let age = t - index * 900 / count
             ink.style.fg = blend_rgb(0xff552d, original, std.num.min(age, 200).to_i64(), 200)
         },
         .Spotlights => {
