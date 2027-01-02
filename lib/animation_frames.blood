@@ -107,10 +107,11 @@ priv fn animation_grid(movie: Animation, frame: u64) -> Grid {
     move grid
 }
 
-priv fn animation_frame(movie: Animation, i: u64) -> AnimationFrame {
+priv fn animation_frame(movie: Animation, local: u64, offset: u64 = 0) -> AnimationFrame {
+    let i = offset + local
     let time_us = i * 1_000_000 / movie.options.fps
     let end = (i + 1) * 1_000_000 / movie.options.fps
-    AnimationFrame { index: i, time_us, duration_us: end - time_us, grid: animation_grid(movie, i) }
+    AnimationFrame { index: i, time_us, duration_us: end - time_us, grid: animation_grid(movie, local) }
 }
 
 /// Render one frame without affecting the clock or triggering callbacks.

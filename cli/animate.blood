@@ -1,23 +1,24 @@
 namespace cli
 
-priv fn play_text(mut movie: glyphbolt.Animation, mode: glyphbolt.ColourMode, play: Playback,
+priv fn play_text(mut movie: glyphbolt.TextSequence, mode: glyphbolt.ColourMode, play: Playback,
                   terminal: bool, json: bool)
     -> u8 needs { std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } {
     let writer = frame_writer(play, mode, terminal)
     let (cols, rows) = movie.extent()
-    let completed = 0u64
-    while true {
-        // Round the start of each loop once, even at fractional rates.
-        let origin_us = completed * 1_000_000 / movie.fps()
-        while movie.next() is .Some(frame) {
-            let last = !play.continuous && frame.index + 1 == movie.frame_count()
-            let result = write_frame(mut writer, frame.grid.to_text(mode), cols, rows,
-                                     origin_us + frame.time_us, frame.duration_us, last)
-            if !(result is .Done) { return end_playback(writer, result, json) }
-        }
-        if !play.continuous { break }
-        completed += movie.frame_count()
-        movie.seek_us(0)
+    let index = 0u64
+    while play.continuous || index < movie.frame_count() {
+        let frame = movie.frame(index % movie.frame_count()) catch { e => {
+            let closed = end_playback(writer, .Done, json)
+            if closed != 0 { return closed }
+            report(json, "animation_error", e.message())
+            return 2
+        } }
+        let last = !play.continuous && index + 1 == movie.frame_count()
+        let start = index * 1_000_000 / play.fps
+        let end = (index + 1) * 1_000_000 / play.fps
+        let result = write_frame(mut writer, frame.grid.to_text(mode), cols, rows, start, end - start, last)
+        if !(result is .Done) { return end_playback(writer, result, json) }
+        index += 1
     }
     end_playback(writer, .Done, json)
 }
@@ -32,11 +33,11 @@ priv fn animate_command(req: Request, grid: glyphbolt.Grid, mode: glyphbolt.Colo
     }
     let opts = glyphbolt.AnimationOptions { frames: play.frames, fps: play.fps, background: play.background }
     if !play.gradient.stops.is_empty() { opts.gradient = .Some(play.gradient.clone()) }
-    let movie = grid.animate_effect(play.effect, req.seed, opts) catch { e => {
+    let movie = grid.animate_sequence(play.effects, req.seed, play.loops, opts) catch { e => {
         report(json, "animation_error", e.message())
         return 2
     } }
-    if movie.len() == 0 {
+    if movie.sprite_count() == 0 {
         report(json, "animation_error", "Supply visible text to animate.")
         return 2
     }
@@ -48,7 +49,7 @@ priv fn animate_command(req: Request, grid: glyphbolt.Grid, mode: glyphbolt.Colo
         return publish(req, frame_text(frame.grid, mode, play.newline), json)
     }
     let (cols, rows) = movie.extent()
-    if std.num.max(input_bytes, cols * rows) * play.frames > MAX_PLAYBACK_WORK {
+    if std.num.max(input_bytes, cols * rows) * movie.frame_count() > MAX_PLAYBACK_WORK {
         report(json, "animation_error", "Reduce the frame count, dimensions or input size, or use --snapshot.")
         return 2
     }

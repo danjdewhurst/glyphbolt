@@ -368,6 +368,8 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions animate --effect) == *" slide "* ]] || exit 28
             [[ $(suggestions animate --colour) == *" 16 "* ]] || exit 29
             [[ $(suggestions animate --gradient-direction) == *" diagonal "* ]] || exit 30
+            [[ $(suggestions animate --effect random --exclude) == *" rain "* ]] || exit 31
+            [[ $(suggestions animate --effect random --include) != *" random "* ]] || exit 32
             [[ $(suggestions diagram --direction) == *" LR "* ]] || exit 24
             [[ $(suggestions image --symbols) == *" octants "* ]] || exit 20
             [[ $(suggestions image --classes) == *" letters "* ]] || exit 21
@@ -418,6 +420,8 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions animate --effect) == *" slide "* ]] || exit 28
                 [[ $(suggestions animate --colour) == *" 16 "* ]] || exit 29
                 [[ $(suggestions animate --gradient-direction) == *" diagonal "* ]] || exit 30
+                [[ $(suggestions animate --effect random --exclude) == *" rain "* ]] || exit 31
+                [[ $(suggestions animate --effect random --include) != *" random "* ]] || exit 32
                 [[ $(suggestions diagram --direction) == *" LR "* ]] || exit 22
                 [[ $(suggestions image --symbols) == *" match "* ]] || exit 18
                 [[ $(suggestions image --classes) == *" lines "* ]] || exit 19

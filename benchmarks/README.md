@@ -198,9 +198,11 @@ have no sleep or terminal controls. Compare only identical input banners.
 
 Run `blood bench -k bench_animation --samples 31` for the [library](../lib/animation_bench.blood).
 The first-frame case includes banner layout, seeded slide preparation and
-encoding frame zero. The 60-frame case reuses a prepared 80×24 animation.
-It samples curved paths, fades a gradient and encodes each frame in RGB.
-Neither case includes terminal I/O or real-time pacing.
+encoding frame zero. The effects case prepares and encodes 30 plain frames
+each for expand, middleout, scattered, rain, pour and randomsequence. It
+reuses one centred 80×24 canvas with seed 7. The 60-frame case reuses a prepared
+80×24 animation. It samples curved paths, fades a gradient and encodes
+each frame in RGB. All cases exclude terminal I/O and real-time pacing.
 
 To check steady memory on Linux, vary `--frames` from 60 to 60,000 and
 1,000,000. Compare peak RSS in KiB for the same release build.
@@ -208,6 +210,14 @@ To check steady memory on Linux, vary `--frames` from 60 to 60,000 and
 ```sh
 /usr/bin/time -f '%M' ./gbolt animate Glyphbolt --width 9 --frames 60000 --fps 60 --seed 7 --effect slide --gradient '#00ccff,#ff3300' --colour rgb > /dev/null
 ```
+
+## Text effects v1
+
+Run two passes of `rain,pour` on the same [banner](banner.txt) with seed 7.
+Each effect has six frames on a 40×9 canvas with the text anchored at the
+bottom. This exercises track replacement, motion and output. Compare the
+complete [24-frame stream](effects.txt) on every launch. The first result
+is a standalone baseline.
 
 ## Animated image playback v1
 

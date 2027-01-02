@@ -44,6 +44,6 @@ test "playback rejects excess work after applying an explicit frame cap" {
     req.playback.frames = 25
     assert play_count(req, 4096, 0xffff_ffff)? == 25
     assert play_count(req, 2, 0)? == 25
-    req.motion.passes = 3
+    req.playback.loops = 3
     assert play_count(req, 2, 0)? == 6
 }

@@ -103,7 +103,9 @@ collision. The smush mode uses the font's own rules.
         let output = if command is .Animate { "Save one --snapshot. Default: create only." }
                      else { "Save instead of writing to stdout. Default: create only." }
         let examples = if command is .Animate {
-            "  glyphbolt animate 'Hello!' --effect slide --frames 40 --fps 20
+            "  glyphbolt animate --list-effects
+  glyphbolt animate 'Hello!' --effect random --include rain,pour --seed 7
+  glyphbolt animate 'Hello!' --effect slide,expand --frames 40 --fps 20 --loops 2
   printf 'Glyphbolt\\n' | gbolt animate --width 9 --seed 7 --snapshot 15
   gbolt animate 'Bolt' --width 4 --gradient '#00cfff,#ff8040' --colour rgb"
         } else {
@@ -162,7 +164,7 @@ $examples
     "Usage: glyphbolt [--json-errors] COMMAND [OPTIONS]
        gbolt     [--json-errors] COMMAND [OPTIONS]
 
-  animate [TEXT]       Wipe or slide text into place. Print frames in a pipe.
+  animate [TEXT]       Play a text effect. Use animate --list-effects for names.
   banner [TEXT]        Render a built-in or external font.
   diagram [SOURCE]     Render a Mermaid flowchart, sequence or ER diagram.
   draw [SCRIPT]        Draw on a canvas from a script or use --repl.
@@ -187,7 +189,8 @@ Exit codes: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout erro
 
 priv fn completions(shell: str) -> str fails { Usage } {
     let flags = "--input --encoding --control --paragraphs --blank-lines --filter --output --overwrite --width --height --wrap --tab-width --text-anchor --canvas-anchor --viewport --ignore-terminal --ascii --colour --no-colour --preserve-colour --fg --bg --json-errors --help"
-    let animation = "$flags --effect --frames --fps --seed --snapshot --continuous --alternate-screen --hold-ms --no-newline --fade-background --gradient --gradient-steps --gradient-direction"
+    let effects = effect_names(" ")
+    let animation = "$flags --list-effects --effect --include --exclude --frames --loops --fps --seed --snapshot --continuous --alternate-screen --hold-ms --no-newline --fade-background --gradient --gradient-steps --gradient-direction"
     let banner = "$flags --font --font-entry --direction --horizontal --vertical --show-hardblank"
     let actions = "list inspect preview validate install"
     let diagrams = "--direction --spacing-x --spacing-y --padding --coordinates --width --ignore-terminal --ascii --colour --no-colour --input --output --overwrite --json-errors --help"
@@ -201,12 +204,12 @@ priv fn completions(shell: str) -> str fails { Usage } {
     let colours = "default black red green yellow blue magenta cyan white bright-black bright-red bright-green bright-yellow bright-blue bright-magenta bright-cyan bright-white"
     if shell == "bash" {
         return "_glyphbolt() {
-    local words='$commands' i file paths=0 diagram=0 cur=\"$${COMP_WORDS[COMP_CWORD]}\"
+    local words='$commands' i file paths=0 diagram=0 animate=0 cur=\"$${COMP_WORDS[COMP_CWORD]}\"
     COMPREPLY=()
     for ((i=1; i<COMP_CWORD; i++)); do
         case \"$${COMP_WORDS[i]}\" in
             text) words='$flags'; break ;;
-            animate) words='$animation'; break ;;
+            animate) words='$animation'; animate=1; break ;;
             banner) words='$banner'; break ;;
             diagram) words='$diagrams'; diagram=1; break ;;
             draw) words='$drawing'; paths=1; break ;;
@@ -223,12 +226,22 @@ priv fn completions(shell: str) -> str fails { Usage } {
         --input|--files-from|--control|--output|--font|--to|install|list|inspect|validate|preview) paths=2 ;;
         --) (( paths )) || return; paths=2 ;;
         --width|--height|--spacing-x|--spacing-y|--padding|--tab-width|--viewport|--font-entry|--sample|bash|zsh) return ;;
-        --effect) words='wipe slide' ;;
+        --effect|--include|--exclude)
+            if (( animate )); then
+                words='$effects'
+                if [[ $${COMP_WORDS[COMP_CWORD-1]} == --effect && $$cur != *,* ]]; then words='$effects random'; fi
+                for i in $$(compgen -W \"$$words\" -- \"$${cur##*,}\"); do
+                    if [[ $$cur == *,* ]]; then i=\"$${cur%,*},$$i\"; fi
+                    COMPREPLY+=(\"$$i\")
+                done
+                return
+            fi
+            words='$classes' ;;
         --gradient-direction) words='horizontal vertical diagonal reverse-diagonal' ;;
         --frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
         --filter) words='$filters' ;;
         --symbols) words='$symbols' ;;
-        --classes|--exclude) words='$classes' ;;
+        --classes) words='$classes' ;;
         --dither) words='none ordered diffusion noise' ;;
         --palette) words='rgb greyscale green amber sepia' ;;
         --cell-colour) words='average median' ;;
@@ -257,12 +270,12 @@ complete -o filenames -F _glyphbolt glyphbolt gbolt
         return "#compdef glyphbolt gbolt
 _glyphbolt() {
     local -a choices
-    local i paths=0 diagram=0
+    local i paths=0 diagram=0 animate=0
     choices=($commands)
     for ((i=2; i<CURRENT; i++)); do
         case $$words[i] in
             text) choices=($flags); break ;;
-            animate) choices=($animation); break ;;
+            animate) choices=($animation); animate=1; break ;;
             banner) choices=($banner); break ;;
             diagram) choices=($diagrams); diagram=1; break ;;
             draw) choices=($drawing); paths=1; break ;;
@@ -279,12 +292,17 @@ _glyphbolt() {
         --input|--files-from|--control|--output|--font|--to|install|list|inspect|validate|preview) _files; return ;;
         --) if (( paths )); then _files; fi; return ;;
         --width|--height|--spacing-x|--spacing-y|--padding|--tab-width|--viewport|--font-entry|--sample|bash|zsh) return ;;
-        --effect) choices=(wipe slide) ;;
+        --effect|--include|--exclude)
+            if (( animate )); then
+                choices=($effects)
+                if [[ $$PREFIX == *,* ]]; then compset -P '*,'
+                elif [[ $$words[CURRENT-1] == --effect ]]; then choices=($effects random); fi
+            else choices=($classes); fi ;;
         --gradient-direction) choices=(horizontal vertical diagonal reverse-diagonal) ;;
         --frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
         --filter) choices=($filters) ;;
         --symbols) choices=($symbols) ;;
-        --classes|--exclude) choices=($classes) ;;
+        --classes) choices=($classes) ;;
         --dither) choices=(none ordered diffusion noise) ;;
         --palette) choices=(rgb greyscale green amber sepia) ;;
         --cell-colour) choices=(average median) ;;

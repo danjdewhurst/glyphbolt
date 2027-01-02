@@ -1,7 +1,12 @@
 namespace cli
 
 priv struct Playback {
-    effect: glyphbolt.TextEffect = .Wipe
+    effects: Vec<glyphbolt.TextEffect> = []
+    loops: u64 = 0
+    list_effects: bool = false
+    random: bool = false
+    include: Vec<glyphbolt.TextEffect> = []
+    exclude: Vec<glyphbolt.TextEffect> = []
     frames: u64 = 30
     fps: u64 = 30
     snapshot: Option<u64> = .None
@@ -11,6 +16,26 @@ priv struct Playback {
     newline: bool = true
     background: u32 = 0
     gradient: glyphbolt.Gradient = glyphbolt.Gradient { stops: [] }
+}
+
+priv fn effect_names(separator: str) -> str {
+    let names: Vec<str> = []
+    for effect in glyphbolt.TEXT_EFFECTS { names.push(effect.name()) }
+    std.text.join(names, separator)
+}
+
+priv fn effect_value(value: str) -> glyphbolt.TextEffect fails { Usage } {
+    for effect in glyphbolt.TEXT_EFFECTS {
+        if effect.name() == value { return effect }
+    }
+    fail Usage { message: "Unknown effect. Run glyphbolt animate --list-effects or glyphbolt animate --help." }
+}
+
+priv fn effect_list(value: str) -> Vec<glyphbolt.TextEffect> fails { Usage } {
+    if value.len() > 512 { fail Usage { message: "Use at most 512 bytes per comma-separated effect list." } }
+    let effects: Vec<glyphbolt.TextEffect> = []
+    for name in value.split(",") { effects.push(effect_value(name)?) }
+    effects
 }
 
 priv fn animation_number(key: str, value: str, min: u64, max: u64) -> u64 fails { Usage } {
@@ -30,11 +55,12 @@ priv fn animation_colour(value: str) -> u32 fails { Usage } {
 priv fn set_animation_value(mut play: Playback, key: str, value: str) fails { Usage } {
     match key {
         "--effect" => {
-            play.effect = match value {
-                "wipe" => .Wipe, "slide" => .Slide,
-                _ => fail Usage { message: "Use --effect wipe or slide." },
-            }
+            if value == "random" { play.random = true }
+            else { play.effects = effect_list(value)? }
         },
+        "--loops" => { play.loops = animation_number(key, value, 1, glyphbolt.MAX_ANIMATION_FRAMES)? },
+        "--include" => { play.include = effect_list(value)? },
+        "--exclude" => { play.exclude = effect_list(value)? },
         "--frames" => { play.frames = animation_number(key, value, 1, glyphbolt.MAX_ANIMATION_FRAMES)? },
         "--fps" => { play.fps = animation_number(key, value, 1, 1000)? },
         "--snapshot" => { play.snapshot = .Some(animation_number(key, value, 0, glyphbolt.MAX_ANIMATION_FRAMES - 1)?) },
@@ -59,34 +85,63 @@ priv fn set_animation_value(mut play: Playback, key: str, value: str) fails { Us
     }
 }
 
-priv fn check_animation_options(req: Request, seen: Set<str>) fails { Usage } {
+priv fn check_animation_options(mut req: Request, seen: Set<str>) fails { Usage } {
     let play: view Playback = req.playback
-    if play.snapshot is .Some(index) {
-        if index >= play.frames { fail Usage { message: "Use a --snapshot index from 0 to --frames minus one." } }
+    if play.list_effects && (seen.len() != 1 || req.operand.is_some()) {
+        fail Usage { message: "Use animate --list-effects without text or render options." }
+    }
+    if play.snapshot.is_some() {
         if play.continuous || play.alternate || play.hold_ms.is_some() {
             fail Usage { message: "Omit --continuous, --alternate-screen and --hold-ms with --snapshot." }
         }
     } else if !req.output.is_empty() {
         fail Usage { message: "Use --snapshot with --output or redirect the frame stream." }
     }
-    if play.continuous && (seen.contains("--frames") || play.hold_ms.is_some()) {
-        fail Usage { message: "Omit --frames and --hold-ms with --continuous." }
+    if play.continuous && (seen.contains("--frames") || play.loops > 0 || play.hold_ms.is_some()) {
+        fail Usage { message: "Omit --frames, --loops and --hold-ms with --continuous." }
     }
     if !seen.contains("--gradient") && (seen.contains("--gradient-steps") || seen.contains("--gradient-direction")) {
         fail Usage { message: "Use --gradient to set gradient steps or direction." }
     }
+    if play.random {
+        let .Some(effect) = glyphbolt.TextEffect.random(req.seed, play.include, play.exclude) else {
+            fail Usage { message: "Leave at least one effect after applying --include and --exclude." }
+        }
+        req.playback.effects.push(effect)
+    } else if seen.contains("--include") || seen.contains("--exclude") {
+        fail Usage { message: "Use --include and --exclude only with --effect random." }
+    }
+    if req.playback.effects.is_empty() { req.playback.effects.push(.Wipe) }
+    if req.playback.loops == 0 { req.playback.loops = 1 }
+    // The effect list is at most 512 bytes and each numeric factor is at most one million.
+    let total = req.playback.frames * req.playback.effects.len() * req.playback.loops
+    if total > glyphbolt.MAX_ANIMATION_FRAMES {
+        fail Usage { message: "Use at most 1000000 frames across all effects and loops." }
+    }
+    if req.playback.snapshot is .Some(index) && index >= total {
+        fail Usage { message: "Use a --snapshot index within the full sequence, starting at zero." }
+    }
 }
 
 priv fn animation_help() -> str {
+    let effects = effect_names(" ")
     "Play inline on an ANSI terminal. Pipes and TERM=dumb get consecutive frames
 of equal height without delays or cursor controls. Frame 0 starts blank.
 One frame shows the finished text. Only snapshots support --output.
 
-  --effect NAME      wipe (default, left to right) or slide (by row).
-  --frames N         Total frames, 1..1000000 (default 30).
+  --list-effects     Print one name per line and exit. Use on its own.
+  --effect LIST      One or more names in order (default wipe). Use random
+                     on its own to pick once. Choose from these names.
+    $effects
+  --include LIST     With random, choose from these names (default all).
+  --exclude LIST     Remove names after inclusion (default none). Separate
+                     names with commas. Each list allows up to 512 bytes.
+  --frames N         Frames per effect, 1..1000000 (default 30).
+  --loops N          Play the list N times, 1..1000000 (default 1).
+                     At most 1000000 frames across all effects and loops.
   --fps N            Frames per second, 1..1000 (default 30).
   --seed N           Unsigned 64-bit seed (default 0).
-  --snapshot N       Print only zero-based frame N, without playback.
+  --snapshot N       Print frame N of the full run, counting from zero.
   --no-newline       Omit the last newline from inline or redirected output.
   --fade-background HEX  Fade against #RRGGBB (default #000000).
   --gradient LIST    Override foreground with 2..64 comma-separated #RRGGBB
@@ -96,7 +151,8 @@ One frame shows the finished text. Only snapshots support --output.
                      reverse-diagonal. Both settings require --gradient.
 
 Terminal playback only:
-  --continuous       Loop 30 frames until interrupted. Omit --frames and --hold-ms.
+  --continuous       Repeat the list until interrupted, 30 frames per effect.
+                     Omit --frames, --loops and --hold-ms.
   --alternate-screen Restore the previous screen on exit (default inline).
   --hold-ms N        Extra time on the final frame, 0..60000 ms (default 0).
 

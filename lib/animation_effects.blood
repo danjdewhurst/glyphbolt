@@ -1,26 +1,108 @@
 namespace glyphbolt
 
 @derive(Copy, Eq)
-pub enum TextEffect { Wipe, Slide }
+pub enum TextEffect { Wipe, Slide, Expand, MiddleOut, Scattered, Rain, Pour, RandomSequence }
+
+/// Catalogue order also fixes the order of candidates for seeded selection.
+pub const TEXT_EFFECTS: [TextEffect; 8] = [
+    .Wipe, .Slide, .Expand, .MiddleOut, .Scattered, .Rain, .Pour, .RandomSequence,
+]
+
+pub fn TextEffect.name(effect: TextEffect) -> str {
+    match effect {
+        .Wipe => "wipe", .Slide => "slide", .Expand => "expand", .MiddleOut => "middleout",
+        .Scattered => "scattered", .Rain => "rain", .Pour => "pour", .RandomSequence => "randomsequence",
+    }
+}
+
+/// An empty inclusion list allows every effect. Exclusions take precedence.
+/// Reordering or repeating a name does not change its chance of selection.
+pub fn TextEffect.random(seed: u64, include: [TextEffect] = [], exclude: [TextEffect] = []) -> Option<TextEffect> {
+    let choices: Vec<TextEffect> = []
+    for effect in TEXT_EFFECTS {
+        let allowed = include.is_empty() || include.any { item => item == effect }
+        let denied = exclude.any { item => item == effect }
+        if allowed && !denied { choices.push(effect) }
+    }
+    if choices.is_empty() { return .None }
+    // Keep the draw independent of the first random choice inside the effect.
+    let random = std.rand.seeded(~seed)
+    .Some(choices[random.below(choices.len())])
+}
+
+// Sweep the ink, not the unused columns to the right of it.
+priv fn ink_columns(movie: Animation) -> (u64, u64) {
+    let left = movie.columns
+    let right = 0u64
+    for actor in movie.actors {
+        let x = actor.sprite.at.x.to_u64()
+        left = std.num.min(left, x)
+        right = std.num.max(right, x)
+    }
+    (left, right)
+}
+
+priv fn reveal(mut movie: Animation, id: u64, start: u64, fade: u64) fails { AnimationError } {
+    let scenes: Vec<Scene> = [.{ frame: 0, opacity: 0 }]
+    if start > 0 { scenes.push(Scene { frame: start, opacity: 0 }) }
+    scenes.push(Scene { frame: start + fade, ease: .Linear })
+    movie.track(id, .{ scenes: move scenes })?
+}
+
+// Allow at least one intermediate position on short timelines. A lone
+// glyph can use the whole run because there is no stagger to fit in.
+priv fn fall_frames(movie: Animation) -> u64 {
+    let last = movie.frame_count() - 1
+    if movie.len() == 1 { last } else { std.num.min(last, std.num.max(last / 3, 2)) }
+}
+
+// A space with an attached combining mark can still have visible ink.
+priv fn rain_space(text: str) -> bool {
+    if text.len() == 1 { return text == " " }
+    let first = std.text.decode_char(text, 0)
+    first.len == text.len() && std.text.is_whitespace(first.c)
+}
+
+// A drop in the second column of a wide glyph can erase the whole glyph.
+// Mark each continuation column first, then carry the same delay across
+// every group joined by wide glyphs, including overlaps on different rows.
+priv fn rain_delays(movie: Animation, seed: u64, span: u64) -> Vec<u64> {
+    let delays = Vec.filled<u64>(movie.columns, 0)
+    if span == 0 { return move delays }
+    for actor in movie.actors {
+        let glyph: view Sprite = actor.sprite
+        if glyph.text.len() > 1 && std.text.grapheme_width(glyph.text) == 2 {
+            delays[glyph.at.x.to_u64() + 1] = 1
+        }
+    }
+    let delay = 0u64
+    for x in 0..movie.columns {
+        if delays[x] == 0 { delay = std.rand.splitmix_word(seed, x) % (span + 1) }
+        delays[x] = delay
+    }
+    move delays
+}
 
 /// Prepare a seeded text reveal. Frame zero starts blank. The last frame
 /// shows the original grid, including any gradient. One frame shows it now.
 pub fn Grid.animate_effect(grid: Grid, effect: TextEffect, seed: u64, opts: AnimationOptions)
     -> Animation fails { AnimationError } {
     let movie = grid.animate(opts)?
-    if opts.frames == 1 || movie.len() == 0 { return move movie }
-    let last = opts.frames - 1
+    set_text_effect(mut movie, effect, seed)?
+    move movie
+}
+
+// All effects replace the whole track of each sprite. Keep the original
+// positions, text, gradient and margins when switching to the next effect.
+priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fails { AnimationError } {
+    if movie.frame_count() == 1 || movie.len() == 0 { return }
+    let last = movie.frame_count() - 1
     let random = std.rand.seeded(seed)
+    let top = movie.actors[0].sprite.at.y.to_u64()
+    let bottom = movie.actors[movie.len() - 1].sprite.at.y.to_u64()
     match effect {
         .Wipe => {
-            // Sweep the ink, not the unused columns to the right of it.
-            let left = grid.columns
-            let right = 0u64
-            for actor in movie.actors {
-                let x = actor.sprite.at.x.to_u64()
-                left = std.num.min(left, x)
-                right = std.num.max(right, x)
-            }
+            let (left, right) = ink_columns(movie)
             let span = right - left
             let fade = if span == 0 { last } else { std.num.max(last / 4, 1) }
             let travel = last - fade
@@ -31,10 +113,7 @@ pub fn Grid.animate_effect(grid: Grid, effect: TextEffect, seed: u64, opts: Anim
                 let start = if x == 0 { 0u64 } else if x == span { travel } else {
                     ((2 * x - 1) * travel + random.below(2 * travel + 1) + span) / (2 * span)
                 }
-                let scenes: Vec<Scene> = [.{ frame: 0, opacity: 0 }]
-                if start > 0 { scenes.push(Scene { frame: start, opacity: 0 }) }
-                scenes.push(Scene { frame: start + fade, ease: .Linear })
-                movie.track(id, .{ scenes: move scenes })?
+                reveal(mut movie, id, start, fade)?
             }
         },
         .Slide => {
@@ -47,7 +126,7 @@ pub fn Grid.animate_effect(grid: Grid, effect: TextEffect, seed: u64, opts: Anim
                 while end < movie.len() && movie.actors[end].sprite.at.y == first.y { end += 1 }
                 let tail: view Sprite = movie.actors[end - 1].sprite
                 let right = tail.at.x + std.text.grapheme_width(tail.text).to_i64()
-                let dx = if random.below(2) == 0 { grid.columns.to_i64() - first.x } else { -right }
+                let dx = if random.below(2) == 0 { movie.columns.to_i64() - first.x } else { -right }
                 let delay = random.below(last / 5 + 1)
                 for id in row..end {
                     let home = movie.actors[id].sprite.at
@@ -61,6 +140,120 @@ pub fn Grid.animate_effect(grid: Grid, effect: TextEffect, seed: u64, opts: Anim
                 row = end
             }
         },
+        .Expand => {
+            // Ease out so dense lettering separates early enough to read.
+            let (left, right) = ink_columns(movie)
+            let centre = Point { x: ((left + right) / 2).to_i64(), y: ((top + bottom) / 2).to_i64() }
+            for id in 0..movie.len() {
+                let home = movie.actors[id].sprite.at
+                movie.track(id, .{
+                    start: .Some(centre),
+                    path: [.{ frame: last, to: home, ease: .OutQuad }],
+                    scenes: [.{ frame: 0, opacity: 0 }, .{ frame: last, ease: .OutQuad }],
+                })?
+            }
+        },
+        .MiddleOut => {
+            // Open a line from its centre, then separate the rows vertically.
+            let (left, right) = ink_columns(movie)
+            // Start at the innermost occupied column, even with a gap.
+            let radius = 0u64
+            for actor in movie.actors {
+                let x = actor.sprite.at.x.to_u64()
+                radius = std.num.max(radius, std.num.min(x - left, right - x))
+            }
+            let split = if radius == 0 { 0u64 } else { last / 3 }
+            for id in 0..movie.len() {
+                let home = movie.actors[id].sprite.at
+                let x = home.x.to_u64()
+                let distance = radius - std.num.min(x - left, right - x)
+                if top == bottom {
+                    let fade = if radius == 0 { last } else { std.num.max(last / 5, 1) }
+                    reveal(mut movie, id, distance * (last - fade) / std.num.max(radius, 1), fade)?
+                    continue
+                }
+                let start = Point { x: home.x, y: ((top + bottom) / 2).to_i64() }
+                let show = 1 + distance * (std.num.max(split, 1) - 1) / std.num.max(radius, 1)
+                movie.track(id, .{
+                    start: .Some(start), delay: split,
+                    path: [.{ frame: last, to: home, ease: .OutQuad }],
+                    scenes: [.{ frame: 0, opacity: 0 }, .{ frame: show }],
+                })?
+            }
+        },
+        .Scattered => {
+            // Quadratic easing keeps even a million-frame path within the
+            // integer interpolation limit, without reducing every fraction.
+            for id in 0..movie.len() {
+                let home = movie.actors[id].sprite.at
+                let width = std.text.grapheme_width(movie.actors[id].sprite.text)
+                let start = Point {
+                    x: random.below(movie.columns - width + 1).to_i64(),
+                    y: random.below(movie.rows).to_i64(),
+                }
+                movie.track(id, .{
+                    start: .Some(start), delay: random.below(last / 4 + 1),
+                    path: [.{ frame: last, to: home, ease: .InOutQuad }],
+                    scenes: [.{ frame: 0, opacity: 0 }, .{ frame: std.num.max(last / 3, 1), ease: .OutQuad }],
+                })?
+            }
+        },
+        .Rain => {
+            // Land the lowest drop first so later drops cannot erase it.
+            let flight = fall_frames(movie)
+            let wave = if top == bottom { 0u64 } else { (last - flight) / 2 }
+            let delays = rain_delays(movie, seed, last - flight - wave)
+            for id in 0..movie.len() {
+                let home = movie.actors[id].sprite.at
+                let delay = delays[home.x.to_u64()] + (bottom - home.y.to_u64()) * wave / std.num.max(bottom - top, 1)
+                let start = Point { x: home.x, y: -1 }
+                let land = delay + flight
+                let drop = if rain_space(movie.actors[id].sprite.text) { "" } else { "|" }
+                movie.track(id, .{
+                    start: .Some(start), delay,
+                    path: [.{ frame: land, to: home, ease: if home.y == 0 { .OutQuad } else { .Linear } }],
+                    scenes: [.{ frame: delay, text: drop, opacity: 160 }, .{ frame: land, ease: .Linear }],
+                })?
+            }
+        },
+        .Pour => {
+            // A single spout feeds a continuous stream. Fill the bottom row
+            // first and reverse at each turn, without jumping to the far side.
+            let (left, right) = ink_columns(movie)
+            let spread = (right - left) / 4
+            let spout = (left + right) / 2 - spread + random.below(2 * spread + 1)
+            let start = Point { x: spout.to_i64(), y: -1 }
+            let flight = fall_frames(movie)
+            let reverse = random.below(2) == 0
+            let end = movie.len()
+            while end > 0 {
+                let row = end - 1
+                while row > 0 && movie.actors[row - 1].sprite.at.y == movie.actors[row].sprite.at.y { row -= 1 }
+                for id in row..end {
+                    let home = movie.actors[id].sprite.at
+                    let rank = movie.len() - end + if reverse { end - 1 - id } else { id - row }
+                    let delay = rank * (last - flight) / std.num.max(movie.len() - 1, 1)
+                    let arc = Curve.Quadratic(.{ x: home.x, y: 0 })
+                    movie.track(id, .{
+                        start: .Some(start), delay,
+                        path: [.{ frame: delay + flight, to: home, curve: arc }],
+                        scenes: [.{ frame: delay, opacity: 0 }, .{ frame: delay + flight, ease: .OutQuad }],
+                    })?
+                }
+                reverse = !reverse
+                end = row
+            }
+        },
+        .RandomSequence => {
+            // Shuffle reveal ranks. Install tracks in reading order.
+            let ranks = Vec.with_capacity<u64>(movie.len())
+            for id in 0..movie.len() { ranks.push(id) }
+            random.shuffle(mut ranks)
+            let fade = if ranks.len() == 1 { last } else { std.num.max(last / 8, 1) }
+            for id in 0..ranks.len() {
+                let start = ranks[id] * (last - fade) / std.num.max(ranks.len() - 1, 1)
+                reveal(mut movie, id, start, fade)?
+            }
+        },
     }
-    move movie
 }

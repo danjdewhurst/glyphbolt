@@ -7,13 +7,65 @@
 ./gbolt banner Glyphbolt --width 39 | ./glyphbolt animate --effect slide --frames 36 --fps 24 --seed 7
 ```
 
-The default `wipe` reveals text from left to right. The seed varies when each character appears. `slide` moves whole rows in from either side. The seed sets each row’s direction and delay. Both effects start blank and finish on the original layout. With `--frames 1` you get the finished text immediately.
-
 Use one text argument, a pipe or `--input FILE`. Pass `--` before a literal starting with a dash. The [text options](cli.md) control wrapping, tabs, anchors, filters, input colours and ASCII output. A wide glyph moves as a unit and disappears if it crosses an edge.
+
+## Choosing an effect
+
+Run `./gbolt animate --list-effects` on its own for one name per line on stdout. It never reads stdin. Pass a name or an ordered list to `--effect`. Every effect starts blank and finishes on the original layout. With `--frames 1` you get the finished text immediately.
+
+| Name | Motion | What the seed changes |
+| --- | --- | --- |
+| `wipe` (default) | Reveal text from left to right. | Character timing |
+| `slide` | Move whole rows in from either side. | Row direction and delay |
+| `expand` | Spread characters from the centre of the text to their final positions. | Fixed geometry |
+| `middleout` | Open a line from the centre, then fan the rows apart. A single row opens in place. | Fixed geometry |
+| `scattered` | Bring characters home from across the canvas. | Starting positions and delays |
+| `rain` | Drop vertical strokes down each column. Turn them into letters as they land. | Column timing |
+| `pour` | Send characters along arcs from one point above the text. Fill rows from the bottom up, reversing direction at each turn. | Starting point and direction |
+| `randomsequence` | Reveal characters in place in shuffled order. | Reveal order |
+
+Give falling characters room to move with `--height` and `--text-anchor s`.
+In `rain`, columns joined by a wide character fall together. A coloured space
+keeps its background and stays blank as it falls.
+
+This loop previews the middle frame of each effect on the same banner.
+
+```sh
+./gbolt animate --list-effects | while read -r effect; do
+    printf '%s\n' "$effect"
+    ./gbolt animate --input benchmarks/banner.txt --effect "$effect" \
+        --width 40 --height 9 --text-anchor s --frames 31 --snapshot 15 --seed 7 --no-colour
+done
+```
+
+Use `--effect random` to choose one effect for the entire run. The seed controls the choice and any randomness in that effect. `--include` starts from a subset of the catalogue (default all). `--exclude` then removes names (default none). Use comma-separated names without spaces, up to 512 bytes per list. Order and duplicates have no effect. Unknown names, empty entries or an empty result give exit 2 and `invalid_arguments` with `--json-errors`.
+
+```sh
+./gbolt animate Glyphbolt --width 24 --height 6 --text-anchor s --effect random --include rain,pour --seed 7 --frames 31 --snapshot 15 --no-colour
+```
+
+This selects `rain`. Use the explicit name to reproduce a choice even if the catalogue grows. `randomsequence` is a named effect. `random` is a selector and cannot appear in either list.
+
+## Sequences and loops
+
+Give `--effect` a comma-separated list of up to 512 bytes. Each effect starts
+from the same text, layout, gradient and seed. Repeated names play again.
+Use `--loops N` for N complete passes through the list, including the first.
+The default is one pass. `--effect random` makes one choice for the entire run,
+including repeats. Use it on its own, outside a sequence.
+
+```sh
+./gbolt animate --input benchmarks/banner.txt --width 40 --height 9 --text-anchor s \
+    --effect rain,pour --frames 31 --loops 2 --fps 16 --seed 7
+```
+
+This plays 124 frames on one canvas. Add `--snapshot 108` to select frame
+15 of the second pour. Every effect uses 31 frames. The second pass begins
+at frame 62. A hold or a suppressed newline applies only at the end.
 
 ## Snapshots and streams
 
-Frame indices start at zero. The default is 30 frames at 30 fps with seed 0. Choose 1–1,000,000 frames, 1–1,000 fps and an unsigned 64-bit seed. This command prints `Glyph` and a newline, without waiting for the other frames.
+Frame indices start at zero. The default is 30 frames per effect at 30 fps with seed 0. Choose 1–1,000,000 frames across all effects and passes, 1–1,000 fps and an unsigned 64-bit seed. This command prints `Glyph` and a newline, without waiting for the other frames.
 
 ```sh
 ./glyphbolt animate Glyphbolt --width 9 --frames 9 --seed 7 --snapshot 4 --no-colour
@@ -27,7 +79,7 @@ Redirected output and `TERM=dumb` get all requested frames without pacing or cur
 
 ## Terminal playback
 
-On an ANSI terminal, frames replace each other inline. Use `--alternate-screen` to return to the previous screen on exit. Use `--hold-ms 500` to keep the final frame for an extra half second. The maximum hold is 60,000 ms. Use `--continuous` to loop the same 30 frames until interrupted. Omit `--frames` and `--hold-ms` when looping. These playback controls require a terminal on stdout and cannot be combined with a snapshot.
+On an ANSI terminal, frames replace each other inline. Use `--alternate-screen` to return to the previous screen on exit. Use `--hold-ms 500` to keep the final frame for an extra half second. The maximum hold is 60,000 ms. Use `--continuous` to repeat the list until interrupted, with 30 frames per effect. Omit `--frames`, `--loops` and `--hold-ms` with `--continuous`. These playback controls require a terminal on stdout and cannot be combined with a snapshot.
 
 The player uses a monotonic clock and never reads keys or changes input mode. Ctrl+C interrupts playback. In a shell with job control, Ctrl+Z pauses playback. Use `fg` to resume below the shell prompt.
 
@@ -43,11 +95,15 @@ The layout stays fixed. If the canvas no longer fits after a resize, playback st
 
 ## Limits
 
-The [grid limits](cli.md) apply. Supply visible text. An animation holds at most 65,536 nonblank or styled glyphs of up to 256 bytes each. A finite run allows 134,217,728 cells including viewport margins and 134,217,728 decoded input bytes, each counted across all frames. A snapshot counts once. Use fewer frames or smaller dimensions if a run exceeds the budget. `--json-errors` reports an `animation_error` on stderr for invalid animation data or excess work.
+The [grid limits](cli.md) apply. Supply visible text. An animation holds at most 65,536 nonblank or styled glyphs of up to 256 bytes each. A finite run allows 134,217,728 cells including viewport margins and 134,217,728 decoded input bytes, each counted across all frames. Continuous playback applies these limits to one pass. A snapshot counts once. Use fewer frames or smaller dimensions if a run exceeds the budget. `--json-errors` reports an `animation_error` on stderr for invalid animation data or excess work.
 
 ## Blood library
 
-Use `grid.animate_effect(.Slide, 7, frames: 36, fps: 24)?` for the same seeded effect without terminal I/O. Call `grid.animate(frames: 36)?` to start from the original glyphs in reading order. You can also build a scene from scratch.
+Use `grid.animate_effect(.Slide, 7, frames: 36, fps: 24)?` for the same seeded effect without terminal I/O. Iterate `glyphbolt.TEXT_EFFECTS` and call `effect.name()` for the CLI names. `glyphbolt.TextEffect.random(7, [.Rain, .Pour], [.Pour])` returns `.Some(.Rain)`. The two lists are optional. An empty inclusion list permits all names. An empty result returns `.None`. Pass the selected effect and the same seed to `animate_effect` to match the CLI.
+
+To reuse one canvas, call `grid.animate_sequence([.Rain, .Pour], 7, 2, frames: 31, fps: 16)?`. The second argument is the seed and the third is the total number of passes. The result is a `TextSequence` with `frame_count()`, `sprite_count()` and `extent()`. Use `sequence.frame(108)?` to seek directly. This replaces motion tracks as needed. The result owns its grid and uses the clock of the full sequence. Include the new `TextEffect` variants in exhaustive matches when upgrading.
+
+Call `grid.animate(frames: 36)?` to start from the original glyphs in reading order. You can also build a scene from scratch.
 
 ```blood
 let movie = glyphbolt.Animation.new(12, 3, frames: 11, fps: 10)?

@@ -296,9 +296,9 @@ Glyphbolt supports layout and input colours for static text, banners and [text a
 | Render one mid-animation snapshot via the CLI | ✓ | ✗ | ✗ | ✓ | ✗ |
 | Animate inline without switching screens | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Animate in the alternate screen | ✓ | ✓ | ✗ | ✓ | ✓ |
-| Select a random effect from an inclusion or exclusion list | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Repeat effects a set number of times | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Reuse the canvas for successive effects | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Select a random effect from an inclusion or exclusion list | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Repeat effects a set number of times | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Reuse the canvas for successive effects | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Hold the final frame | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Suppress the final newline | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Use an interactive effect picker | ✗ | ✓ | ✗ | ✗ | ✗ |
@@ -316,7 +316,7 @@ Glyphbolt supports layout and input colours for static text, banners and [text a
 | Export animated WebP | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Animate arbitrary input text | ✓ | ✓ | ✗ | ✗ | ✗ |
 
-Glyphbolt plays `wipe` and `slide` inline or on the alternate screen. Loops and timed holds require an ANSI terminal. Redirected frames are finite and unpaced. The [Blood API](docs/animation.md#blood-library) exposes custom motion, scene keys and callbacks.
+Glyphbolt plays [eight text effects](docs/animation.md#choosing-an-effect) inline or on the alternate screen. Use `animate --list-effects` to list them. Use `--effect random` with optional `--include` and `--exclude` lists to select one by seed. Use `--effect slide,rain --loops 2` for two complete passes on one canvas. Continuous playback and timed holds require an ANSI terminal. Redirected frames are finite and unpaced. The [Blood API](docs/animation.md#blood-library) exposes custom motion, scene keys and callbacks.
 
 Drip renders inline only for a single snapshot. Its banner text is fixed. Bloodflame seeds its simulation internally.
 
@@ -350,20 +350,20 @@ Drip renders inline only for a single snapshot. Its banner text is fixed. Bloodf
 | crumble | ✗ | ✓ | ✗ | ✗ | ✗ |
 | decrypt | ✗ | ✓ | ✗ | ✗ | ✗ |
 | errorcorrect | ✗ | ✓ | ✗ | ✗ | ✗ |
-| expand | ✗ | ✓ | ✗ | ✗ | ✗ |
+| expand | ✓ | ✓ | ✗ | ✗ | ✗ |
 | fireworks | ✗ | ✓ | ✗ | ✗ | ✗ |
 | highlight | ✗ | ✓ | ✗ | ✗ | ✗ |
 | laseretch | ✗ | ✓ | ✗ | ✗ | ✗ |
 | matrix | ✗ | ✓ | ✗ | ✗ | ✗ |
-| middleout | ✗ | ✓ | ✗ | ✗ | ✗ |
+| middleout | ✓ | ✓ | ✗ | ✗ | ✗ |
 | orbittingvolley | ✗ | ✓ | ✗ | ✗ | ✗ |
 | overflow | ✗ | ✓ | ✗ | ✗ | ✗ |
-| pour | ✗ | ✓ | ✗ | ✗ | ✗ |
+| pour | ✓ | ✓ | ✗ | ✗ | ✗ |
 | print | ✗ | ✓ | ✗ | ✗ | ✗ |
-| rain | ✗ | ✓ | ✗ | ✗ | ✗ |
-| randomsequence | ✗ | ✓ | ✗ | ✗ | ✗ |
+| rain | ✓ | ✓ | ✗ | ✗ | ✗ |
+| randomsequence | ✓ | ✓ | ✗ | ✗ | ✗ |
 | rings | ✗ | ✓ | ✗ | ✗ | ✗ |
-| scattered | ✗ | ✓ | ✗ | ✗ | ✗ |
+| scattered | ✓ | ✓ | ✗ | ✗ | ✗ |
 | slice | ✗ | ✓ | ✗ | ✗ | ✗ |
 | slide | ✓ | ✓ | ✗ | ✗ | ✗ |
 | smoke | ✗ | ✓ | ✗ | ✗ | ✗ |

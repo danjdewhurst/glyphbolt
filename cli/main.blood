@@ -113,6 +113,10 @@ priv fn run(args: Vec<str>, json: bool) -> u8
     if req.command is .Completions {
         return stdout(completions(req.operand ?? "")?, json)
     }
+    if req.playback.list_effects {
+        let names = effect_names("\n")
+        return stdout("$names\n", json)
+    }
     try {
         render_request(req, json)?
     } catch {

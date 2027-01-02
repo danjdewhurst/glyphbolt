@@ -4,7 +4,6 @@ namespace cli
 priv struct ImagePlayback {
     play: bool = false
     slides_ms: u64 = 0
-    passes: u64 = 0
     speed: u64 = 100
 }
 
@@ -60,7 +59,7 @@ priv fn check_image_playback(mut req: Request, seen: Set<str>) fails { Usage } {
 // once by default. Only an explicit terminal --continuous can be unbounded.
 priv fn play_count(req: Request, count: u64, plays: u64) -> u64 fails { glyphbolt.ImageError } {
     if req.playback.continuous { return count }
-    let passes = if req.motion.passes > 0 { req.motion.passes } else { plays }
+    let passes = if req.playback.loops > 0 { req.playback.loops } else { plays }
     let limit = req.playback.frames
     let total = if passes == 0 {
         if limit > 0 { limit } else { count }

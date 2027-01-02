@@ -21,7 +21,7 @@ The sunset above fits in 80 columns and 20 rows. Glyphbolt uses the foreground a
 - **Banners.** Turn a line of text into a heading with the built-in ASCII font or load a FIGlet or TOIlet font.
 - **Still images.** Pick ASCII for a plain text file, Braille for fine detail or colour blocks for a landscape.
 - **Image animation.** Play a GIF, APNG or animated WebP. Select any frame or run a slideshow of local files.
-- **Text animation.** Wipe or slide text into place. Play it in a terminal or capture one frame.
+- **Text animation.** Choose from [eight effects](docs/animation.md#choosing-an-effect) or let a seed pick one. Play a sequence on one canvas or capture one frame.
 - **Scripted drawings.** Draw shapes, fill regions and place text on a grid. Try commands interactively or read them from a script.
 - **Mermaid diagrams.** Render flowcharts, sequences and entity relationships from a file, a pipe or a short snippet.
 - **Predictable output.** Pipe text in and get clean artwork on stdout. Set the width and colour mode to reproduce a render without a terminal.
@@ -99,6 +99,8 @@ Pipe a banner into a seeded slide. The 36 frames take 1.5 seconds at 24 fps on a
 ```sh
 ./gbolt banner Glyphbolt --width 39 | ./glyphbolt animate --effect slide --frames 36 --fps 24 --seed 7
 ```
+
+Run `./gbolt animate --list-effects` to see the names. Try `--effect rain --height 9 --text-anchor s` in place of `--effect slide` to see drops turn into letters. Use `--effect rain,pour --loops 2` to play both effects twice.
 
 ### Draw a badge
 

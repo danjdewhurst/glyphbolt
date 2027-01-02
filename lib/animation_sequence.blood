@@ -1,0 +1,51 @@
+namespace glyphbolt
+
+/// A finite sequence of effects on one canvas. Only the active tracks
+/// are stored. A snapshot can jump straight to any pass or effect.
+pub struct TextSequence {
+    priv movie: Animation
+    priv effects: Vec<TextEffect>
+    priv seed: u64
+    priv frames: u64
+    priv active: Option<TextEffect> = .None
+}
+
+/// Frames per effect and total passes must give 1..MAX_ANIMATION_FRAMES.
+/// The same seed is used for every effect, including repeated names.
+pub fn Grid.animate_sequence(grid: Grid, effects: [TextEffect], seed: u64, loops: u64, opts: AnimationOptions)
+    -> TextSequence fails { AnimationError } {
+    if effects.is_empty() || opts.frames == 0 || loops == 0 ||
+       loops > MAX_ANIMATION_FRAMES / opts.frames / effects.len() { fail .InvalidClock }
+    let movie = grid.animate(opts)?
+    // The built-in tracks use at most three keys per sprite. Only rain
+    // adds a stroke per non-space sprite. Check before the first frame.
+    if opts.frames > 2 && movie.len() > MAX_ANIMATION_BYTES - movie.bytes &&
+       (effects.any { effect => effect == .Rain }) {
+        let strokes = 0u64
+        for actor in movie.actors {
+            if !rain_space(actor.sprite.text) { strokes += 1 }
+        }
+        if strokes > MAX_ANIMATION_BYTES - movie.bytes { fail .TextLimit }
+    }
+    TextSequence { movie, effects: effects.to_vec(), seed, frames: opts.frames * effects.len() * loops }
+}
+
+pub fn TextSequence.frame_count(seq: TextSequence) -> u64 { seq.frames }
+pub fn TextSequence.extent(seq: TextSequence) -> (u64, u64) { seq.movie.extent() }
+pub fn TextSequence.sprite_count(seq: TextSequence) -> u64 { seq.movie.len() }
+
+/// The index and timestamps run continuously across effect and pass boundaries.
+pub fn TextSequence.frame(mut seq: TextSequence, index: u64) -> AnimationFrame fails { AnimationError } {
+    if index >= seq.frames { fail .InvalidFrame }
+    let count = seq.movie.frame_count()
+    // All reveals have the same endpoints. Without intermediate frames
+    // one set of tracks can serve the whole sequence, even on random seeks.
+    let effect = if count <= 2 { TextEffect.Wipe } else { seq.effects[index / count % seq.effects.len()] }
+    if seq.active != .Some(effect) {
+        seq.active = .None
+        set_text_effect(mut seq.movie, effect, seq.seed)?
+        seq.active = .Some(effect)
+    }
+    let local = index % count
+    animation_frame(seq.movie, local, index - local)
+}
