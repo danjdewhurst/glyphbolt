@@ -102,6 +102,8 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
         if flag is "--no-orient" | "--input" | "--output" | "--overwrite" | "--ignore-terminal" |
                    "--files-from" | "--null" | "--grid" | "--margin" | "--centre-x" | "--centre-y" |
                    "--frame" | "--labels" | "--links" |
+                   "--play" | "--slideshow-ms" | "--frames" | "--fps" | "--speed" | "--snapshot" |
+                   "--loops" | "--hold-ms" | "--alternate-screen" | "--continuous" | "--no-newline" |
                    "--width" | "--height" | "--ascii" | "--colour" | "--stretch" |
                    "--invert" | "--flip-x" | "--flip-y" | "--symbols" | "--ramp" | "--repeat" |
                    "--classes" | "--exclude" | "--fill" | "--font" | "--font-entry" | "--glyphs" |
@@ -111,6 +113,7 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
         fail Usage { message: "Unsupported image option. See glyphbolt image --help." }
     }
     check_image_inputs(mut req, seen.contains("--input"))?
+    check_image_playback(mut req, seen)?
     if req.overwrite && req.output.is_empty() { fail Usage { message: "--overwrite requires --output FILE." } }
     if req.image.stretch && (req.options.width == 0 || req.options.height == 0) {
         fail Usage { message: "--stretch requires both --width and --height." }

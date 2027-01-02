@@ -160,3 +160,19 @@ test "image grid supports opposing extreme aspect ratios with a row of storage" 
     assert (try v.to_grid(width: 80)) is .Err(.Limit)
     assert v.to_grid(width: 80, height: 24)?.width() == 1
 }
+
+test "prepared image renderer fits the next source and checks its pixel buffer" {
+    let options = ImageOptions { width: 4, symbols: .Custom(".#") }
+    let renderer = ImageRenderer.new(options.clone())?
+    for src in [still(2, 1, [255, 0]), still(1, 2, [0, 255])] {
+        let (width, height) = renderer.size(src.width, src.height)?
+        let grid = renderer.render(src)?
+        assert grid.width() == width && grid.height() == height
+        assert grid.to_text(.Plain) == src.to_grid(options)?.to_text(.Plain)
+    }
+    let short = PixelImage { width: 1, height: 1, rgba: [] }
+    assert (try renderer.render(short)) is .Err(.InvalidImage)
+    assert (try renderer.size(0, 1)) is .Err(.InvalidImage)
+    assert (try renderer.size(1, 16_384)) is .Err(.Limit)
+    assert (try ImageRenderer.new(ImageOptions { symbols: .Custom("x") })) is .Err(.InvalidRamp)
+}

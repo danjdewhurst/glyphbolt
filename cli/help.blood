@@ -167,7 +167,7 @@ $examples
   diagram [SOURCE]     Render a Mermaid flowchart, sequence or ER diagram.
   draw [SCRIPT]        Draw on a canvas from a script or use --repl.
   fonts ACTION         List, inspect, preview, validate or install fonts.
-  image [FILE ...]     Convert local images or a pipe. Arrange a grid.
+  image [FILE ...]     Convert images, play animations or arrange a grid.
   text [TEXT]          Wrap and position Unicode or ASCII text.
   completions SHELL    Generate bash or zsh completions for both names.
 
@@ -192,7 +192,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
     let actions = "list inspect preview validate install"
     let diagrams = "--direction --spacing-x --spacing-y --padding --coordinates --width --ignore-terminal --ascii --colour --no-colour --input --output --overwrite --json-errors --help"
     let drawing = "--repl --input --output --overwrite --ascii --colour --no-colour --json-errors --help"
-    let images = "--formats --no-orient --files-from --null --grid --margin --centre-x --centre-y --frame --labels --links --input --output --overwrite --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --repeat --classes --exclude --font --font-entry --glyphs --fill --palette --cell-colour --fg --quantise --threshold --alpha-threshold --matte --brightness --contrast --auto-contrast --dither --grain --intensity --seed --outline --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
+    let images = "--formats --play --fps --frames --speed --loops --snapshot --slideshow-ms --alternate-screen --continuous --hold-ms --no-newline --no-orient --files-from --null --grid --margin --centre-x --centre-y --frame --labels --links --input --output --overwrite --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --repeat --classes --exclude --font --font-entry --glyphs --fill --palette --cell-colour --fg --quantise --threshold --alpha-threshold --matte --brightness --contrast --auto-contrast --dither --grain --intensity --seed --outline --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
     let commands = "text banner diagram draw fonts image animate completions --help --version --json-errors"
     let symbols = "ascii dense blocks half braille sextants octants match"
     let classes = "ascii letters digits punctuation lines blocks"
@@ -225,7 +225,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
         --width|--height|--spacing-x|--spacing-y|--padding|--tab-width|--viewport|--font-entry|--sample|bash|zsh) return ;;
         --effect) words='wipe slide' ;;
         --gradient-direction) words='horizontal vertical diagonal reverse-diagonal' ;;
-        --frames|--fps|--snapshot|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
+        --frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
         --filter) words='$filters' ;;
         --symbols) words='$symbols' ;;
         --classes|--exclude) words='$classes' ;;
@@ -281,7 +281,7 @@ _glyphbolt() {
         --width|--height|--spacing-x|--spacing-y|--padding|--tab-width|--viewport|--font-entry|--sample|bash|zsh) return ;;
         --effect) choices=(wipe slide) ;;
         --gradient-direction) choices=(horizontal vertical diagonal reverse-diagonal) ;;
-        --frames|--fps|--snapshot|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
+        --frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
         --filter) choices=($filters) ;;
         --symbols) choices=($symbols) ;;
         --classes|--exclude) choices=($classes) ;;

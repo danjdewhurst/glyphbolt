@@ -216,19 +216,21 @@ Chafa’s `--fg` describes the display palette in two-colour and uncoloured mode
 
 | Feature | Glyphbolt | Chafa | AIC | Artem | bloodscii | bloodascii |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Play animated GIFs in the terminal | ✗ | ✓ | ◐ | ✗ | ✓ | ✗ |
-| Animated PNG playback | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Play animated GIFs in the terminal | ✓ | ✓ | ◐ | ✗ | ✓ | ✗ |
+| Animated PNG playback | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Animated AVIF playback | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Animated JPEG XL playback | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Animated WebP playback | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Choose still output for an animation | ✗ | ✓ | ✗ | ✗ | ✓ | ✗ |
-| Playback speed or frame rate override | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Timed slideshow | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Animated WebP playback | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Choose still output for an animation | ✓ | ✓ | ✗ | ✗ | ✓ | ✗ |
+| Playback speed or frame rate override | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Timed slideshow | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Save plain text without shell redirection | ✓ | ✗ | ✓ | ✓ | ◐ | ✗ |
 | Export ANSI file without shell redirection | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | Export SVG | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | Export PNG | ✗ | ✗ | ✓ | ✗ | ◐ | ✗ |
 | Choose font and background colour for raster exports | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
+
+Glyphbolt [plays local animations](docs/images.md#playback-and-snapshots) with `--play`. Use `--snapshot` for a zero-based frame or `--slideshow-ms` for a series of stills. Infinite files play once by default.
 
 AIC supports background alpha for PNG and RGB backgrounds for GIF. When stdout is redirected, Artem may need `CLICOLOR_FORCE=1` to retain colour in ANSI and SVG files.
 

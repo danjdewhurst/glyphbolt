@@ -156,10 +156,11 @@ priv fn run(args: Vec<str>, json: bool) -> u8
 priv fn render_request(req: Request, json: bool) -> u8
     needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
     fails { Usage, FontFailure, std.sys.IoError, glyphbolt.RenderError, glyphbolt.DrawError, glyphbolt.DiagramError } {
-    let terminal = req.command is .Animate && playback_terminal(req.playback)?
+    let playing = req.command is .Animate || req.motion.play || req.motion.slides_ms > 0
+    let terminal = playing && playback_terminal(req.playback)?
     let opts = resolve_options(req)?
     if req.command is .Fonts { return stdout(font_command(req, opts)?, json) }
-    if req.command is .Image { return image_command(req, opts, json)? }
+    if req.command is .Image { return image_command(req, opts, terminal, json)? }
     if req.repl { return draw_repl(opts, json)? }
     let font: Option<glyphbolt.FigFont> = if req.font.is_empty() { .None } else { .Some(load_font(req.font, req.entry)?) }
     let control = if req.control.is_empty() { std.bytes.Bytes.new() } else {

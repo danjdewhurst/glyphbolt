@@ -1,0 +1,200 @@
+namespace cli
+
+@derive(Copy)
+priv struct ImagePlayback {
+    play: bool = false
+    slides_ms: u64 = 0
+    passes: u64 = 0
+    speed: u64 = 100
+}
+
+// Bare image input remains a still. Do not wait for input or start a
+// terminal session when the requested combination cannot be displayed.
+priv fn check_image_playback(mut req: Request, seen: Set<str>) fails { Usage } {
+    let sheet = req.motion.slides_ms > 0
+    let movie = req.motion.play
+    let snapshot = req.playback.snapshot.is_some()
+    if (movie && sheet) || (snapshot && (movie || sheet)) {
+        fail Usage { message: "Choose one of --play, --snapshot or --slideshow-ms." }
+    }
+    if movie || snapshot {
+        if req.batch.from_list || req.batch.files.len() != 1 {
+            fail Usage { message: "Use one GIF, APNG or animated WebP. For several files use --slideshow-ms." }
+        }
+        if seen.contains("--frame") || seen.contains("--labels") || seen.contains("--margin") ||
+           seen.contains("--centre-x") || seen.contains("--centre-y") {
+            fail Usage { message: "Use borders, labels, margins and centring with still images or a slideshow." }
+        }
+    }
+    if (movie || snapshot || sheet) && (seen.contains("--grid") || seen.contains("--links")) {
+        fail Usage { message: "Omit --grid and --links with playback and snapshots." }
+    }
+    if !movie && !sheet {
+        for flag in seen.items_view() {
+            if snapshot && flag == "--no-newline" { continue }
+            if flag is "--speed" | "--frames" | "--fps" | "--loops" | "--continuous" |
+                       "--hold-ms" | "--alternate-screen" | "--no-newline" {
+                fail Usage { message: "Use playback options with --play or --slideshow-ms." }
+            }
+        }
+        return
+    }
+    if !req.output.is_empty() {
+        fail Usage { message: "Use --snapshot with --output or redirect the frame stream." }
+    }
+    if req.playback.continuous && (seen.contains("--loops") || seen.contains("--frames") ||
+                                  req.playback.hold_ms.is_some()) {
+        fail Usage { message: "Omit --loops, --frames and --hold-ms with --continuous." }
+    }
+    if (sheet && (seen.contains("--fps") || seen.contains("--speed"))) ||
+       (seen.contains("--fps") && seen.contains("--speed")) {
+        fail Usage { message: "Choose --fps, --speed or --slideshow-ms." }
+    }
+    // Zero means honour the animation metadata. An explicit limit can
+    // shorten the file's play count or bound an infinite loop.
+    if !seen.contains("--fps") { req.playback.fps = 0 }
+    if !seen.contains("--frames") { req.playback.frames = 0 }
+}
+
+// The file's play count includes the first pass. An infinite file plays
+// once by default. Only an explicit terminal --continuous can be unbounded.
+priv fn play_count(req: Request, count: u64, plays: u64) -> u64 fails { glyphbolt.ImageError } {
+    if req.playback.continuous { return count }
+    let passes = if req.motion.passes > 0 { req.motion.passes } else { plays }
+    let limit = req.playback.frames
+    let total = if passes == 0 {
+        if limit > 0 { limit } else { count }
+    } else {
+        let full = count * passes
+        if limit > 0 { std.num.min(full, limit) } else { full }
+    }
+    if total == 0 || total > glyphbolt.MAX_ANIMATION_FRAMES { fail glyphbolt.ImageError.Limit }
+    total
+}
+
+// Preserve fractional millisecond delays. The cumulative clock rounds
+// only at frame boundaries. A zero delay defaults to 100 ms.
+priv fn image_delay_ns(raw: u64, speed: u64) -> u64 {
+    let ns = if raw == 0 { 100_000_000u64 } else { raw }
+    std.num.min(60_000_000_000, std.num.max(1_000_000, ns * 100 / speed))
+}
+
+priv fn image_limits(json: bool) -> u8 needs { std.sys.Stdio } {
+    report(json, "image_limit", "Reduce the image size, frame count or loops. Try --frames or --snapshot.")
+    2
+}
+
+priv fn image_animation_error(error: glyphbolt.ImageError, json: bool) -> u8 needs { std.sys.Stdio } {
+    match error {
+        .Unsupported => report(json, "unsupported_image", "Use GIF, APNG or animated WebP. For a still image omit --play or --snapshot."),
+        .Invalid => report(json, "invalid_image", "The animation is malformed or truncated."),
+        .Limit => return image_limits(json),
+    }
+    2
+}
+
+priv fn image_animation(req: Request, move options: glyphbolt.ImageOptions, mode: glyphbolt.ColourMode,
+                        terminal: bool, json: bool) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } fails { Usage } {
+    let remaining = glyphbolt.MAX_IMAGE_BYTES
+    let bytes = try { read_image_bytes(req.input, mut remaining)? } catch {
+        std.sys.IoError { kind: .Invalid, .. } => {
+            report(json, "invalid_input", "Use a regular animation file or pipe up to 16 MiB.")
+            return 2
+        },
+        std.sys.IoError { .. } => {
+            report(json, "input_error", "Cannot read animation. Check the path, permissions or stdin.")
+            return 1
+        },
+        _ => ?
+    }
+    let reader = glyphbolt.open_animation(bytes.view_of()) catch { e => return image_animation_error(e, json) }
+    let info = reader.info()
+    let play: view Playback = req.playback
+    if play.snapshot is .Some(index) {
+        let frame = reader.select(index) catch { e => return image_animation_error(e, json) }
+        let .Some(selected) = frame else {
+            fail Usage { message: "Use a --snapshot index smaller than the number of frames." }
+        }
+        let grid = selected.pixels.to_grid(options) catch { e => {
+            report(json, "image_layout", e.message())
+            return 2
+        } }
+        return publish(req, frame_text(grid, mode, play.newline, req.quantisation), json)
+    }
+    let count = play_count(req, info.frame_count, info.plays()) catch { e => return image_animation_error(e, json) }
+    // A small patch still requires sampling the full canvas. Also bound
+    // repeated decoding of large files with tiny image rectangles.
+    let passes = if info.frame_count == 1 { 1u64 } else { (count + info.frame_count - 1) / info.frame_count }
+    if count * info.width * info.height > glyphbolt.MAX_ANIMATION_PIXELS ||
+       passes * bytes.len() > 512 * 1024 * 1024 { return image_limits(json) }
+    let renderer = glyphbolt.ImageRenderer.new(options) catch { e => {
+        report(json, "image_layout", e.message())
+        return 2
+    } }
+    let (cols, rows) = renderer.size(info.width, info.height) catch { e => {
+        report(json, "image_layout", e.message())
+        return 2
+    } }
+    if count * cols * rows > MAX_PLAYBACK_WORK { return image_limits(json) }
+    let writer = frame_writer(play, mode, terminal)
+    let result = play_image_frames(req, mut reader, renderer, mode, mut writer, count) catch { e => {
+        let closed = end_playback(writer, .Done, json)
+        if closed != 0 { return closed }
+        return image_animation_error(e, json)
+    } }
+    end_playback(writer, result, json)
+}
+
+priv fn play_image_frames(req: Request, mut reader: glyphbolt.ImageAnimation,
+                          renderer: glyphbolt.ImageRenderer, mode: glyphbolt.ColourMode,
+                          mut writer: FrameWriter, count: u64) -> PlaybackResult
+    needs { std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } fails { glyphbolt.ImageError } {
+    let info = reader.info()
+    let play: view Playback = req.playback
+    let index = 0u64
+    let elapsed_ns = 0u64
+    while play.continuous || index < count {
+        let position = index % info.frame_count
+        let frame = reader.select(position)? ?? fail .Invalid
+        // The options and canvas size have already passed the checks.
+        // The remaining failure would be an invalid decoded pixel buffer.
+        let grid = renderer.render(frame.pixels) ?? fail .Invalid
+        let start = elapsed_ns / 1000
+        if play.fps > 0 { elapsed_ns = (index + 1) * 1_000_000_000 / play.fps }
+        else { elapsed_ns += image_delay_ns(frame.delay_ns, req.motion.speed) }
+        let last = !play.continuous && index + 1 == count
+        let text = grid.to_text(mode, req.quantisation)
+        let result = write_frame(mut writer, text, grid.width(), grid.height(), start, elapsed_ns / 1000 - start, last)
+        if !(result is .Done) { return result }
+        index += 1
+    }
+    .Done
+}
+
+priv fn slideshow(req: Request, sheet: glyphbolt.ImageSheet, length: u64, mode: glyphbolt.ColourMode,
+                  terminal: bool, json: bool) -> u8
+    needs { std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } {
+    let count = play_count(req, length, 1) catch { e => return image_animation_error(e, json) }
+    let (cols, rows) = sheet.slide_size() catch { e => {
+        report(json, "image_layout", e.message())
+        return 2
+    } }
+    if count * cols * rows > MAX_PLAYBACK_WORK { return image_limits(json) }
+    let writer = frame_writer(req.playback, mode, terminal)
+    let index = 0u64
+    let duration = req.motion.slides_ms * 1000
+    while req.playback.continuous || index < count {
+        let text = sheet.slide(index % length, mode, req.quantisation) catch { e => {
+            let closed = end_playback(writer, .Done, json)
+            if closed != 0 { return closed }
+            report(json, "image_layout", e.message())
+            return 2
+        } }
+        let last = !req.playback.continuous && index + 1 == count
+        let result = write_frame(mut writer, text, cols, rows, index * duration, duration, last)
+        if !(result is .Done) { return end_playback(writer, result, json) }
+        index += 1
+    }
+    end_playback(writer, .Done, json)
+}

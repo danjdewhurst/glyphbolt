@@ -23,8 +23,7 @@ priv struct ImageTile { grid: Grid, label: str, link: str }
 
 /// Stores the sampled grids, never the encoded files or decoded pixels.
 pub struct ImageSheet {
-    priv options: ImageOptions
-    priv ramp: Vec<str>
+    priv renderer: ImageRenderer
     priv svg: SvgBudget = svg_budget()
     priv layout: ImageLayout
     priv count: u64
@@ -74,9 +73,8 @@ pub fn ImageSheet.new(count: u64, move options: ImageOptions, layout: ImageLayou
     let margins = 2 * layout.margin_y * (if stack { rows } else { 1 })
     let height = margins + rows * (row + label) + rows - 1
     check_sheet_size(columns, layout.margin_x, width, height)?
-    check_effects(options)?
-    let ramp = image_ramp(options.symbols)?
-    ImageSheet { options, ramp, layout, count, columns, width, height, heights: Vec.filled<u64>(rows, row) }
+    let renderer = ImageRenderer.new(options)?
+    ImageSheet { renderer, layout, count, columns, width, height, heights: Vec.filled<u64>(rows, row) }
 }
 
 /// Pass this limit to decode_image or decode_tga before adding the next tile.
@@ -87,7 +85,7 @@ pub fn ImageSheet.pixels_left(sheet: ImageSheet) -> u64 { sheet.pixels }
 pub fn ImageSheet.decode(mut sheet: ImageSheet, data: [u8], auto_orient: bool = true)
     -> PixelImage fails { ImageError } {
     if sheet.tiles.len() >= sheet.count { fail .Limit }
-    let side = std.num.max(sheet.options.width * 2, sheet.options.height * 4)
+    let side = std.num.max(sheet.renderer.options.width * 2, sheet.renderer.options.height * 4)
     decode_bounded_image(data, auto_orient, side, sheet.pixels, mut sheet.svg)?
 }
 
@@ -99,7 +97,7 @@ pub fn ImageSheet.add(mut sheet: ImageSheet, src: view PixelImage, label: str = 
     if sheet.tiles.len() >= sheet.count || label.len() > MAX_IMAGE_PATH || link_path.len() > MAX_IMAGE_PATH {
         fail .Limit
     }
-    let shape = image_shape(src, sheet.options)?
+    let shape = image_shape(src, sheet.renderer.options)?
     let pixels = src.width * src.height
     if pixels > sheet.pixels { fail .Limit }
     let border = if sheet.layout.frame { 2u64 } else { 0u64 }
@@ -108,7 +106,7 @@ pub fn ImageSheet.add(mut sheet: ImageSheet, src: view PixelImage, label: str = 
     let row = std.num.max(sheet.heights[index], shape.rows + border)
     let height = sheet.height + row - sheet.heights[index]
     check_sheet_size(sheet.columns, sheet.layout.margin_x, width, height)?
-    let grid = render_image_grid(src, sheet.options, shape, sheet.ramp.view_of())
+    let grid = render_image_grid(src, sheet.renderer.options, shape, sheet.renderer.ramp.view_of())
     if sheet.layout.frame {
         grid = grid.filtered([.Border(sheet.layout.ascii)]) ?? fail .Limit
     }
@@ -211,5 +209,29 @@ pub fn ImageSheet.to_text(sheet: ImageSheet, mode: ColourMode, quantisation: Qua
         sheet_row(mut out, sheet.tiles[start..end], sheet.width, sheet.heights[index], layout, mode, quantisation)
         if end == sheet.count || layout.columns == 0 { out.push(margin) }
     }
+    move out
+}
+
+/// A slideshow uses the widest and tallest tile for every frame. Use a
+/// stack (columns = 0) and finish adding the images before playing them.
+pub fn ImageSheet.slide_size(sheet: ImageSheet) -> (u64, u64) fails { ImageRenderError } {
+    if sheet.tiles.len() != sheet.count || sheet.layout.columns != 0 { fail .InvalidLayout }
+    let rows = 0u64
+    for height in sheet.heights { rows = std.num.max(rows, height) }
+    let label = if sheet.layout.labels { 1u64 } else { 0u64 }
+    (sheet.width + 2 * sheet.layout.margin_x, rows + label + 2 * sheet.layout.margin_y)
+}
+
+pub fn ImageSheet.slide(sheet: ImageSheet, index: u64, mode: ColourMode, quantisation: Quantisation = .Rgb)
+    -> str fails { ImageRenderError } {
+    let (_, rows) = sheet.slide_size()?
+    if index >= sheet.count { fail .InvalidLayout }
+    let layout = sheet.layout
+    let margin = std.text.repeat("\n", layout.margin_y)
+    let label = if layout.labels { 1u64 } else { 0u64 }
+    let out = margin.clone()
+    sheet_row(mut out, sheet.tiles[index..index + 1], sheet.width, rows - label - 2 * layout.margin_y,
+              layout, mode, quantisation)
+    out.push(margin)
     move out
 }

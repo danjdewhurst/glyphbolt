@@ -45,6 +45,8 @@ let matched = pixels.to_grid(width: 72, symbols: .Match(move shapes))?.to_text(.
 let words = pixels.to_grid(width: 72, symbols: .Repeat("Glyphbolt"), threshold: 96)?.to_text(.Plain)
 ```
 
+For animated input, [open an animation](image-animation.md) and use `select` or `next` to borrow a composited frame. For repeated renders prepare an `ImageRenderer` once to reuse the validated ramp.
+
 Choose [image colours](images.md#choosing-colours) before sampling. Then encode the same grid with `.Ansi` (16 colours), `.Indexed` (256), `.Truecolour` or `.Plain`. The optional second argument to `to_text` defaults to `.Rgb`. It affects only 16- and 256-colour output.
 
 Prepare [shapes](../lib/image_shapes.blood) once for repeated conversions. For a parsed FIGlet or TOIlet font, call `glyphbolt.ImageShapes.from_font(font, "ABCD")?`. For [TrueType outlines](images.md#shape-matching-and-repeated-text), pass the font bytes to `glyphbolt.ImageShapes.from_truetype(bytes, " .AILORT")?`. It reports `ShapeFontError` for invalid data, unsupported outlines, resource limits or an unusable glyph selection. The set owns its masks. You can release the font before rendering.
@@ -64,6 +66,8 @@ let pair = sheet.to_text(.Plain)?
 ```
 
 Add 1–64 images in row order. Each call borrows the pixels and stores a sampled grid. Use `sheet.decode(bytes)?` to sample small SVGs for the tile size and check the remaining pixel and SVG work budgets before allocating a raster. The decoder charges SVG drawing work when it runs. `sheet.add` counts the pixels against the 67,108,864-pixel total. For a known footerless TGA, call `decode_tga(bytes, sheet.pixels_left())?`. The per-image limits still apply. The complete result must fit 4,096 columns, 16,384 rows and 1,048,576 cells.
+
+For a slideshow, prepare a stack with zero columns. After adding the final image, call `sheet.slide_size()?` for the common width and height in cells. Use `sheet.slide(index, .Truecolour)?` to render one slide, numbered from zero.
 
 Use `centre_x` and `centre_y` to centre within a tile. Set `margin_x` and `margin_y` in cells per side. The layout's `ascii` setting affects frames and labels. Choose ASCII image symbols separately. A third argument to `add` can supply an absolute local path for an OSC 8 label link. Supply it only for a terminal that accepts links. The renderer escapes the label and encodes the path. Neither string can exceed 4,096 UTF-8 bytes. Plain output always omits links.
 

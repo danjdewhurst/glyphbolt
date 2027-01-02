@@ -1,11 +1,7 @@
 namespace cli
 
-// The version-one TGA header has no signature. Try it only when the
-// filename identifies a TGA and no other format matched the data.
-priv fn read_image(path: str, auto_orient: bool, mut bytes_left: u64, mut sheet: glyphbolt.ImageSheet)
-    -> glyphbolt.PixelImage needs { std.sys.Fs, std.sys.Stdio }
-    fails { Usage, std.sys.IoError, glyphbolt.ImageError } {
-    if sheet.pixels_left() == 0 { fail glyphbolt.ImageError.Limit }
+priv fn read_image_bytes(path: str, mut bytes_left: u64) -> std.bytes.Bytes
+    needs { std.sys.Fs, std.sys.Stdio } fails { Usage, std.sys.IoError } {
     if bytes_left == 0 { fail std.sys.io(.Invalid, path) }
     let limit = std.num.min(glyphbolt.MAX_IMAGE_BYTES, bytes_left)
     let data = if !path.is_empty() {
@@ -17,6 +13,16 @@ priv fn read_image(path: str, auto_orient: bool, mut bytes_left: u64, mut sheet:
     }
     if data.is_empty() { fail Usage { message: "Expected a non-empty image file or pipe." } }
     bytes_left -= data.len()
+    move data
+}
+
+// The version-one TGA header has no signature. Try it only when the
+// filename identifies a TGA and no other format matched the data.
+priv fn read_image(path: str, auto_orient: bool, mut bytes_left: u64, mut sheet: glyphbolt.ImageSheet)
+    -> glyphbolt.PixelImage needs { std.sys.Fs, std.sys.Stdio }
+    fails { Usage, std.sys.IoError, glyphbolt.ImageError } {
+    if sheet.pixels_left() == 0 { fail glyphbolt.ImageError.Limit }
+    let data = read_image_bytes(path, mut bytes_left)?
     sheet.decode(data.view_of(), auto_orient) catch {
         glyphbolt.ImageError.Unsupported => {
             if std.text.ascii_lower_str(path).ends_with(".tga") {
@@ -28,8 +34,9 @@ priv fn read_image(path: str, auto_orient: bool, mut bytes_left: u64, mut sheet:
     }
 }
 
-priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
-    needs { std.sys.Fs, std.sys.Stdio } fails { Usage, FontFailure, std.sys.IoError } {
+priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
+    fails { Usage, FontFailure, std.sys.IoError } {
     if req.formats {
         return stdout("bmp\ndds\nexr\nfarbfeld\ngif\nhdr\nico\njpeg\npgm\npng\nppm\nqoi\nsvg\ntga\ntiff\nwebp\nxwd\n", json)
     }
@@ -69,6 +76,9 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
         if opts.viewport_height > 0 && (columns == 0 || paths.len() <= columns) {
             options.height = std.num.max(1, opts.viewport_height - 1)
         }
+    }
+    if req.motion.play || req.playback.snapshot.is_some() {
+        return image_animation(req, options, opts.colour, terminal, json)?
     }
     let sheet = glyphbolt.ImageSheet.new(paths.len(), options, req.batch.layout) catch { e => {
         report(json, "image_layout", e.message())
@@ -117,6 +127,9 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
             return 2
         } }
     }
+    if req.motion.slides_ms > 0 {
+        return slideshow(req, sheet, paths.len(), opts.colour, terminal, json)
+    }
     let output = sheet.to_text(opts.colour, req.quantisation) catch { e => {
         report(json, "image_layout", e.message())
         return 2
@@ -127,14 +140,17 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
 priv fn image_help() -> str {
     "Usage: glyphbolt image [OPTIONS] [--] [FILE ...]
        gbolt image --files-from LIST [--null] [OPTIONS]
+       gbolt image FILE --play [--frames N] [--speed PERCENT | --fps N]
+       gbolt image FILE --snapshot N [--output FILE]
+       gbolt image FILE ... --slideshow-ms N [--loops N]
        gbolt image --formats
 
-Convert local still images in order. Separate them with one blank row.
+Convert local images in order. Separate still images with one blank row.
 Supply paths, --input FILE or a list. No path or a single - reads one
 image from stdin. Use -- before paths starting with a dash.
 Read BMP, DDS, OpenEXR, Farbfeld, GIF, Radiance HDR, ICO, JPEG, PGM, PNG,
 PPM, QOI, SVG, TGA, TIFF, WebP and XWD. Use .tga for footerless TGA.
-Take the first frame or page, the largest icon or the top mip level.
+Default to the first frame, PNG poster, first page, largest icon or top mip.
 SVG reads static paths, shapes and linear gradients. Small icons use
 extra samples. No text, external assets, stylesheets, DTD subsets or
 filters. Up to 2 MiB, 2097152 pixels and 8192 elements. Large canvases
@@ -166,6 +182,28 @@ allow fewer shapes, shorter paths and fewer opacity layers.
                       characters. The label for a piped image is stdin.
   --links             With --labels, link local files on colour terminals.
                       Redirected and saved output never includes links.
+
+Playback
+  --play              Play one GIF, APNG or animated WebP. Stdin works too.
+  --snapshot N        Select a composited frame instead. Count from 0.
+                      Omit grid, links, labels, border, margins and centring
+                      with --play or --snapshot. Only stills can use --output.
+  --slideshow-ms N    Show each still for 1-60000 ms. Accept paths or a list.
+                      Allow borders, labels, margins and centring. No grid or links.
+  --speed N           Scale file speed by percent (1-10000, default 100).
+                      Zero delays use 100 ms. Clamp scaled delays to 1-60000 ms.
+  --fps N             Use 1-1000 frames/s instead of file timing or --speed.
+  --loops N           Total passes (1-1000000). Default to the file count
+                      or one pass for slideshows and infinite files.
+  --frames N          Limit total frames (1-1000000). For an infinite file
+                      without --loops, play exactly N frames.
+  --continuous        Loop on a terminal until interrupted. Omit --frames,
+                      --loops and --hold-ms.
+  --alternate-screen  Switch screens for playback and restore on exit.
+  --hold-ms N         Hold the final frame for 0-60000 extra ms (default 0).
+  --no-newline        Omit the final newline for playback or a snapshot.
+                      A pipe gets unpaced frames without cursor movement.
+                      Continuous, alternate and hold require an ANSI terminal.
 
   --symbols NAME      ascii, dense, blocks, half, braille, sextants, octants
                       or match. Default: half with colour and ascii without.
@@ -231,10 +269,15 @@ Limits: 64 paths of up to 4096 bytes each. Lists up to 256 KiB.
 Each image: 16 MiB, 16384 pixels per side and 16777216 pixels total.
 Whole batch: 64 MiB, 67108864 pixels, 4096 columns, 16384 rows, 1048576 cells.
 SVG drawing work across all files: four times the single-image limit.
+Playback: 1000000 frames, 134217728 cells, 536870912 canvas pixels,
+512 MiB across file passes. Continuous loops apply these limits per pass.
 Exit: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout error.
 
 Examples:
   gbolt image examples/ridge.png --width 40 --ascii --no-colour
+  gbolt image examples/flight.png --play --width 64 --frames 32 --loops 1
+  gbolt image examples/flight.png --snapshot 7 --width 36 --colour 256
+  gbolt image examples/ridge.png examples/beacon.svg --slideshow-ms 900
   gbolt image examples/beacon.svg --width 72 --symbols half --colour rgb
   gbolt image examples/ridge.png tests/images/f.bmp --grid 2 --frame --labels
   printf '%s\\0' examples/ridge.png tests/images/f.bmp | gbolt image --files-from - --null

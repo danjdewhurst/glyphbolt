@@ -20,6 +20,7 @@ The sunset above fits in 80 columns and 20 rows. Glyphbolt uses the foreground a
 
 - **Banners.** Turn a line of text into a heading with the built-in ASCII font or load a FIGlet or TOIlet font.
 - **Still images.** Pick ASCII for a plain text file, Braille for fine detail or colour blocks for a landscape.
+- **Image animation.** Play a GIF, APNG or animated WebP. Select any frame or run a slideshow of local files.
 - **Text animation.** Wipe or slide text into place. Play it in a terminal or capture one frame.
 - **Scripted drawings.** Draw shapes, fill regions and place text on a grid. Try commands interactively or read them from a script.
 - **Mermaid diagrams.** Render flowcharts, sequences and entity relationships from a file, a pipe or a short snippet.
@@ -70,6 +71,15 @@ To [compare several images](docs/images.md#image-batches-and-layout), pass the p
 
 ```sh
 ./gbolt image examples/ridge.png tests/images/f.bmp --grid 2 --width 80 --frame --labels --centre-x
+```
+
+### Play an animated image
+
+Try the original [Flight animation](examples/flight.png) on a colour terminal. The 32 frames take about 2.7 seconds at the encoded rate. [Playback and snapshots](docs/images.md#playback-and-snapshots) also work with GIF and animated WebP.
+
+```sh
+./gbolt image examples/flight.png --play --width 64 --loops 1
+./gbolt image examples/flight.png --snapshot 7 --width 36 --colour 256
 ```
 
 ### Colour a banner

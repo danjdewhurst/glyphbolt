@@ -23,7 +23,27 @@ test "animation playback uses absolute deadlines with a controlled clock" {
 test "animation redraw accounts for blank rows and exact-fit cells" {
     let grid = glyphbolt.layout("ABCD\n\n界", width: 4, height: 4)?
     let body = "\x1b[2KABCD\n\r\x1b[2K\n\r\x1b[2K界\n\r\x1b[2K"
-    assert redraw(grid, .Plain, 0) == "\r$body"
-    assert redraw(grid, .Plain, 3) == "\r\x1b[3A$body"
+    assert redraw(grid.to_text(.Plain), 0) == "\r$body"
+    assert redraw(grid.to_text(.Plain), 3) == "\r\x1b[3A$body"
     assert frame_text(grid, .Plain, false) == "ABCD\n\n界\n"
+}
+
+test "image timing respects file delays and bounds playback pauses" {
+    assert image_delay_ns(0, 100) == 100_000_000
+    assert image_delay_ns(0, 200) == 50_000_000
+    assert image_delay_ns(16_666_667, 50) == 33_333_334
+    assert image_delay_ns(2_000, 10_000) == 1_000_000
+    assert image_delay_ns(65_535_000_000_000, 1) == 60_000_000_000
+}
+
+test "playback rejects excess work after applying an explicit frame cap" {
+    let req = Request { playback: Playback { frames: 0 } }
+    assert play_count(req, 2, 0)? == 2
+    assert play_count(req, 2, 3)? == 6
+    assert (try play_count(req, 4096, 0xffff_ffff)) is .Err(.Limit)
+    req.playback.frames = 25
+    assert play_count(req, 4096, 0xffff_ffff)? == 25
+    assert play_count(req, 2, 0)? == 25
+    req.motion.passes = 3
+    assert play_count(req, 2, 0)? == 6
 }

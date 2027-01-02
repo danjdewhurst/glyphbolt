@@ -58,6 +58,33 @@ For a still, `glyphbolt.decode_image` keeps its existing behaviour. It
 returns the first GIF or WebP image and the default PNG image. In APNG a
 separate poster can differ from animation frame zero.
 
+## Reuse the renderer
+
+For repeated calls, prepare the symbols and validate a custom ramp once.
+Use `size` to check the fitted columns and rows before rendering. It takes
+the width and height in pixels. `render` borrows the current canvas and
+checks the buffer length each time.
+
+```blood
+fn render_pass(data: [u8]) -> u64
+    fails { glyphbolt.ImageError, glyphbolt.ImageRenderError } {
+    let reader = glyphbolt.open_animation(data)?
+    let info = reader.info()
+    let renderer = glyphbolt.ImageRenderer.new(glyphbolt.ImageOptions { width: 64 })?
+    let (columns, rows) = renderer.size(info.width, info.height)?
+    if columns * rows * info.frame_count > glyphbolt.MAX_CELLS { return 0 }
+    let bytes = 0u64
+    while reader.next()? is .Some(frame) {
+        let grid = renderer.render(frame.pixels)?
+        bytes += grid.to_text(.Plain).len()
+    }
+    bytes
+}
+```
+
+The [CLI](images.md#playback-and-snapshots) also limits total cells,
+pixels and repeated file decoding across passes.
+
 ## Limits and failures
 
 The reader checks the container, dimensions and frame bounds on open.
