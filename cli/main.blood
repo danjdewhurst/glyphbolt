@@ -167,12 +167,13 @@ priv fn render_request(req: Request, json: bool) -> u8
                   req.draw_timing.is_some()
     // Piped stdin says nothing about the display. Share the output
     // check between playback, automatic dimensions and colour selection.
-    let tty = req.format.is_none() && req.output.is_empty() && std.sys.Stdio.is_tty(1)
+    let tty = req.format.is_none() && req.animation_format.is_none() && req.output.is_empty() && std.sys.Stdio.is_tty(1)
     let terminal = playing && playback_terminal(req.playback, tty)?
     let opts = resolve_options(req, tty)?
     if req.command is .Fonts { return stdout(font_command(req, opts)?, json) }
     if req.repl { return draw_repl(opts, json)? }
-    if req.format is .Some(.Png | .Tga) && req.output.is_empty() && std.sys.Stdio.is_tty(1) {
+    let binary = req.animation_format.is_some() || req.format is .Some(.Png | .Tga)
+    if binary && req.output.is_empty() && std.sys.Stdio.is_tty(1) {
         fail Usage { message: "Binary output needs --output FILE or redirected stdout." }
     }
     // Reject a bad face before waiting on an input pipe.

@@ -1,6 +1,7 @@
 namespace cli
 
-priv const EXPORT_NAMES: str = "ansi bbcode html irc plain png ps svg tga troff"
+priv const STILL_NAMES: str = "ansi bbcode html irc plain png ps svg tga troff"
+priv const EXPORT_NAMES: str = "ansi bbcode gif html irc plain png ps svg tga troff webp"
 
 priv fn parse_format(value: str) -> glyphbolt.ExportFormat fails { Usage } {
     match value {
@@ -24,6 +25,15 @@ priv fn raster_background(value: str) -> u32 fails { Usage } {
 }
 
 priv fn check_export_options(mut req: Request) fails { Usage } {
+    if req.animation_format is .Some(format) {
+        check_movie_options(req, format)?
+        if req.auto_colour { req.options.colour = .Truecolour; req.auto_colour = false }
+        req.options.keep_painted_spaces = !(req.options.colour is .Plain)
+        return
+    }
+    if req.plays.is_some() {
+        fail Usage { message: "Use --plays with --format gif or webp." }
+    }
     if (!req.raster_font.is_empty() || req.raster_bg.is_some()) && !(req.format is .Some(.Png | .Tga)) {
         fail Usage { message: "--raster-font and --raster-bg require --format png or tga." }
     }
@@ -50,23 +60,37 @@ priv fn check_export_options(mut req: Request) fails { Usage } {
     }
 }
 
-priv fn export_help() -> str {
+priv fn export_help(animation: bool = false) -> str {
+    let formats = if animation { "PNG/TGA/GIF/WebP" } else { "PNG/TGA" }
+    let extra = if animation {
+        "
+  --format gif|webp Export finite playback instead of a still. Use animate,
+                   simulate, draw --play or --step-ms, image --play or
+                   --slideshow-ms. Omit --snapshot and terminal controls.
+                   Up to 2046 frames and 536870912 total pixels. At least
+                   10 ms per frame for GIF (100 fps), 1 ms for WebP.
+                   GIF uses 255 visible colours and 1-bit transparency.
+                   WebP is lossless. Both round cumulative timestamps.
+  --plays N        Total file plays, 0 repeats forever (default 1).
+                   Max 65536 for GIF, 65535 for WebP. --loops adds frames.
+  Example: gbolt animate Bolt --width 8 --frames 12 --format gif --output bolt.gif"
+    } else { "" }
     "  --format NAME    plain, ansi, html, svg, irc, ps (PostScript), troff,
                    bbcode, png or tga. Omit for normal terminal output.
                    Explicit formats ignore terminal size and default to
                    RGB except plain. Use --snapshot for a single frame.
                    Omit --links and --no-newline with --format.
                    Graphics use 8x16 pixels per cell, up to 16384 per side
-                   and 16777216 pixels (4194304 for PNG/TGA). Files up to
+                   and 16777216 pixels (4194304 for $formats). Files up to
                    16 MiB. List names with glyphbolt --export-formats.
   --raster-font FILE
-                   PNG/TGA only. Use TrueType outlines (first face, 16 MiB,
+                   $formats only. Use TrueType outlines (first face, 16 MiB,
                    512 glyph and width pairs). Prefer a monospace face.
                    Default: built-in ASCII and blocks.
-  --raster-bg VALUE PNG/TGA only. Use '#RRGGBB', '#RRGGBBAA' or transparent.
+  --raster-bg VALUE $formats only. Use '#RRGGBB', '#RRGGBBAA' or transparent.
                    Default: opaque black. Cell backgrounds take priority.
-                   Send PNG/TGA to --output FILE or redirect stdout.
-  Example: gbolt text Bolt --format png --raster-bg transparent --output bolt.png"
+                   Send $formats to --output FILE or redirect stdout.
+  Example: gbolt text Bolt --format png --raster-bg transparent --output bolt.png$extra"
 }
 
 priv fn read_raster_font(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { FontFailure, std.sys.IoError } {
@@ -85,23 +109,30 @@ priv fn parse_raster_font(path: str, data: [u8]) -> Option<glyphbolt.RasterFont>
     .Some(move face)
 }
 
+priv fn export_error(e: glyphbolt.ExportError, json: bool) -> u8 needs { std.sys.Stdio } {
+    let code = match e {
+        .InvalidFont | .FontLimit => "invalid_font",
+        .Limit => "export_limit", .Empty => "export_empty", .InvalidOptions => "invalid_arguments",
+    }
+    report(json, code, e.message())
+    2
+}
+
+priv fn raster_options(req: Request, mode: glyphbolt.ColourMode, raster: view Option<glyphbolt.RasterFont>)
+    -> glyphbolt.ExportOptions from { raster } {
+    glyphbolt.ExportOptions {
+        colour: mode, quantisation: req.quantisation, raster_background: req.raster_bg,
+        raster_font: if raster is .Some(face) { .Some(face) } else { .None },
+    }
+}
+
 priv fn publish_grid(req: Request, grid: glyphbolt.Grid, mode: glyphbolt.ColourMode,
                      raster: Option<glyphbolt.RasterFont>, json: bool, images: [str] = [])
     -> u8 needs { std.sys.Stdio, std.sys.Fs } {
     let .Some(format) = req.format else {
         return publish(req, grid.to_text(mode, req.quantisation), json, images)
     }
-    let options = glyphbolt.ExportOptions {
-        colour: mode, quantisation: req.quantisation, raster_background: req.raster_bg,
-        raster_font: if raster is .Some(face) { .Some(face) } else { .None },
-    }
-    let data = grid.export(format, options) catch { e => {
-        let code = match e {
-            .InvalidFont | .FontLimit => "invalid_font",
-            .Limit => "export_limit", .Empty => "export_empty", .InvalidOptions => "invalid_arguments",
-        }
-        report(json, code, e.message())
-        return 2
-    } }
+    let options = raster_options(req, mode, raster)
+    let data = grid.export(format, options) catch { e => return export_error(e, json) }
     publish(req, data, json, images)
 }

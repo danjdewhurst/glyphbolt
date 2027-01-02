@@ -4,6 +4,20 @@ priv fn raster_pixel(image: PixelImage, x: u64, y: u64) -> u32 {
     std.bytes.load_u32_be(image.rgba, 4 * (image.width * y + x))
 }
 
+test "rasterizer returns independent RGBA frames with the same placement as PNG" {
+    let opts = ExportOptions { raster_background: .Some(0x12345600) }
+    let painter = Rasterizer.new(opts)
+    let grid = layout("•▀", width: 4, viewport_width: 6, viewport_height: 2, canvas_anchor: .SE)?
+    let expected = decode_image(grid.export(.Png, opts)?)?
+    let pixels = painter.render(grid)?
+    assert pixels.width == 48 && pixels.height == 32 && pixels.rgba.view_of().eq(expected.rgba)
+    let next = painter.render(layout("█", width: 1)?)?
+    assert next.width == 8 && raster_pixel(next, 0, 0) == 0xffffffff
+    assert raster_pixel(pixels, 0, 0) == 0x12345600
+    assert painter.render(grid)?.rgba.view_of().eq(expected.rgba)
+    assert (try painter.render(layout("x", width: 2049)?)) is .Err(.Limit)
+}
+
 test "export PNG and TGA preserve sampled halves and decoded RGBA pixels" {
     let src = PixelImage { width: 1, height: 2, rgba: [255, 0, 0, 255, 0, 0, 255, 255] }
     let grid = src.to_grid(width: 1, symbols: .Half, palette: .Rgb)?

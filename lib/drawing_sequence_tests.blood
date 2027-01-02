@@ -123,6 +123,9 @@ test "drawing snapshots preserve grid bounds, style and report inspections only 
     let src = "fg red\ntext 0 0 e X\nrefresh\nbounds\ntext -2 -1 e 界\nrefresh\nclear\ntext 1 1 e Y"
     let opts = DrawOptions { loops: 2, colour: .Truecolour }
     let movie = draw_movie(src, opts)?
+    let inspections = 0u64
+    let .Ok(reader) = try DrawingFrames.new(src, opts) { _ => inspections += 1 } else { assert false; return }
+    assert reader.frame_count() == movie.frame_count()
     for i in 0..movie.frame_count() {
         let reports = 0u64
         let frame = snapshot_drawing(src, opts, i) { _ => reports += 1 }?
@@ -130,6 +133,24 @@ test "drawing snapshots preserve grid bounds, style and report inspections only 
         let .Some(grid) = frame else { assert false; continue }
         assert grid.width() == 4 && grid.height() == 3
         assert movie.frame(i) is .Some(f) && grid.to_text(.Truecolour) == f.text
+        let .Some(frame_grid) = reader.next()? else { assert false; continue }
+        assert frame_grid.index == i && frame_grid.grid.to_text(.Truecolour) == grid.to_text(.Truecolour)
+        assert movie.frame(i) is .Some(x) && frame_grid.time_us == x.time_us && frame_grid.duration_us == x.duration_us
     }
+    assert reader.next()? is .None && reader.next()? is .None
+    assert inspections == 1
     assert snapshot_drawing(src, opts, 6) { _ => }? is .None
+}
+
+test "drawing grids check repeated work before encoding without charging a snapshot for prior passes" {
+    let script = "grow 0 0 16 32\nrefresh\nfill 0 0 A\nfill 0 0 B\nfill 0 0 C\nfill 0 0 D\nrefresh"
+    // Each pass charges 1 for grow, then 4 × (512 cells + 2 pattern units).
+    let passes = MAX_CANVAS_WORK / (1 + 4 * (512 + 2)) + 1
+    let opts = DrawOptions { loops: passes }
+    assert draw_movie(script, opts)?.frame_count() == passes * 2
+    assert (try DrawingFrames.new(script, opts) { _ => }) is .Err(e) && e.kind == .Limit && e.line == 7
+    let shorter = passes * 2 - 1
+    assert snapshot_drawing(script, opts, shorter) { _ => }? is .Some(_)
+    let short = DrawingFrames.new(script, loops: passes, frames: shorter) { _ => }?
+    assert short.frame_count() == shorter
 }

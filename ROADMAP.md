@@ -98,7 +98,8 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 - [x] [Animate arbitrary text](docs/animation.md). Set frame rate, seed, continuous or bounded playback, snapshots, inline or alternate screen, final hold and trailing newline behaviour. Default unattended playback to a finite run. [162–168, 172–173, 187]
 - [x] [Play GIF, APNG and WebP](docs/images.md#playback-and-snapshots). Composite partial frames, honour disposal and loop metadata, select still frames, override speed and run slideshows. [117–118, 121–124]
 - [ ] Play animated AVIF and JPEG XL. [119–120]
-- [ ] Record, replay and shuffle frame recordings. Export animated GIF and WebP with consistent timing. [184–186]
+- [ ] Record, replay and shuffle frame recordings. [184–185]
+- [x] [Export animated GIF and WebP](docs/animation-encoding.md) with consistent timing. [186]
 
 **Exit check.** Compare selected frames byte for byte at a fixed seed and clock. Check loop boundaries, disposal and timing in an independent decoder. Interrupt playback and verify cursor, colours and screen restoration. Track time to first frame and memory over a long loop.
 

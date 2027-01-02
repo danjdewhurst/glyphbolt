@@ -124,6 +124,16 @@ tmp=$(mktemp -d)
 ./gbolt banner Bolt --filter rainbow --format png --raster-bg transparent --output "$tmp/bolt.png"
 ```
 
+### Save an animation
+
+Save the four radio frames as a GIF that repeats three times. Use lossless WebP for the first eight frames of Flight in terminal characters. Both [animation formats](docs/animation-encoding.md) keep the frame timing within the precision of the file format.
+
+```sh
+tmp=$(mktemp -d)
+./gbolt draw --play --input examples/radio.draw --format gif --plays 3 --output "$tmp/radio.gif"
+./gbolt image examples/flight.png --play --width 56 --frames 8 --format webp --output "$tmp/flight.webp"
+```
+
 ### Draw a badge
 
 The [badge script](examples/bolt.draw) builds a lightning bolt from a polygon and a fill. Change the two `text` lines to put your own name and message on it.
@@ -189,6 +199,7 @@ We wrote Glyphbolt in [Blood](https://github.com/anomalyco/blood) so Blood progr
 - [Text animation, snapshots and playback](docs/animation.md)
 - [Fire and the dripping BLOOD banner](docs/simulations.md)
 - [Still exports and dimensions](docs/exports.md)
+- [Animated GIF and WebP export](docs/animation-encoding.md)
 - [Blood library and font caching](docs/library.md)
 - [Performance checks](benchmarks/README.md)
 

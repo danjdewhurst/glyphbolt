@@ -54,5 +54,14 @@ priv fn animate_command(req: Request, grid: glyphbolt.Grid, mode: glyphbolt.Colo
         report(json, "animation_error", "Reduce the frame count, dimensions or input size, or use --snapshot.")
         return 2
     }
+    if req.animation_format.is_some() {
+        let count = movie.frame_count()
+        return publish_movie(req, count, mode, raster, json, []) { index =>
+            match try movie.frame(index) {
+                .Ok(frame) => .Some(FileFrame { grid: move frame.grid, delay_ns: fixed_delay(index, play.fps) }),
+                .Err(e) => { report(json, "animation_error", e.message()); .None },
+            }
+        }
+    }
     play_text(mut movie, mode, play, terminal, json)
 }

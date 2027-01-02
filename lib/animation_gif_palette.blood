@@ -1,0 +1,129 @@
+namespace glyphbolt
+
+// Reserve one of the 256 entries for transparency. Keep the RGB of
+// small palettes exact, including opaque black next to transparent black.
+priv fn prepare_gif_palette(mut pixels: [u8]) -> u64 fails { AnimationEncodeError } {
+    let visible = Map.new<u32, u32>()
+    let previous = 0u32
+    for i in 0..pixels.len() / 4 {
+        let at = 4 * i
+        if pixels[at + 3] < 128 {
+            std.bytes.store_u32_le_slice(mut pixels, at, 0)
+            continue
+        }
+        pixels[at + 3] = 255
+        if visible.len() <= GIF_EXACT_BINS {
+            let colour = std.bytes.load_u32_le(pixels, at)
+            if colour != previous {
+                if !visible.contains(colour) { visible.insert(colour, visible.len().to_u32()) }
+                previous = colour
+            }
+        }
+    }
+    if visible.len() < 256 { return visible.len() }
+    reduce_gif_palette(mut pixels, visible)?
+}
+
+// Keep fine gradients at full precision. On more complex images bound
+// histogram storage by grouping colours by the high five bits per channel.
+priv const GIF_EXACT_BINS: u64 = 1024
+
+// Even 255 * MAX_IMAGE_PIXELS plus half a count fits in u32.
+@derive(Copy)
+priv struct GifBin { key: u32, address: u32, count: u32 = 0, sum: [u32; 3] = [0; 3] }
+
+@inline
+priv fn gif_bin_key(rgba: u32) -> u32 {
+    ((rgba >> 3) & 0x001f) | ((rgba >> 6) & 0x03e0) | ((rgba >> 9) & 0x7c00)
+}
+
+@derive(Copy)
+priv struct GifBox { start: u64, end: u64, shift: u32, cut: u32, score: u64 }
+
+// Split populous boxes with a wide colour range first. Bisecting the
+// longest axis gives at most 24 partitions on any path through the cube.
+priv fn gif_box(bins: [GifBin], start: u64, end: u64) -> GifBox {
+    let low = [255u32; 3]
+    let high = [0u32; 3]
+    let count = 0u64
+    for i in start..end {
+        let bin = bins[i]
+        count += bin.count.to_u64()
+        for c in 0u32..3 {
+            let value = (bin.key >> (c * 8)) & 255
+            low[c] = std.num.min(low[c], value)
+            high[c] = std.num.max(high[c], value)
+        }
+    }
+    let channel = 0u32
+    for c in 1u32..3 {
+        if high[c] - low[c] > high[channel] - low[channel] { channel = c }
+    }
+    let span = (high[channel] - low[channel]).to_u64()
+    GifBox { start, end, shift: channel * 8, cut: (low[channel] + high[channel]) / 2,
+             score: count * span * span }
+}
+
+priv fn gif_mean(bins: [GifBin]) -> u32 {
+    let sum = [0u32; 3]
+    let count = 0u32
+    for bin in bins {
+        count += bin.count
+        for c in 0..3 { sum[c] += bin.sum[c] }
+    }
+    let colour = 0xff00_0000u32
+    for c in 0u32..3 { colour |= ((sum[c] + count / 2) / count) << (8 * c) }
+    colour
+}
+
+priv fn reduce_gif_palette(mut pixels: [u8], visible: Map<u32, u32>) -> u64 fails { AnimationEncodeError } {
+    let exact = visible.len() <= GIF_EXACT_BINS
+    let lookup = Vec.filled<u32>(if exact { visible.len() } else { 32768 }, 0)
+    let bins: Vec<GifBin> = []
+    for i in 0..pixels.len() / 4 {
+        let at = 4 * i
+        if pixels[at + 3] == 0 { continue }
+        let colour = std.bytes.load_u32_le(pixels, at)
+        let address = if exact { visible.get(colour) ?? fail .Codec } else { gif_bin_key(colour) }
+        if lookup[address] == 0 {
+            let key = if exact { colour } else { colour & 0xf8f8f8 }
+            bins.push(GifBin { key, address })
+            lookup[address] = bins.len().to_u32()
+        }
+        let index = lookup[address] - 1
+        bins[index].count += 1
+        for c in 0..3 { bins[index].sum[c] += pixels[at + c].to_u32() }
+        // Reuse the copied raster for bin addresses. Zero stays transparent.
+        std.bytes.store_u32_le_slice(mut pixels, at, address + 1)
+    }
+
+    let boxes: Vec<GifBox> = [gif_box(bins, 0, bins.len())]
+    while boxes.len() < 255 && boxes.len() < bins.len() {
+        let best = 0u64
+        for i in 1..boxes.len() {
+            if boxes[i].score > boxes[best].score { best = i }
+        }
+        let group = boxes[best]
+        let mid = group.start
+        for i in group.start..group.end {
+            if ((bins[i].key >> group.shift) & 255) <= group.cut {
+                bins.swap(i, mid)
+                mid += 1
+            }
+        }
+        boxes[best] = gif_box(bins, group.start, mid)
+        boxes.push(gif_box(bins, mid, group.end))
+    }
+    // The histogram indices are no longer needed. Replace them with
+    // palette colours so mapping back to the raster takes one lookup.
+    for group in boxes {
+        let colour = gif_mean(bins[group.start..group.end])
+        for i in group.start..group.end { lookup[bins[i].address] = colour }
+    }
+    for i in 0..pixels.len() / 4 {
+        let at = 4 * i
+        let address = std.bytes.load_u32_le(pixels, at)
+        if address != 0 { std.bytes.store_u32_le_slice(mut pixels, at, lookup[address - 1]) }
+    }
+    boxes.len()
+}

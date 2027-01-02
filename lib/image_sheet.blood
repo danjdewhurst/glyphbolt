@@ -293,3 +293,26 @@ pub fn ImageSheet.slide(sheet: ImageSheet, index: u64, mode: ColourMode, quantis
     out.push(margin)
     move out
 }
+
+/// Own one slide on the common canvas. Keep labels as plain text, as
+/// with into_grid. The original sheet remains available for later passes.
+pub fn ImageSheet.slide_grid(sheet: ImageSheet, index: u64) -> Grid fails { ImageRenderError } {
+    let (columns, lines) = sheet.slide_size()?
+    if index >= sheet.count { fail .InvalidLayout }
+    let tile: view ImageTile = sheet.tiles[index]
+    let layout = sheet.layout
+    let height = lines - 2 * layout.margin_y - if layout.labels { 1u64 } else { 0u64 }
+    let top = layout.margin_y + if layout.centre_y { (height - tile.grid.lines) / 2 } else { 0u64 }
+    let left = layout.margin_x + if layout.centre_x { (sheet.width - tile.grid.columns) / 2 } else { 0u64 }
+    let grid = tile.grid.clone()
+    grid.columns = columns
+    grid.lines = lines
+    grid.top += top
+    for row in mut grid.rows { row.left += left }
+    if layout.labels {
+        let name = tile_label(tile.label, sheet.width, layout.ascii)
+        let offset = if layout.centre_x { (sheet.width - std.text.str_width(name)) / 2 } else { 0u64 }
+        grid.rows.push(Row { left: layout.margin_x + offset, runs: [Run { text: move name, style: .{} }] })
+    }
+    move grid
+}

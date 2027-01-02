@@ -1,0 +1,67 @@
+namespace cli
+
+priv fn check_movie_options(req: Request, format: glyphbolt.AnimationFormat) fails { Usage } {
+    let play: view Playback = req.playback
+    let playback = match req.command {
+        .Animate | .Simulate => true,
+        .Draw => req.draw_timing.is_some(),
+        .Image => req.motion.play || req.motion.slides_ms > 0,
+        _ => false,
+    }
+    if !playback {
+        fail Usage { message: "Use GIF or WebP with animate, simulate, draw --play or --step-ms, or image --play or --slideshow-ms." }
+    }
+    if play.snapshot.is_some() || play.continuous || play.alternate || play.hold_ms.is_some() ||
+       !play.newline || req.batch.links || req.simulation.interactive || req.repl {
+        fail Usage { message: "For GIF or WebP use finite playback. Omit --snapshot, terminal controls, --links and --no-newline." }
+    }
+    if format is .Webp && req.plays == .Some(65_536) {
+        fail Usage { message: "Use --plays from 0 to 65535 for WebP." }
+    }
+    if format is .Gif && (play.fps > 100 || (req.motion.slides_ms > 0 && req.motion.slides_ms < 10) ||
+                         (req.draw_timing is .Some(.Step(ms)) && ms < 10)) {
+        fail Usage { message: "For GIF use at most 100 fps and at least 10 ms per frame. WebP allows 1 ms." }
+    }
+    if req.command is .Simulate && play.frames > glyphbolt.MAX_ENCODED_FRAMES {
+        fail Usage { message: "Encode up to 2046 simulation frames for GIF or WebP." }
+    }
+}
+
+priv struct FileFrame { grid: glyphbolt.Grid, delay_ns: u64 }
+
+priv fn fixed_delay(index: u64, fps: u64) -> u64 {
+    (index + 1) * 1_000_000_000 / fps - index * 1_000_000_000 / fps
+}
+
+priv fn encode_error(error: glyphbolt.AnimationEncodeError, json: bool) -> u8 needs { std.sys.Stdio } {
+    let code = match error {
+        .FrameLimit | .ByteLimit | .PixelLimit | .DurationLimit => "export_limit",
+        .Empty => "export_empty",
+        _ => "animation_error",
+    }
+    report(json, code, error.message())
+    2
+}
+
+// Pull one grid at a time, retaining only the encoded file and sampled
+// glyphs. A source that cannot produce its frame reports the specific
+// diagnostic and returns None. Publish only after all frames succeed.
+priv fn publish_movie(req: Request, count: u64, mode: glyphbolt.ColourMode,
+                      raster: Option<glyphbolt.RasterFont>, json: bool, images: [str],
+                      next: |u64| -> Option<FileFrame>) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+    let .Some(format) = req.animation_format else { return encode_error(.UnsupportedFormat, json) }
+    if count > glyphbolt.MAX_ENCODED_FRAMES { return encode_error(.FrameLimit, json) }
+    let encoder = glyphbolt.AnimationEncoder.new(format, req.plays ?? 1) catch { e => return encode_error(e, json) }
+    let options = raster_options(req, mode, raster)
+    let painter = glyphbolt.Rasterizer.new(options)
+    for index in 0..count {
+        let .Some(frame) = next(index) else { return 2 }
+        let pixels = painter.render(frame.grid) catch { e => return export_error(e, json) }
+        if index == 0 && count * pixels.width * pixels.height > glyphbolt.MAX_ANIMATION_PIXELS {
+            return encode_error(.PixelLimit, json)
+        }
+        encoder.add(pixels.pixels(), frame.delay_ns) catch { e => return encode_error(e, json) }
+    }
+    let bytes = encoder.finish() catch { e => return encode_error(e, json) }
+    publish(req, bytes, json, images)
+}

@@ -1,0 +1,84 @@
+namespace glyphbolt
+
+// Alternate two full canvases. The flat case exercises exact palettes
+// and disposal. The gradient adds intermediate alpha and GIF reduction.
+priv fn encoding_sample(offset: u32, gradient: bool) -> PixelImage {
+    let pixels = Vec.with_capacity_u8(320 * 180 * 4)
+    for y in 0u32..180 {
+        for x in 0u32..320 {
+            let col = (x + offset) % 320
+            if !gradient {
+                let on = col % 48 < 32 && y % 36 < 24
+                pixels.push_u32_le(if on { 0xff50_ccff } else { 0 })
+            } else {
+                let r = col * 255 / 319
+                let g = y * 255 / 179
+                let b = (r + g) / 2
+                let alpha = if y < 90 { 255u32 } else { r }
+                pixels.push_u32_le(r | (g << 8) | (b << 16) | (alpha << 24))
+            }
+        }
+    }
+    PixelImage { width: 320, height: 180, rgba: pixels }
+}
+
+priv fn bench_encode_pass(mut b: std.perf.Bencher, format: AnimationFormat, gradient: bool) -> u64 {
+    let a = encoding_sample(0, gradient)
+    let b_frame = encoding_sample(16, gradient)
+    let total = 0u64
+    while b.step() {
+        let writer = AnimationEncoder.new(format, 0) ?? return 0
+        for _ in 0..12 {
+            writer.add(a.pixels(), 41_666_667) ?? return 0
+            writer.add(b_frame.pixels(), 41_666_666) ?? return 0
+        }
+        let data = writer.finish() ?? return 0
+        total += data.len().black_box()
+    }
+    total
+}
+
+pub fn bench_animation_encode_gif(mut b: std.perf.Bencher) -> u64 {
+    bench_encode_pass(mut b, .Gif, false)
+}
+
+pub fn bench_animation_encode_webp(mut b: std.perf.Bencher) -> u64 {
+    bench_encode_pass(mut b, .Webp, false)
+}
+
+pub fn bench_animation_encode_gif_gradient(mut b: std.perf.Bencher) -> u64 {
+    bench_encode_pass(mut b, .Gif, true)
+}
+
+pub fn bench_animation_encode_webp_gradient(mut b: std.perf.Bencher) -> u64 {
+    bench_encode_pass(mut b, .Webp, true)
+}
+
+test "animation encoder benchmark gradient keeps WebP exact and bounds visible GIF colour error" {
+    let src = encoding_sample(16, true)
+    let webp = AnimationEncoder.new(.Webp)?
+    webp.add(src.pixels(), 40_000_000)?
+    let lossless = webp.finish()?
+    assert decode_image(lossless)?.rgba.view_of().eq(src.rgba)
+    let gif = AnimationEncoder.new(.Gif)?
+    gif.add(src.pixels(), 40_000_000)?
+    let indexed = gif.finish()?
+    let pixels = decode_image(indexed)?.rgba
+    let error = 0u64
+    let visible = 0u64
+    for i in 0..src.width * src.height {
+        let at = i * 4
+        if src.rgba[at + 3] < 128 {
+            assert pixels[at + 3] == 0
+            continue
+        }
+        assert pixels[at + 3] == 255
+        visible += 1
+        for channel in at..at + 3 {
+            let a = pixels[channel]
+            let b = src.rgba[channel]
+            error += (std.num.max(a, b) - std.num.min(a, b)).to_u64()
+        }
+    }
+    assert error < visible * 3 * 5
+}

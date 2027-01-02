@@ -52,7 +52,7 @@ AB
 
 ### Checking and saving frames
 
-Use `--snapshot N` with either playback mode to print one frame without timing or cursor movement. Count from zero across all passes. Use `--output FILE` with a snapshot or a still drawing. Both accept [still export formats](exports.md), including PNG and SVG. To save all frames, redirect stdout. The original [radio mast](../examples/radio.draw) takes 760 ms per pass. Each frame occupies nine rows.
+Use `--snapshot N` with either playback mode to print one frame without timing or cursor movement. Count from zero across all passes. Use `--output FILE` with a snapshot or a still drawing. Both accept [still export formats](exports.md), including PNG and SVG. For [animated GIF or WebP](animation-encoding.md), omit `--snapshot` and use `--format gif` or `--format webp` with `--output FILE`. Redirect stdout to save a stream of text frames. The original [radio mast](../examples/radio.draw) takes 760 ms per pass. Each frame occupies nine rows.
 
 ```sh
 ./gbolt draw --play --input examples/radio.draw --ascii --no-colour | cmp - benchmarks/radio.txt
@@ -64,5 +64,7 @@ Use `--snapshot N` with either playback mode to print one frame without timing o
 Glyphbolt validates the whole script, including instructions past the frame cap. For a still file export it replays only the selected prefix to preserve cell styles. Each `cell` or `bounds` query reports once on stderr. The first script error stops execution before any artwork or terminal controls. A saved file stays intact. With `--json-errors`, read each stderr line as JSON. A script error has code `invalid_drawing` and a one-based `line`. Invalid playback options and out-of-range snapshots use `invalid_arguments`.
 
 The shared rectangle must fit the grid limits. The requested run, including repetitions, permits at most 1,000,000 frames, 8,388,608 cells and 64 MiB of encoded artwork. Each frame counts the entire rectangle. These limits also apply when selecting a snapshot. Reduce the drawing or set a smaller `--frames` cap.
+
+GIF and WebP exports redraw the script for each pass. Before encoding, Glyphbolt checks the total of 8,388,608 drawing work units and 64 MiB of source input. Each pass started counts the whole input size. A partial pass counts only the operations needed for its frames. Use `--plays 3` instead of `--loops 3` to repeat the file without drawing it three times.
 
 A terminal too small for the rectangle gives `layout_error` before playback. If it shrinks below that size, playback stops before the next redraw. Ctrl+C restores the cursor, colours and any alternate screen. A closed output pipe ends quietly with status 0. See [exit codes](cli.md) and the [Blood API](library.md#timed-drawings).

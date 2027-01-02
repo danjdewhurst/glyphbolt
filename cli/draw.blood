@@ -13,7 +13,7 @@ priv fn check_draw_options(mut req: Request, seen: Set<str>) fails { Usage } {
     for flag in seen.items_view() {
         if flag is "--ascii" | "--colour" | "--repl" { continue }
         if !req.repl && (flag is "--input" | "--output" | "--overwrite" | "--play" | "--step-ms" |
-            "--format" | "--raster-font" | "--raster-bg") { continue }
+            "--format" | "--raster-font" | "--raster-bg" | "--plays") { continue }
         if flag is "--frames" | "--loops" | "--snapshot" | "--hold-ms" | "--alternate-screen" | "--no-newline" {
             if req.draw_timing.is_some() { continue }
             fail Usage { message: "Use playback options with draw --play or draw --step-ms N." }
@@ -31,16 +31,17 @@ priv fn check_draw_options(mut req: Request, seen: Set<str>) fails { Usage } {
         if seen.contains("--frames") && index >= req.playback.frames {
             fail Usage { message: "Use a --snapshot index less than --frames." }
         }
-    } else if !req.output.is_empty() {
+    } else if !req.output.is_empty() && req.animation_format.is_none() {
         fail Usage { message: "Use --snapshot with --output or redirect the frame stream." }
     }
     if !seen.contains("--frames") { req.playback.frames = 0 }
     if req.playback.loops == 0 { req.playback.loops = 1 }
 }
 
-priv fn drawing_error(json: bool, error: glyphbolt.DrawError) needs { std.sys.Stdio } {
+priv fn drawing_error(json: bool, error: glyphbolt.DrawError, repeat: bool = false) needs { std.sys.Stdio } {
     let n = error.line
     let message = error.message()
+    if repeat && error.kind is .Limit { message.push(" Use --plays instead of --loops to repeat the saved file.") }
     if json {
         std.sys.Stdio.eprintln("{\"code\":\"invalid_drawing\",\"line\":$n,\"message\":\"$message\"}")
     } else {
@@ -68,6 +69,20 @@ priv fn draw_playback(req: Request, input: str, opts: glyphbolt.Options, timing:
     let play: view Playback = req.playback
     let options = glyphbolt.DrawOptions {
         timing, ascii: opts.ascii, colour: opts.colour, loops: play.loops, frames: play.frames,
+    }
+    if req.animation_format.is_some() {
+        let reader = glyphbolt.DrawingFrames.new(input, options) { info => diagnostic("$info\n") } catch { e => {
+            drawing_error(json, e, play.loops > 1)
+            return 2
+        } }
+        let count = reader.frame_count()
+        return publish_movie(req, count, opts.colour, raster, json, []) { _ =>
+            match try reader.next() {
+                .Ok(.Some(frame)) => .Some(FileFrame { grid: move frame.grid, delay_ns: frame.duration_us * 1000 }),
+                .Ok(.None) => { let _ = encode_error(.Empty, json); .None },
+                .Err(e) => { drawing_error(json, e); .None },
+            }
+        }
     }
     if req.format.is_some() && play.snapshot is .Some(index) {
         let selected = glyphbolt.snapshot_drawing(input, options, index) { info => diagnostic("$info\n") }?

@@ -9,7 +9,8 @@ pub enum ExportFormat { Plain, Ansi, Html, Irc, Svg, PostScript, Troff, BBCode, 
 pub struct ExportOptions {
     pub colour: ColourMode = .Truecolour
     pub quantisation: Quantisation = .Rgb
-    /// PNG and TGA only. Borrow a validated TrueType face for this call.
+    /// Borrow a TrueType face for a PNG or TGA export or the lifetime
+    /// of a Rasterizer painting frames for GIF or WebP.
     pub raster_font: Option<view RasterFont> = .None
     /// Straight 0xRRGGBBAA for cells without a background. Default is opaque black.
     pub raster_background: Option<u32> = .None

@@ -9,6 +9,8 @@ pub enum ShapeFontError { Invalid, Unsupported, Limit, Glyphs }
 @derive(Copy)
 priv struct MaskPoint { x: f64 = 0.0, y: f64 = 0.0 }
 
+priv const MAX_OUTLINE_EDGES: u64 = 131_072
+
 priv struct MaskSink {
     delta: Vec<i32> = Vec.filled<i32>(2048, 0)
     columns: u64 = 32
@@ -18,7 +20,7 @@ priv struct MaskSink {
     sy: f64
     start: MaskPoint = .{}
     point: MaskPoint = .{}
-    remaining: u64 = 131072 // Shared across the entire alphabet.
+    remaining: u64 = MAX_OUTLINE_EDGES // Shared across the entire alphabet.
 }
 
 priv fn mask_point(sink: MaskSink, x: f32, y: f32) -> MaskPoint {

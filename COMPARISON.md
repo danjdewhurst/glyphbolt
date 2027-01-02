@@ -10,7 +10,7 @@ The overview compares shared features. The tables below compare tools within eac
 
 | Project | Main use | Standard input | Auto width | RGB | Animation | HTML export | Animated GIF export |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Glyphbolt** | Text, banners, drawings, images, diagrams and animation | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| **Glyphbolt** | Text, banners, drawings, images, diagrams and animation | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | FIGlet.js | Text banners | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | pyfiglet | Text banners | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ |
 | FIGlet | Text banners | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
@@ -236,7 +236,7 @@ Chafa’s `--fg` describes the display palette in two-colour and uncoloured mode
 
 Glyphbolt [plays local animations](docs/images.md#playback-and-snapshots) with `--play`. Use `--snapshot` for a zero-based frame or `--slideshow-ms` for a series of stills. Infinite files play once by default. GIF [background disposal](docs/image-animation.md) can restore a palette colour where Chrome shows transparency.
 
-Glyphbolt supports [TrueType fonts and background alpha](docs/exports.md#raster-fonts-and-backgrounds) for PNG and TGA. AIC supports background alpha for PNG and RGB backgrounds for GIF. When stdout is redirected, Artem may need `CLICOLOR_FORCE=1` to retain colour in ANSI and SVG files.
+Glyphbolt supports [TrueType fonts and background alpha](docs/exports.md#raster-fonts-and-backgrounds) for PNG, TGA, animated GIF and WebP. GIF has binary transparency. AIC supports background alpha for PNG and RGB backgrounds for GIF. When stdout is redirected, Artem may need `CLICOLOR_FORCE=1` to retain colour in ANSI and SVG files.
 
 ### Terminal protocols and performance
 
@@ -317,10 +317,12 @@ Glyphbolt supports layout and input colours for static text, banners and [text a
 | Trigger callbacks on path and scene events | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Save and replay terminal frame recordings | ✗ | ✓ | ✗ | ✗ | ✗ |
 | Shuffle a directory of recordings | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Export animated WebP | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Export animated WebP | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Animate arbitrary input text | ✓ | ✓ | ✗ | ✗ | ✗ |
 
 Glyphbolt plays [eight text effects](docs/animation.md#choosing-an-effect) inline or on the alternate screen. Use `animate --list-effects` to list them. Use `--effect random` with optional `--include` and `--exclude` lists to select one by seed. Use `--effect slide,rain --loops 2` for two complete passes on one canvas. Continuous playback and timed holds require an ANSI terminal. Redirected frames are finite and unpaced. The [Blood API](docs/animation.md#blood-library) exposes custom motion, scene keys and callbacks.
+
+Glyphbolt [exports finite playback](docs/animation-encoding.md) as GIF or lossless WebP. Each file can contain up to 2,046 frames. GIF stores delays in 10 ms ticks and WebP in 1 ms ticks. The encoder rounds cumulative frame times.
 
 Drip renders inline only for a single snapshot. Its banner text is fixed. Bloodflame seeds its simulation internally.
 
