@@ -16,9 +16,15 @@ priv fn diagram_text(raw: view str, line: u64, multiline: bool, literal_quotes: 
     if quoted && (s.len() < 2 || !s.ends_with("\"")) { fail diagram_error(line, .Label) }
     if s.len() > MAX_DIAGRAM_LABEL { fail diagram_error(line, .Limit) }
     let start = if quoted { 1u64 } else { 0u64 }
-    let end = s.len() - start
+    diagram_label_content(s[start..s.len() - start], line, multiline, quoted)?
+}
+
+// Decode after removing the delimiters, keeping spaces inside quotes.
+priv fn diagram_label_content(s: view str, line: u64, multiline: bool, quoted: bool)
+    -> DiagramText fails { DiagramError } {
+    let end = s.len()
     let text = ""
-    let at = start
+    let at = 0u64
     while at < end {
         let b = s.byte(at)
         if b == '\\' && at + 1 < end && (s.byte(at + 1) is 'n' | '"' | '\\') {
@@ -45,7 +51,7 @@ priv fn diagram_text(raw: view str, line: u64, multiline: bool, literal_quotes: 
     }
     let lines = text.split("\n")
     if !multiline && lines.len() > 1 { fail diagram_error(line, .Label) }
-    if lines.len() > 32 { fail diagram_error(line, .Limit) }
+    if lines.len() > MAX_DIAGRAM_LABEL_ROWS { fail diagram_error(line, .Limit) }
     let width = 0u64
     for row in lines {
         width = std.num.max(width, diagram_columns(row, line)?)

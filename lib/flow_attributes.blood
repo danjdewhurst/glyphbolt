@@ -1,0 +1,87 @@
+namespace glyphbolt
+
+// Mermaid's "odd" is the asymmetric >label] outline. Its "flag" is
+// paper tape, a different shape with two wavy borders.
+priv fn flow_named_shape(name: view str) -> Option<FlowShape> {
+    match name {
+        "rect" | "proc" | "process" | "rectangle" => .Some(.Box),
+        "rounded" | "event" => .Some(.Round),
+        "diam" | "decision" | "diamond" | "question" => .Some(.Decision),
+        "cyl" | "db" | "database" | "cylinder" => .Some(.Cylinder),
+        "fr-rect" | "subprocess" | "subproc" | "framed-rectangle" | "subroutine" => .Some(.Subroutine),
+        "stadium" | "terminal" | "pill" => .Some(.Stadium),
+        "circle" | "circ" => .Some(.Circle),
+        "dbl-circ" | "double-circle" | "doublecircle" => .Some(.DoubleCircle),
+        "hex" | "hexagon" | "prepare" => .Some(.Hexagon),
+        "odd" => .Some(.Flag),
+        "lean-r" | "lean-right" | "in-out" => .Some(.SlantRight),
+        "lean-l" | "lean-left" | "out-in" => .Some(.SlantLeft),
+        "trap-b" | "priority" | "trapezoid-bottom" | "trapezoid" => .Some(.Trapezoid),
+        "trap-t" | "manual" | "trapezoid-top" | "inv-trapezoid" => .Some(.InvertedTrapezoid),
+        _ => .None,
+    }
+}
+
+// Read one flat value. Quoted punctuation is data, including commas,
+// closing braces and comment markers. No nested objects or YAML tags.
+priv fn flow_attribute_value(src: str, mut at: u64, line: u64, label: bool)
+    -> view str from { src } fails { DiagramError } {
+    let invalid = diagram_error(line, if label { .Label } else { .Node })
+    if at == src.len() { fail invalid }
+    let start = at
+    if src.byte(at) is '"' | '\'' {
+        let end = diagram_quote_end(src[at..]) ?? fail invalid
+        at += end + 1
+    } else {
+        if src.byte(at) is '&' | '*' | '!' | '#' | '|' | '>' | '%' | '@' { fail invalid }
+        while at < src.len() && !(src.byte(at) is ',' | '}') {
+            if (src.byte(at) is '{' | '[' | ']' | ':' | ';' | '"' | '\'') ||
+               (src.byte(at) == '%' && src[at..].starts_with("%%")) { fail invalid }
+            at += 1
+        }
+    }
+    let value = std.text.trim_end_view(src[start..at])
+    if value.is_empty() { fail invalid }
+    if value.len() > MAX_DIAGRAM_LABEL { fail diagram_error(line, .Limit) }
+    diagram_gap(src, mut at)
+    value
+}
+
+// Both fields are optional, but each may occur only once. Update only
+// the supplied fields so shape-only declarations keep an earlier label.
+priv fn flow_attributes(mut node: FlowItem, src: str, mut at: u64, line: u64) fails { DiagramError } {
+    let invalid = diagram_error(line, .Node)
+    let shaped = false
+    let labelled = false
+    at += 2
+    loop {
+        diagram_gap(src, mut at)
+        let start = at
+        while at < src.len() && std.text.is_ascii_alpha(src.byte(at)) { at += 1 }
+        let key = src[start..at]
+        let label = key == "label"
+        if label && !labelled { labelled = true }
+        else if key == "shape" && !shaped { shaped = true }
+        else { fail invalid }
+        diagram_gap(src, mut at)
+        if at == src.len() || src.byte(at) != ':' { fail invalid }
+        at += 1
+        diagram_gap(src, mut at)
+        let value = flow_attribute_value(src, mut at, line, label)?
+        if !label {
+            let trim = if value.byte(0) is '"' | '\'' { 1u64 } else { 0u64 }
+            node.shape = flow_named_shape(value[trim..value.len() - trim]) ?? fail invalid
+        } else if value.byte(0) == '\'' {
+            let text = value[1..value.len() - 1].clone().replace("''", "'")
+            node.label = diagram_label_content(text, line, true, false)?
+        } else {
+            node.label = diagram_text(value, line, true)?
+        }
+        if at == src.len() { fail invalid }
+        let last = src.byte(at)
+        at += 1
+        if last == '}' { break }
+        if last != ',' || (labelled && shaped) { fail invalid }
+    }
+    diagram_gap(src, mut at)
+}

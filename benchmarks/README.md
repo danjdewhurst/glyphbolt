@@ -246,6 +246,16 @@ includes input, parsing, subgraph layout, labelled routing and file output.
 Run `blood bench -k bench_flowchart --samples 31` for the Unicode library
 render and plain encoding without process startup or file access.
 
+## Labels v1
+
+Run `glyphbolt diagram --input examples/labels.mmd --width 80 --padding 0 --ascii --no-colour`.
+The [source](../examples/labels.mmd) continues three node labels across physical lines.
+The CLI must match [labels.txt](labels.txt). The first build with this source records a
+standalone measurement. Later comparisons require identical input.
+
+Run `blood bench -k bench_multiline_flowchart --samples 31` to measure parsing,
+layout, labelled routing and plain Unicode encoding without file access.
+
 ## Orders v1
 
 Run `glyphbolt diagram --input examples/orders.mmd --width 80 --padding 0 --ascii --no-colour`.
@@ -262,6 +272,17 @@ Use `blood bench -k bench_flowchart_escaped_quotes --samples 31` to measure
 parsing alone. Its four lines repeat a box label starting with an escaped
 quote 8,188 times in total. Reusing one node isolates the cost of telling
 these labels apart from slanted nodes with quoted text.
+
+## Order shapes v1
+
+Run `glyphbolt diagram --input examples/order-shapes.mmd --width 80 --padding 0 --ascii --no-colour`.
+The [attribute source](../examples/order-shapes.mmd) and the [bracketed source](../examples/orders.mmd)
+must both match [orders.txt](orders.txt). The first build with the new input records a standalone
+result. Later builds compare only identical input files.
+
+Run `blood bench -k flowchart --samples 31` to compare `bench_attribute_flowchart` with
+`bench_compound_flowchart`. Both render the same Unicode grid, including its title and routed labels.
+The attribute version also resolves shape aliases, a forward reference and an earlier node label.
 
 ## Frames v1
 

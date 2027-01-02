@@ -402,7 +402,7 @@ Glyphbolt [simulates fire and a dripping BLOOD banner](docs/simulations.md) from
 | Render diagrams over HTTP with result caching | ✗ | ✓ |
 | Detect Mermaid diagram type | ✓ | ✓ |
 | Print a diagram title from YAML frontmatter | ✓ | ✓ |
-| Render Mermaid graphs and flowcharts | ◐ | ✓ |
+| Render Mermaid graphs and flowcharts | ✓ | ✓ |
 | Choose left-to-right or top-down layout | ✓ | ✓ |
 | Set horizontal and vertical node spacing | ✓ | ✓ |
 | Set padding inside node borders | ✓ | ✓ |
@@ -416,7 +416,11 @@ Glyphbolt [simulates fire and a dripping BLOOD banner](docs/simulations.md) from
 
 Glyphbolt detects graph, flowchart, sequence and entity relationship headers. All four accept a [frontmatter title](docs/diagrams.md#diagram-titles) as a plain or quoted line or a literal or folded block. The reader supports a subset of YAML. It skips configuration and does not expand aliases or tags.
 
-The [local flowchart renderer](docs/diagrams.md#flowcharts) draws [eleven compound node shapes](docs/diagrams.md#compound-node-shapes) from their delimiters. Edges can connect nodes across frames or [link named subgraphs](docs/diagrams.md#links-to-named-subgraphs) by unique ID, including before their declaration. A blocked route reports the source line. The `@{ shape: ... }` syntax is unsupported.
+The [local flowchart renderer](docs/diagrams.md#flowcharts) draws 14 node outlines using delimiters or [shape and label attributes](docs/diagrams.md#shape-and-label-attributes). Edges can connect nodes across frames or [link named subgraphs](docs/diagrams.md#links-to-named-subgraphs) by unique ID, including before their declaration. A blocked route reports the source line.
+
+Square-bracketed nodes accept [physical line breaks](docs/diagrams.md#multiline-node-labels). Both `graph` and `flowchart` also accept `\n` between statements. Glyphbolt rendered 142 of the 145 [pinned graph fixtures](https://github.com/AlexanderGrooff/mermaid-ascii/tree/17ba896e3b5b646680fce752a0adebde4d4fe3e6/pkg/graph/testdata) with the fixture settings supplied as options. One fixture refers to an undefined class and two contain unmatched delimiters. Glyphbolt reports these as errors.
+
+The check covers local graph rendering. Syntax and layout can differ from the [reference parser](https://github.com/AlexanderGrooff/mermaid-ascii/blob/17ba896e3b5b646680fce752a0adebde4d4fe3e6/pkg/graph/parse.go). For example, Glyphbolt groups `A&B` like `A & B`. Use `A["R&D"]` for a literal ampersand. Glyphbolt also reverses the layout for `RL` and `BT` and draws empty frames that the reference can omit.
 
 ### Sequence diagrams
 

@@ -14,6 +14,12 @@ and 1024 UTF-8 bytes. Other metadata cannot change rendering options.
 Flowchart shapes include A[(Store)], B[[Run]], C([Done]), D((Stop)),
 E(((End))), F{{Check}}, G>Note], H[/Input/], I[\\Output\\], J[/Sort\\]
 and K[\\Merge/]. Quote the label to keep literal slashes in a box.
+Square-bracketed node labels may span lines. Use \\n or <br/> inside
+other node labels. Outside labels, \\n can separate graph statements.
+Use A@{ shape: cyl, label: \"Store\" } to name a shape. Set shape, label
+or both on one line. Omitted fields keep the earlier shape or text.
+Shape names: rect, rounded, diam, cyl, fr-rect, stadium, circle, dbl-circ,
+hex, odd, lean-r, lean-l, trap-b, trap-t. Quote punctuation in labels.
 Link a subgraph by its unique ID, even before its declaration. For example,
 In --> ci --> Out connects the frame declared by subgraph ci [Checks].
 Keep node IDs distinct from frame IDs. Close each subgraph with end.
@@ -49,7 +55,9 @@ Examples:
   gbolt diagram 'graph LR; Read -->|ok| Write' --padding 0
   printf '%s\\n' --- 'title: |-' '  Build' '  Report' --- 'graph LR; A-->B' | gbolt diagram
   glyphbolt diagram --input examples/publish.mmd --width 80 --ascii
+  gbolt diagram --input examples/labels.mmd --width 40 --padding 0
   gbolt diagram --input examples/orders.mmd --width 80 --padding 0
+  gbolt diagram --input examples/order-shapes.mmd --width 80 --padding 0
   gbolt diagram --input examples/frames.mmd --width 80 --padding 0
   gbolt diagram 'sequenceDiagram; A->>+B: Request; B-->>-A: Reply'
   glyphbolt diagram --input examples/build.mmd --width 80 --colour rgb
