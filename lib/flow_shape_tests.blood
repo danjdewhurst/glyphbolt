@@ -1,0 +1,116 @@
+namespace glyphbolt
+
+priv const FLOW_SHAPE_CASES: [str; 11] = [
+    "[(X)]", "[[X]]", "([X])", "((X))", "(((X)))", "{{X}}", ">X]",
+    "[/X/]", "[\\X\\]", "[/X\\]", "[\\X/]"
+]
+
+test "flowchart compound outlines keep rails, storage lip, curved sides and sloping corners" {
+    let src = "graph LR; A([Go])-->B[[Run]]-->C[(DB)]-->D{{Ok}}-->E((End))"
+    let text = flow_example(src)?
+    assert text == "                      ╭──╮                 ╭───╮
+ ╭──╮     ┌┬───┬┐    (────)     ╱──╲      ╱     ╲
+( Go )───▶││Run│├───▶│ DB ├───▶⟨ Ok ⟩───▶(  End  )
+ ╰──╯     └┴───┴┘    ╰────╯     ╲──╱      ╲     ╱
+                                           ╰───╯
+"
+    let plain = flow_example(src, true)?
+    assert plain.contains("++---++    (____)     /--\\")
+    assert plain.contains("( Go )--->||Run|+--->| DB +--->< Ok >--->(  End  )")
+    let slants = "graph LR; A[/X/]-->B[\\Y\\]-->C[/Z\\]-->D[\\V/]-->E>F]"
+    assert flow_example(slants)?.contains("╱X╱─────▶╲Y╲─────▶╱ Z ╲─────▶╲ V ╱─────▶⟩F│")
+    assert flow_example(slants, true)?.contains("/X/----->\\Y\\----->/ Z \\----->\\ V /----->>F|")
+    let rings = flow_example("graph; A(((Go)))")?
+    assert rings.contains("╱ ╭──╮ ╲") && rings.contains("│(  Go  )│") && rings.contains("╲ ╰──╯ ╱")
+    let heads = "graph LR; A[/Input/] <--> B[\\Output\\] --o C{{Check}} --x D>Hold]"
+    let tight = render_flowchart(heads, .{ padding: 0, spacing_x: 1, spacing_y: 1 })?
+    assert tight.grid.to_text(.Plain).contains("╱Input╱◀──▶╲Output╲─●⟨ Check ⟩─✕⟩Hold│")
+}
+
+test "flowchart arrows meet the visible outline on every face without entering the label" {
+    for form in FLOW_SHAPE_CASES {
+        let chart = parse_flowchart("graph LR; In-->N$form-->Out")?
+        for direction in [FlowDirection.LR, .RL, .TB, .BT] {
+            let face: u8 = match direction { .TB => 2, .BT => 0, .LR => 1, .RL => 3 }
+            for padding in [0u64, 2] {
+                let opts = FlowOptions { padding, direction: .Some(direction) }
+                let scene = flow_scene(chart, opts, flow_plan(chart, opts)?)?
+                let unicode = flow_paint(chart, scene, opts)?
+                opts.ascii = true
+                let ascii = flow_paint(chart, scene, opts)?
+                assert ascii.width() == unicode.width() && ascii.height() == unicode.height()
+                assert !ascii.to_text(.Plain).contains("?")
+                let heads = 0u64
+                let joins = 0u64
+                for i in 0..scene.board.cells.len() {
+                    let p = scene.board.cells[i]
+                    if p.wall == .Solid { assert p.arms == 0 && p.head == .Open }
+                    if p.arms != 0 && p.wall != .Free { joins += 1 }
+                    if p.head != .Arrow { continue }
+                    heads += 1
+                    assert p.face == face
+                    let j = flow_next(scene.board, i, face)
+                    assert j < scene.board.cells.len()
+                    assert scene.board.cells[j].wall is .NodeH | .NodeV | .Contour
+                    let at = flow_point(scene.view, j % scene.board.width, j / scene.board.width)
+                    assert unicode.cell(at.x.to_u64(), at.y.to_u64()) is .Some(c) && c.text != " "
+                    assert ascii.cell(at.x.to_u64(), at.y.to_u64()) is .Some(c) && c.text != " "
+                }
+                assert heads == 2 && joins == 2
+            }
+        }
+    }
+}
+
+test "flowchart compact vertical links allow a bend when small slanted ports are offset" {
+    for direction in [FlowDirection.TB, .BT] {
+        let opts = FlowOptions { direction: .Some(direction), width: 5, padding: 0, spacing_y: 1 }
+        let shifted = render_flowchart("graph; A[/X/]-->B[/Y/]", opts)?
+        assert shifted.grid.width() == 5 && shifted.grid.height() == 8 && shifted.warnings.is_empty()
+        assert shifted.grid.to_text(.Plain).contains("\n └─┐\n")
+        let aligned = render_flowchart("graph; A[/X/]-->B[\\Y\\]", opts)?
+        assert aligned.grid.width() == 5 && aligned.grid.height() == 7
+        let both = render_flowchart("graph; A[\\X\\]<-->B[\\Y\\]", opts)?
+        assert both.grid.width() == 5 && both.grid.height() == 9
+        let open = render_flowchart("graph; A[/X/]---B[/Y/]", opts)?
+        assert open.grid.width() == 5 && open.grid.height() == 7
+    }
+}
+
+test "flowchart compound shapes protect tall wide labels, padding, colours and canvas bounds" {
+    let rows = std.text.repeat("界é\\n", 31)
+    for form in FLOW_SHAPE_CASES {
+        let label = form.replace("X", "${rows}界é")
+        let chart = parse_flowchart("graph; N$label:::hot; classDef hot color:#abc")?
+        for padding in [0u64, MAX_FLOW_PADDING] {
+            let grid = chart.render(.{ width: MAX_WIDTH, padding })?.grid
+            let text = grid.to_text(.Plain)
+            assert text.split("界é").len() == 33 && !text.contains(" \n")
+            assert grid.height() >= 34 + 2 * padding && grid.width() >= 5 + 2 * padding
+            assert grid.to_text(.Truecolour).contains("\x1b[38;2;170;187;204m界é\x1b[0m")
+        }
+    }
+    let word = std.text.repeat("x", 1020)
+    let four = "A[$word]-->B[$word]-->C[$word]-->D[$word]"
+    assert render_flowchart("graph LR; $four", .{ padding: 0, width: MAX_WIDTH })?.grid.width() <= MAX_WIDTH
+    let wide = four.replace("[", "(((").replace("]", ")))")
+    assert (try render_flowchart("graph LR; $wide", .{ padding: 0 })) is .Err(e) && e.kind == .Limit
+}
+
+test "flowchart compound shapes keep feedback, grouped links and labels clear of frames" {
+    let src = "graph LR; subgraph Work; A[/One/] & B[\\Two\\] -->|read| C[[Run]]; end;"
+    src.push(" C-->D{{OK}}; D-->|yes|E[(Save)]; D-.->|no|C; E-->F(((End))); F-->|loop|F")
+    let chart = parse_flowchart(src)?
+    for ascii in [false, true] {
+        let opts = FlowOptions { padding: 0, width: 25, ascii }
+        let art = chart.render(opts)?
+        assert art.warnings[0] == (DiagramWarning.Width { actual: art.grid.width(), target: 25 })
+        let text = art.grid.to_text(.Plain)
+        assert text == chart.render(opts)?.grid.to_text(.Plain)
+        for word in ["Work", "One", "Two", "Run", "OK", "Save", "End", "read", "yes", "no", "loop"] {
+            assert text.contains(word)
+        }
+        assert !text.contains(" \n") && !text.contains("?")
+        if ascii { for i in 0..text.len() { assert text.byte(i) < 128 } }
+    }
+}

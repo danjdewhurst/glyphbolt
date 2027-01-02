@@ -29,7 +29,7 @@ pub struct DiagramError { pub line: u64, pub kind: DiagramProblem }
 pub fn DiagramError.message(error: DiagramError) -> str {
     match error.kind {
         .Header => "Start with graph, flowchart, sequenceDiagram or erDiagram.",
-        .Frontmatter => "Use a single-line title and matching frontmatter delimiters.",
+        .Frontmatter => "Check the title, its indentation and the matching --- delimiters.",
         .Unsupported => "Use the renderer for the declared diagram type.",
         .Control => "Control characters are not allowed in diagrams.",
         .Direction => "Use LR, RL, TD, TB or BT for the flowchart direction.",
@@ -76,62 +76,27 @@ priv fn diagram_check(text: str, line: u64) fails { DiagramError } {
     script_check(text, true, false) ?? fail diagram_error(line, .Control)
 }
 
+priv fn diagram_grapheme_end(text: str, start: u64, line: u64) -> u64 fails { DiagramError } {
+    let end = std.text.next_grapheme(text, start)
+    if end - start > MAX_MARK_BYTES { fail diagram_error(line, .Limit) }
+    end
+}
+
 priv fn diagram_columns(text: str, line: u64) -> u64 fails { DiagramError } {
     let i = 0u64
     let columns = 0u64
     while i < text.len() {
-        let j = std.text.next_grapheme(text, i)
-        if j - i > MAX_MARK_BYTES { fail diagram_error(line, .Limit) }
+        let j = diagram_grapheme_end(text, i, line)?
         columns += std.text.grapheme_width(text[i..j])
         i = j
     }
     columns
 }
 
-// Read only the top-level title scalar. Configuration and nested YAML fields
-// have no effect on the renderer and cannot access files or remote resources.
-priv fn diagram_title(raw: view str, line: u64) -> str fails { DiagramError } {
-    let invalid = diagram_error(line, .Frontmatter)
-    let s = std.text.trim_view(raw)
-    if s.is_empty() || s.starts_with("#") { return "" }
-    if s.starts_with("|") || s.starts_with(">") { fail invalid }
-    let quote = s.byte(0)
-    if quote is '"' | '\'' {
-        let i = 1u64
-        while i < s.len() {
-            if quote == '"' && s.byte(i) == '\\' {
-                i += 2
-                continue
-            }
-            if s.byte(i) == quote {
-                if quote == '\'' && i + 1 < s.len() && s.byte(i + 1) == quote {
-                    i += 2
-                    continue
-                }
-                let rest = std.text.trim_view(s[i + 1..])
-                if !rest.is_empty() && !rest.starts_with("#") { fail invalid }
-                if quote == '\'' { return s[1..i].clone().replace("''", "'") }
-                let json = std.json.Pull.with_surrogates(s[..i + 1], .Reject)
-                let value = json.read_str() ?? fail invalid
-                script_check(value, false, false) ?? fail diagram_error(line, .Control)
-                return move value
-            }
-            i += 1
-        }
-        fail invalid
-    }
-    for i in 1..s.len() {
-        if s.byte(i) == '#' && (s.byte(i - 1) is ' ' | '\t') { return std.text.trim_end_view(s[..i]).to_owned() }
-    }
-    s.to_owned()
-}
-
 priv fn diagram_header(src: str) -> DiagramHeader fails { DiagramError } {
     if src.len() > MAX_INPUT { fail diagram_error(1, .Limit) }
     let pos = if src.starts_with("\u{feff}") { 3u64 } else { 0u64 }
     let line = 0u64
-    let front = 0u64
-    let indent = ""
     let title = ""
     let closed = false
     while pos < src.len() {
@@ -142,22 +107,10 @@ priv fn diagram_header(src: str) -> DiagramHeader fails { DiagramError } {
         diagram_check(raw, line)?
         let text = std.text.trim_view(raw)
         if text.is_empty() { continue }
-        if front != 0 {
-            if !raw.starts_with(indent) { continue }
-            let field = raw[indent.len()..].trim_end()
-            if field == "---" {
-                closed = true
-                front = 0
-            } else if field.starts_with("title:") && (field.len() == 6 || (field.byte(6) is ' ' | '\t')) {
-                title = diagram_title(field[6..], line)?.replace("\t", " ")
-                if title.len() > MAX_DIAGRAM_LABEL { fail diagram_error(line, .Limit) }
-                if !title.is_empty() && diagram_columns(title, line)? == 0 { fail diagram_error(line, .Frontmatter) }
-            }
-            continue
-        }
         if !closed && text == "---" {
-            front = line
-            indent = raw[..raw.len() - std.text.trim_start_view(raw).len()].clone()
+            let indent = raw[..raw.len() - std.text.trim_start_view(raw).len()]
+            title = diagram_frontmatter(src, mut pos, mut line, indent)?
+            closed = true
             continue
         }
         if text.starts_with("%%") { continue }
@@ -179,7 +132,6 @@ priv fn diagram_header(src: str) -> DiagramHeader fails { DiagramError } {
             first_line: if inline { line } else { line + 1 }
         }
     }
-    if front != 0 { fail diagram_error(front, .Frontmatter) }
     fail diagram_error(std.num.max(1, line), .Header)
 }
 

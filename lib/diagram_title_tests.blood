@@ -1,0 +1,117 @@
+namespace glyphbolt
+
+test "diagram title blocks preserve literal text and skip other metadata across all families" {
+    let src = "\u{feff}%% note\r\n  ---\r\n  config:\r\n    title: ignored\r\n  title: |2- # comment\r\n"
+    src.push("    名 #1; %% ok\r\n    ---\r\n    title: X\\n<br>\r\n      more\r\n")
+    src.push("  notes: |\r\n    title: hidden\r\n  ---\r\n")
+    let title = "名 #1; %% ok\n---\ntitle: X\\n<br>\n  more"
+    assert detect_diagram("${src}graph LR")? == .Flowchart
+    assert parse_diagram("${src}flowchart LR; A-->B")? is .Flowchart(c) && c.title() == title
+    assert parse_diagram("${src}sequenceDiagram; A->>B: test")? is .Sequence(c) && c.title() == title
+    assert parse_diagram("${src}erDiagram; A")? is .EntityRelationship(c) && c.title() == title
+    let hidden = "config:\n  title: |\n    hidden\nnotes: >\n  title: hidden\n  ---"
+    assert parse_flowchart("---\n$hidden\n---\ngraph; A")?.title().is_empty()
+    for config in ["Once\n  'twas", "words\n  [more", "!!str &a words\n  {more",
+                   "\n  Once\n  'twas", "\n    Once\n  [more", "&a\n  Once\n  {more",
+                   "\n  nested: # note\n    Once\n    \"more", "\n  &a Once\n  'twas",
+                   "\n  &a key: {\ntitle: hidden\n  }", "\n  &a key: x\n  next: [\ntitle: hidden\n  ]",
+                   "\n  notes: Once\n    \"more", "  # note\n  nested: [\ntitle: hidden\n  ]",
+                   "&a # comment\n  tags: {\ntitle: hidden\n  }",
+                   "{\ntitle: hidden\n}", "[\"}\", { # ]\ntitle: hidden\n}]",
+                   "'don''t\ntitle: hidden\n'", "\"a\\\"b\ntitle: hidden\n\"",
+                   "&hold !!map {\ntitle: hidden\n}", "!tag \"note\ntitle: hidden\n\"",
+                   "\n  nested: {\ntitle: hidden\n  }", "\n  - [\ntitle: hidden\n  ]",
+                   "\n  - {a: [],\ntitle: hidden\n  }", "\n  'x: y': {\ntitle: hidden\n  }",
+                   "\n  \"x:y\": {\ntitle: hidden\n  }",
+                   "\n  - literal: |-\n      [\n    other: {\ntitle: hidden\n    }",
+                   "|-\n  literal: [\n  title: hidden", ">-\n  literal: \"\n  title: hidden"] {
+        let head = "---\nconfig: $config"
+        assert parse_flowchart("$head\n---\ngraph; A")?.title().is_empty()
+        assert parse_sequence("$head\ntitle: visible\n---\nsequenceDiagram; actor A")?.title() == "visible"
+    }
+}
+
+test "diagram folded titles preserve paragraphs and more-indented runs with YAML chomping" {
+    let src = "\n  one\n  two\n\n  three\n    list\n    detail\n  four\n\n\n  five\n\n"
+    let folded = "\none two\nthree\n  list\n  detail\nfour\n\nfive"
+    let literal = "\none\ntwo\n\nthree\n  list\n  detail\nfour\n\n\nfive"
+    for (kind, value) in [(">", folded), ("|", literal)] {
+        for (suffix, tail) in [("", "\n"), ("-2", ""), ("2+", "\n\n")] {
+            let chart = parse_sequence("---\ntitle: $kind$suffix # note\n${src}config: {}\n---\nsequenceDiagram; actor P")?
+            assert chart.title() == "$value$tail"
+        }
+    }
+    assert parse_flowchart("---\ntitle: |\n---\ngraph; A")?.title().is_empty()
+    assert parse_flowchart("---\ntitle: >-\n\n\n---\ngraph; A")?.title().is_empty()
+    assert parse_flowchart("---\ntitle: |+\n\n---\ngraph; A")?.title() == "\n"
+    assert parse_flowchart("---\ntitle: |+\n    \n  # outside\n---\ngraph; A")?.title() == "\n"
+    assert parse_flowchart("---\n\"title\" : >-\n  A\tB\n  #1\n---\ngraph; A")?.title() == "A B #1"
+    let blank = "    ---\n    title: |2-\n      A\n   \n      B\n      \t\n      C\n    ---\ngraph; A"
+    assert parse_flowchart(blank)?.title() == "A\n\nB\n \nC"
+}
+
+test "diagram title rows align by display width and leave room for rulers and a separator" {
+    let src = "---\ntitle: |+\n  界界界\n  é\n\n---\ngraph; A"
+    let chart = parse_flowchart(src)?
+    let exact = chart.render(.{ padding: 0, coordinates: true, width: 6 })?
+    assert exact.grid.width() == 6 && exact.grid.height() == 8 && exact.warnings.is_empty()
+    assert exact.grid.to_text(.Plain) == "界界界\n  é\n\n\n  012\n0 ┌─┐\n1 │A│\n2 └─┘\n"
+    let narrow = chart.render(.{ padding: 0, coordinates: true, width: 5, ascii: true })?
+    assert narrow.warnings[0] == (DiagramWarning.Width { actual: 6, target: 5 })
+    assert narrow.grid.to_text(.Plain) == "??????\n  ?\n\n\n  012\n0 +-+\n1 |A|\n2 +-+\n"
+    let prefix = "---\ntitle: >\n  A\n  B\n\n  C\n---\n"
+    let sequence = render_sequence("${prefix}sequenceDiagram; participant P", .{ padding: 0 })?
+    let entity = render_entity_diagram("${prefix}erDiagram; P", .{ padding: 0 })?
+    assert sequence.grid.to_text(.Plain).starts_with("A B\n C\n\n┌─┐")
+    assert entity.grid.to_text(.Plain).starts_with("A B\n C\n\n┌─┐")
+    for src in ["sequenceDiagram; participant A", "erDiagram; A"] {
+        let output = match parse_diagram("---\ntitle: |-\n  Short\n  界面界面\n---\n$src")? {
+            .Sequence(c) => c.render(.{ padding: 0, width: 7 })?,
+            .EntityRelationship(c) => c.render(.{ padding: 0, width: 7 })?,
+            .Flowchart(_) => return std.test.fail_msg("Unexpected flowchart."),
+        }
+        assert output.warnings[0] == (DiagramWarning.Width { actual: 8, target: 7 })
+        assert output.grid.to_text(.Plain).starts_with(" Short\n界面界面\n\n")
+    }
+}
+
+test "diagram title syntax and controls report the physical line and never swallow body errors" {
+    for bad in ["|0", ">10", "|+-", "| 2", "|#bad", "> bad", "[a, b]", "*alias", "!!str abc"] {
+        assert (try detect_diagram("---\ntitle: $bad\n---\ngraph")) is .Err(e) && e.kind == .Frontmatter && e.line == 2
+    }
+    let cases: Vec<(str, u64, DiagramProblem)> = [
+        ("title: |\nno indent", 3, .Frontmatter), ("title: >2\n X", 3, .Frontmatter),
+        ("title: |\n  A\n B", 4, .Frontmatter), ("title: |\n\tA", 3, .Frontmatter),
+        ("title: |\n  A\n # outside\n  B", 5, .Frontmatter),
+        ("title:\n  - hidden", 3, .Frontmatter), ("title:\n- hidden", 3, .Frontmatter),
+        ("title:\n  nested: text", 3, .Frontmatter), ("title: A\n  B", 3, .Frontmatter),
+        ("title: >\n    \n  X", 4, .Frontmatter), ("title: |\n  A\ntitle: B", 4, .Frontmatter),
+        ("title: |\n  \u{301}", 3, .Frontmatter), ("title: |\n  A\n  \x1b[2J", 4, .Control),
+        ("config:\n  title: \u{202e}", 3, .Control), ("notes: |\n  \x00", 3, .Control),
+        ("title: \"\\u009b\"", 2, .Control), ("title: \"\\n\"", 2, .Control),
+    ]
+    for (fields, line, kind) in cases {
+        assert (try parse_diagram("---\n$fields\n---\ngraph; A")) is .Err(e) && e.line == line && e.kind == kind
+    }
+    assert (try detect_diagram("---\ntitle: |\n  No end")) is .Err(e) && e.kind == .Frontmatter && e.line == 1
+    let bad = "---\ntitle: >\n  one\n  two\n\n  three\n---\ngraph; A-->B\nA -->"
+    assert (try parse_flowchart(bad)) is .Err(e) && e.line == 9 && e.kind == .Edge
+}
+
+test "diagram title bounds include decoded bytes, graphemes, retained blank lines and folded separators" {
+    let full = std.text.repeat("x", MAX_DIAGRAM_LABEL)
+    let accepted = parse_entity_diagram("---\ntitle: |-\n  $full\n---\nerDiagram; X")?
+    assert accepted.title() == full
+    let rows = std.text.repeat("  X\n", 32)
+    assert parse_flowchart("---\ntitle: |\n${rows}---\ngraph; A")?.render(.{ padding: 0 })?.grid.height() == 36
+    let marks = std.text.repeat("\u{301}", 128)
+    let prefix = std.text.repeat("\u{600}", 128)
+    for body in ["X\n  ${marks}A", "X$prefix\n  A"] {
+        let src = "---\ntitle: >-\n  $body\n  B\n---\nerDiagram; X"
+        assert (try detect_diagram(src)) is .Err(e) && e.kind == .Limit && e.line == 4
+    }
+    let blanks = std.text.repeat("\n", 4096)
+    for fields in ["|\n  $full\n", ">-\n  $full\n  Y\n", "|-\n  X$marks\n", "|\n${rows}  X\n", "|+\n$blanks"] {
+        assert (try detect_diagram("---\ntitle: $fields---\nerDiagram")) is .Err(e) && e.kind == .Limit
+    }
+}

@@ -27,8 +27,17 @@ priv fn diagram_view(bounds: DiagramBox, caption: str, coordinates: bool, line: 
     let x = bounds.width - 1
     let gutter = diagram_gutter(bounds.height, coordinates)
     let ruler = if coordinates { "$x".len() } else { 0u64 }
-    let title = if caption.is_empty() { 0u64 } else { 2u64 }
-    let width = std.num.max(bounds.width + gutter, std.text.str_width(caption))
+    // A final line break terminates the last row. Only additional breaks
+    // add blank title rows. Keep one clear row above the body or rulers.
+    let title = if caption.is_empty() { 0u64 } else { 1u64 }
+    let width = bounds.width + gutter
+    let pos = 0u64
+    while pos < caption.len() {
+        let start = pos
+        let end = std.bytes.next_line(caption, mut pos)
+        width = std.num.max(width, std.text.str_width(caption[start..end]))
+        title += 1
+    }
     let height = bounds.height + title + ruler
     if width > MAX_WIDTH || height > MAX_HEIGHT || width * height > MAX_CELLS {
         fail diagram_error(line, .Limit)
@@ -61,9 +70,15 @@ priv fn diagram_rulers(mut c: Canvas, view: DiagramView) fails { CanvasError } {
 priv fn diagram_canvas(view: DiagramView, caption: str) -> Canvas fails { CanvasError } {
     let c = Canvas.new()
     c.grow(Rect { x: 0, y: 0, width: view.width, height: view.height })?
-    if !caption.is_empty() {
-        let x = (view.width - std.text.str_width(caption)) / 2
-        c.write(Point { x: x.to_i64(), y: 0 }, .E, caption, .{})?
+    let pos = 0u64
+    let y = 0i64
+    while pos < caption.len() {
+        let start = pos
+        let end = std.bytes.next_line(caption, mut pos)
+        let row = caption[start..end]
+        let x = (view.width - std.text.str_width(row)) / 2
+        c.write(Point { x: x.to_i64(), y }, .E, row, .{})?
+        y += 1
     }
     if view.ruler != 0 { diagram_rulers(mut c, view)? }
     c

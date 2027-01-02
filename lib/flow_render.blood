@@ -48,6 +48,51 @@ priv fn flow_point(view: DiagramView, x: u64, y: u64) -> Point {
     Point { x: (x - view.bounds.x + view.left).to_i64(), y: (y - view.bounds.y + view.top).to_i64() }
 }
 
+priv fn flow_side_ink(side: FlowSide, west: bool, top: bool, bottom: bool, ascii: bool) -> str {
+    match side {
+        .Rising => if ascii { "/" } else { "╱" },
+        .Falling => if ascii { "\\" } else { "╲" },
+        .LeftPoint => if ascii { "<" } else { "⟨" },
+        .RightPoint => if ascii { ">" } else { "⟩" },
+        .Round => {
+            if top { return if ascii { "." } else if west { "╭" } else { "╮" } }
+            if bottom { return if ascii { "'" } else if west { "╰" } else { "╯" } }
+            if west { "(" } else { ")" }
+        },
+        .Straight => {
+            if ascii { return if top || bottom { "+" } else { "|" } }
+            if top { return if west { "┌" } else { "┐" } }
+            if bottom { return if west { "└" } else { "┘" } }
+            "│"
+        },
+    }
+}
+
+priv fn flow_draw_outline(mut c: Canvas, view: DiagramView, shape: FlowShape, box: DiagramBox, ascii: bool)
+    fails { CanvasError } {
+    for y in 0..box.height {
+        let row = flow_outline(shape, box, y)
+        let left = flow_point(view, box.x + row.left, box.y + y)
+        let right = flow_point(view, box.x + row.right, box.y + y)
+        let top = y == 0
+        let bottom = y + 1 == box.height
+        let lip = shape == .Cylinder && y == 1
+        if top || bottom || lip {
+            let bar = if !ascii { "─" } else if lip { "_" } else { "-" }
+            c.line(left, right, bar, .{})?
+        }
+        c.write(left, .E, flow_side_ink(row.west, true, top, bottom, ascii), .{})?
+        c.write(right, .E, flow_side_ink(row.east, false, top, bottom, ascii), .{})?
+        if shape == .Subroutine {
+            let bar = if top { "┬" } else if bottom { "┴" } else { "│" }
+            if ascii { bar = if top || bottom { "+" } else { "|" } }
+            for x in [box.x + 1, box.x + box.width - 2] {
+                c.write(flow_point(view, x, box.y + y), .E, bar, .{})?
+            }
+        }
+    }
+}
+
 priv fn flow_draw_item(mut c: Canvas, view: DiagramView, item: FlowItem, box: DiagramBox, ascii: bool)
     fails { CanvasError } {
     let p = flow_point(view, box.x, box.y)
@@ -61,10 +106,16 @@ priv fn flow_draw_item(mut c: Canvas, view: DiagramView, item: FlowItem, box: Di
         c.line(s, q, h, .{})?
         c.line(p, s, v, .{})?
         c.line(r, q, v, .{})?
-    } else {
+    } else if item.shape is .Box | .Round | .Decision {
         c.rect(Rect { x: p.x, y: p.y, width: box.width, height: box.height }, "", .{})?
+    } else {
+        flow_draw_outline(mut c, view, item.shape, box, ascii)?
+        if item.shape == .DoubleCircle {
+            let inner = DiagramBox { x: box.x + 1, y: box.y + 1, width: box.width - 2, height: box.height - 2 }
+            flow_draw_outline(mut c, view, .Circle, inner, ascii)?
+        }
     }
-    if item.shape != .Box {
+    if item.shape is .Group | .Round | .Decision {
         let corners = match item.shape {
             .Group => if ascii { ["+", "+", "+", "+"] } else { ["╔", "╗", "╚", "╝"] },
             .Decision => if ascii { ["/", "\\", "\\", "/"] } else { ["╱", "╲", "╲", "╱"] },
@@ -79,10 +130,13 @@ priv fn flow_draw_item(mut c: Canvas, view: DiagramView, item: FlowItem, box: Di
         c.write(at, .E, " $title ", .{})?
         return
     }
-    let first = box.y + (box.height - item.label.lines.len()) / 2
+    // Centre in the usable space below the cylinder lip or past the notch.
+    let lip = if item.shape == .Cylinder { 1u64 } else { 0u64 }
+    let notch = if item.shape == .Flag { (box.height - 1) / 2 } else { 0u64 }
+    let first = box.y + (box.height + lip - item.label.lines.len()) / 2
     for k in 0..item.label.lines.len() {
         let line = item.label.lines[k]
-        let x = box.x + (box.width - std.text.str_width(line)) / 2
+        let x = box.x + (box.width + notch - std.text.str_width(line)) / 2
         c.write(flow_point(view, x, first + k), .E, line, Style { fg: item.colour })?
     }
 }
@@ -129,7 +183,9 @@ priv fn flow_paint(chart: Flowchart, scene: FlowScene, opts: FlowOptions) -> Gri
     let w = scene.board.width
     for i in 0..scene.board.cells.len() {
         let pixel = scene.board.cells[i]
-        if pixel.arms != 0 && pixel.wall != .Solid {
+        // A straight border can take a tee. Keep a curved or diagonal
+        // endpoint intact and let the adjacent line touch its outer edge.
+        if pixel.arms != 0 && !(pixel.wall is .Solid | .Contour) {
             c.write(flow_point(view, i % w, i / w), .E, flow_ink(pixel, opts.ascii), .{})?
         }
     }

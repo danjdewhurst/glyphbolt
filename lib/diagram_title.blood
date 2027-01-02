@@ -1,0 +1,277 @@
+namespace glyphbolt
+
+// The same quoting rules protect colons in keys and comments in values.
+priv fn diagram_quote_end(s: view str) -> Option<u64> {
+    let quote = s.byte(0)
+    let i = 1u64
+    while i < s.len() {
+        if quote == '"' && s.byte(i) == '\\' {
+            i += 2
+        } else if s.byte(i) == quote {
+            if quote == '\'' && i + 1 < s.len() && s.byte(i + 1) == quote {
+                i += 2
+            } else { return .Some(i) }
+        } else { i += 1 }
+    }
+    .None
+}
+
+priv fn diagram_title(s: view str, line: u64) -> str fails { DiagramError } {
+    let invalid = diagram_error(line, .Frontmatter)
+    if s.is_empty() || s.starts_with("#") { return "" }
+    if s.byte(0) is '[' | '{' | '&' | '*' | '!' { fail invalid }
+    if s.byte(0) is '"' | '\'' {
+        let i = diagram_quote_end(s) ?? fail invalid
+        let rest = std.text.trim_view(s[i + 1..])
+        if !rest.is_empty() && !rest.starts_with("#") { fail invalid }
+        if s.byte(0) == '\'' { return s[1..i].clone().replace("''", "'") }
+        let json = std.json.Pull.with_surrogates(s[..i + 1], .Reject)
+        let value = json.read_str() ?? fail invalid
+        script_check(value, false, false) ?? fail diagram_error(line, .Control)
+        return move value
+    }
+    for i in 1..s.len() {
+        if s.byte(i) == '#' && (s.byte(i - 1) is ' ' | '\t') { return std.text.trim_end_view(s[..i]).to_owned() }
+    }
+    s.to_owned()
+}
+
+// Only the two scalar modifiers are legal, once each, in either order.
+// Zero indentation means the first non-empty line sets the indentation.
+priv fn diagram_block_options(header: view str, line: u64) -> (u64, u8) fails { DiagramError } {
+    let at = 0u64
+    let token = script_word(header, mut at)
+    let invalid = diagram_error(line, .Frontmatter)
+    if at < header.len() && header.byte(at) != '#' { fail invalid }
+    let indent = 0u64
+    let chomp = 0u8
+    for i in 1..token.len() {
+        let b = token.byte(i)
+        if indent == 0 && b >= '1' && b <= '9' { indent = (b - '0').to_u64() }
+        else if chomp == 0 && (b is '+' | '-') { chomp = b }
+        else { fail invalid }
+    }
+    (indent, chomp)
+}
+
+// Consume only indented content. Delay blank lines until the next line
+// decides whether to fold, retain or strip them. Even a very long run of
+// empty input rows never allocates a string larger than the title limit.
+priv fn diagram_block_title(src: str, mut pos: u64, mut line: u64, base: view str, header: view str)
+    -> str fails { DiagramError } {
+    let (indent, chomp) = diagram_block_options(header, line)?
+    let folded = header.starts_with(">")
+    let title = ""
+    let empty = 0u64
+    let leading = 0u64
+    let breaks = 0u64
+    let previous_more = false
+    let last = 0u64
+    while pos < src.len() {
+        let next = pos
+        let end = std.bytes.next_line(src, mut next)
+        let raw = src[pos..end]
+        diagram_check(raw, line + 1)?
+        let prefix = if raw.starts_with(base) { base.len() } else { 0u64 }
+        let text = raw[prefix..]
+        let spaces = 0u64
+        while spaces < text.len() && text.byte(spaces) == ' ' { spaces += 1 }
+        if spaces == text.len() && (prefix < base.len() || indent == 0 || spaces <= indent) {
+            empty += 1
+            if prefix == base.len() { leading = std.num.max(leading, spaces) }
+            line += 1
+            pos = next
+            continue
+        }
+        if prefix != base.len() || spaces == 0 || spaces < indent || (indent == 0 && spaces < leading) {
+            if text[spaces..].starts_with("#") { break }
+            if spaces != 0 || text.starts_with("\t") ||
+                (std.text.trim_end_view(text) != "---" && !text.contains(":")) {
+                fail diagram_error(line + 1, .Frontmatter)
+            }
+            break
+        }
+        line += 1
+        pos = next
+        if indent == 0 { indent = spaces }
+        let row: view str = text[indent..]
+        let more = row.starts_with(" ") || row.starts_with("\t")
+        let join = folded && !previous_more && !more && !title.is_empty()
+        if !title.is_empty() && !join { empty += 1 }
+        let gap = if join && empty == 0 { 1u64 } else { empty }
+        breaks += empty
+        if breaks >= 32 || title.len() + gap + row.len() > MAX_DIAGRAM_LABEL {
+            fail diagram_error(line, .Limit)
+        }
+        let clean = row.to_owned().replace("\t", " ")
+        if empty != 0 {
+            title.push(std.text.repeat("\n", empty))
+            last = title.len()
+        } else if join { title.push(" ") }
+        title.push(clean)
+        // A folded space can join neighbouring combining characters.
+        // Recheck only the last grapheme and the newly appended text.
+        while last < title.len() {
+            let end = diagram_grapheme_end(title, last, line)?
+            if end == title.len() { break }
+            last = end
+        }
+        if std.text.str_width(clean) == 0 { fail diagram_error(line, .Frontmatter) }
+        empty = 0
+        previous_more = more
+    }
+    // Retain one final LF by default. Strip all with - or keep all with +.
+    let tail = if chomp == '+' { empty } else { 0u64 }
+    if chomp != '-' && !title.is_empty() { tail += 1 }
+    if breaks + tail > 32 || title.len() + tail > MAX_DIAGRAM_LABEL { fail diagram_error(line, .Limit) }
+    if tail > 0 { title.push(std.text.repeat("\n", tail)) }
+    title
+}
+
+// Quoted and flow-style metadata can continue at the left margin. Track
+// delimiters only, so a line such as "title: ..." inside a configuration
+// value cannot escape into the caption. Never expand tags or aliases.
+@derive(Copy)
+priv struct DiagramMetadata {
+    quote: u8 = 0
+    depth: u64 = 0
+    block: Option<u64> = .None
+    pending: Option<u64> = .None
+}
+
+// Ignore tags and anchors on metadata keys as well as values. An anchored
+// key can still introduce a multiline collection on its right.
+priv fn diagram_metadata_start(text: view str) -> u64 {
+    let i = 0u64
+    while i < text.len() && (text.byte(i) is '!' | '&') {
+        let _ = script_word(text, mut i)
+    }
+    i
+}
+
+priv fn diagram_skip_metadata(mut state: DiagramMetadata, text: view str, level: u64) {
+    let i = 0u64
+    if state.quote == 0 && state.depth == 0 {
+        i = diagram_metadata_start(text)
+        if i == text.len() || text.byte(i) == '#' {
+            state.pending = .Some(level)
+            return
+        }
+        // Both block and plain scalars can continue on indented lines.
+        // Quotes and brackets on those lines are ordinary text. A bare
+        // key or comment can still introduce a nested collection.
+        if !(text.byte(i) is '[' | '{' | '\'' | '"') {
+            state.block = .Some(level)
+            return
+        }
+    }
+    while i < text.len() {
+        let b = text.byte(i)
+        let next = i + 1
+        if state.quote != 0 {
+            if (state.quote == '"' && b == '\\') ||
+                (state.quote == '\'' && b == '\'' && next < text.len() && text.byte(next) == '\'') {
+                i += 2
+                continue
+            }
+            if b == state.quote { state.quote = 0 }
+        } else if b is '[' | '{' { state.depth += 1 }
+        else if b is ']' | '}' {
+            if state.depth == 0 { return }
+            state.depth -= 1
+        } else if i == 0 || (text.byte(i - 1) is ' ' | '\t' | '[' | '{' | ':' | ',') {
+            if b == '#' { return }
+            if b is '\'' | '"' { state.quote = b }
+        }
+        if state.quote == 0 && state.depth == 0 { return }
+        i = next
+    }
+}
+
+// Only a colon followed by whitespace or end of line starts a value.
+// A quoted key may contain colons, and a collection can span whole lines.
+priv fn diagram_key_end(entry: view str) -> Option<u64> {
+    let at = diagram_metadata_start(entry)
+    if at == entry.len() || (entry.byte(at) is '[' | '{' | '|' | '>' | '#') { return .None }
+    if entry.byte(at) is '"' | '\'' {
+        let end = diagram_quote_end(entry[at..]) ?? return .None
+        at += end + 1
+    }
+    while at < entry.len() {
+        if entry.byte(at) == ':' && (at + 1 == entry.len() || (entry.byte(at + 1) is ' ' | '\t')) {
+            return .Some(at)
+        }
+        at += 1
+    }
+    .None
+}
+
+// Read one root title. Validate raw lines, even those we skip.
+priv fn diagram_frontmatter(src: str, mut pos: u64, mut line: u64, indent: view str)
+    -> str fails { DiagramError } {
+    let start = line
+    let title = ""
+    let found = false
+    let after_title = false
+    let metadata = DiagramMetadata {}
+    while pos < src.len() {
+        let first = pos
+        let end = std.bytes.next_line(src, mut pos)
+        line += 1
+        let raw = src[first..end]
+        diagram_check(raw, line)?
+        if !raw.starts_with(indent) { continue }
+        let field = std.text.trim_end_view(raw[indent.len()..])
+        if field == "---" { return move title }
+        if metadata.depth != 0 || metadata.quote != 0 {
+            diagram_skip_metadata(mut metadata, field, 0)
+            continue
+        }
+        let trimmed = std.text.trim_start_view(field)
+        let level = field.len() - trimmed.len()
+        if trimmed.is_empty() || trimmed.starts_with("#") { continue }
+        if metadata.block is .Some(parent) && level > parent { continue }
+        metadata.block = .None
+        let pending = metadata.pending
+        metadata.pending = .None
+        let skip = 0u64
+        while skip < trimmed.len() && trimmed.byte(skip) == '-' &&
+                (skip + 1 == trimmed.len() || (trimmed.byte(skip + 1) is ' ' | '\t')) {
+            let _ = script_word(trimmed, mut skip)
+        }
+        // The scalar reader consumes the entire title. An indented
+        // continuation or list item here would silently lose content.
+        if after_title && level + skip != 0 { fail diagram_error(line, .Frontmatter) }
+        after_title = false
+        let entry = trimmed[skip..]
+        let colon = diagram_key_end(entry) ?? {
+            // A plain scalar can begin below its key. Continuation lines
+            // need only be deeper than the key, even if the first line is
+            // indented further. A list item starts a new value of its own.
+            let owner = level
+            if skip == 0 && pending is .Some(parent) && level > parent &&
+                    !(entry is "?" | ":") && !entry.starts_with("? ") && !entry.starts_with(": ") {
+                owner = parent
+            }
+            diagram_skip_metadata(mut metadata, entry, owner)
+            continue
+        }
+        let key = std.text.trim_end_view(entry[..colon])
+        let value = std.text.trim_start_view(entry[colon + 1..])
+        if level + skip != 0 || (key != "title" && key != "'title'" && key != "\"title\"") {
+            diagram_skip_metadata(mut metadata, value, level + skip)
+            continue
+        }
+        if found { fail diagram_error(line, .Frontmatter) }
+        found = true
+        after_title = true
+        if value.starts_with("|") || value.starts_with(">") {
+            title = diagram_block_title(src, mut pos, mut line, indent, value)?
+        } else {
+            title = diagram_title(value, line)?.replace("\t", " ")
+            if title.len() > MAX_DIAGRAM_LABEL { fail diagram_error(line, .Limit) }
+            if !title.is_empty() && diagram_columns(title, line)? == 0 { fail diagram_error(line, .Frontmatter) }
+        }
+    }
+    fail diagram_error(start, .Frontmatter)
+}

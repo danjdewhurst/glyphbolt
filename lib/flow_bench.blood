@@ -29,3 +29,39 @@ pub fn bench_flowchart(mut b: std.perf.Bencher) -> u64 {
     }
     total
 }
+
+/// Include a two-row title, six compound outlines and two labelled branches.
+pub fn bench_compound_flowchart(mut b: std.perf.Bencher) -> u64 {
+    let source = "---
+title: |-
+  Order processing
+  From cart to warehouse
+---
+flowchart LR
+    A[/Order/] --> B[[Validate]] --> C{{Paid?}}
+    C -->|yes| D[(Orders)] --> E([Ship])
+    C -->|no| F>Review]
+    classDef ready color:#27c187
+    class E ready
+"
+    let total = 0u64
+    while b.step() {
+        let output = render_flowchart(source, .{ padding: 0 }) ?? return 0
+        total += output.grid.to_text(.Plain).len().black_box()
+    }
+    total
+}
+
+/// A box starting with an escaped quote shares its prefix with a slant.
+/// Reuse one ID to isolate lookahead cost from layout and routing.
+pub fn bench_flowchart_escaped_quotes(mut b: std.perf.Bencher) -> u64 {
+    let row = std.text.repeat("A[\\\"x];", 2047)
+    let rows = std.text.repeat("$row\n", 4)
+    let source = "graph LR\n${rows}A[Done]"
+    let total = 0u64
+    while b.step() {
+        let chart = parse_flowchart(source) ?? return 0
+        total += chart.node_count().black_box()
+    }
+    total
+}

@@ -79,6 +79,8 @@ Use `centre_x` and `centre_y` to centre within a tile. Set `margin_x` and `margi
 
 Call [`detect_diagram(source)?`](../lib/diagram.blood) to identify a graph or flowchart, sequence diagram or entity relationship header. Detection stops at the header. Use `glyphbolt.parse_diagram(source)?` to validate the body and get `.Flowchart(chart)`, `.Sequence(chart)` or `.EntityRelationship(chart)`. For a known family, parse once to reuse the [diagram](diagrams.md). For a single render use `glyphbolt.render_flowchart(source, options)?`, `glyphbolt.render_sequence(source, options)?` or `glyphbolt.render_entity_diagram(source, options)?`.
 
+Each chart's `title()` returns a borrowed string with the decoded [frontmatter title](diagrams.md#diagram-titles), or an empty string if absent. Literal and folded blocks use LF between rows. The final LF follows the block's `+` or `-` setting. For example, `title: >-` followed by the indented lines `Build` and `report` gives `"Build report"`. Detection and parsing both check the title limits.
+
 ```blood
 let source = "graph LR; A-->B"
 let chart = glyphbolt.parse_flowchart(source)?
@@ -101,6 +103,8 @@ assert pair.grid.width() == 19 && pair.warnings.is_empty()
 ```
 
 [`FlowOptions`](../lib/flowchart.blood), [`SequenceOptions`](../lib/sequence.blood) and [`EntityOptions`](../lib/entity.blood) use display cells. Read `DiagramOutput.grid` and check `warnings` for `.Width { actual, target }` if the result must fit. Catch `DiagramError` for a one-based source `line`, a typed `kind` and a safe `message()`. The library never writes diagnostics.
+
+`parse_flowchart` retains [compound node shapes](diagrams.md#compound-node-shapes) when you reuse a node ID. Each `render` call sizes the outlines for the requested padding and routes the edges to their visible sides. For example, `glyphbolt.render_flowchart("graph LR; A[[Go]]-->B[(DB)]", .{ padding: 0, width: 13 })?` produces a 13-column compact diagram in either encoding.
 
 ## Exporting a grid
 

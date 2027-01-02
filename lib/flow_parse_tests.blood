@@ -16,7 +16,7 @@ test "flowchart statements preserve quoted punctuation and parse displayed label
     assert graph.direction() == .RL
     assert graph.node_count() == 3 && graph.edge_count() == 2
     assert graph.items[1].label.lines[0] == "R&D; %% [x] --> ?"
-    assert graph.items[2].shape == .Round && graph.items[3].shape == .Decision
+    assert graph.items[2].shape == .Circle && graph.items[3].shape == .Decision
     assert graph.edges[0].label == "a|b"
     let labels = parse_flowchart("graph TD\nA --> B; A[\"界<br>é\\nhello<BR />X\"]\nB[(Store)] --> A")?
     assert labels.items[1].label.lines.len() == 4
@@ -107,4 +107,39 @@ test "flowchart comments, title graphemes and quoted delimiters cannot bypass li
     assert (try parse_flowchart("graph; A[\"x\" \"y\"]")) is .Err(e) && e.kind == .Label
     let valid = parse_flowchart("---\ntitle: X\tY\n---\ngraph; A[\"Use \\\"x\\\"; %% ok\"]")?
     assert valid.title() == "X Y" && valid.items[1].label.lines[0] == "Use \"x\"; %% ok"
+}
+
+test "flowchart compound delimiters choose distinct shapes without changing quoted text" {
+    let cases: Vec<(str, FlowShape)> = [
+        ("[(x)]", .Cylinder), ("[[x]]", .Subroutine), ("([x])", .Stadium),
+        ("((x))", .Circle), ("(((x)))", .DoubleCircle), ("{{x}}", .Hexagon), (">x]", .Flag),
+        ("[/x/]", .SlantRight), ("[\\x\\]", .SlantLeft),
+        ("[/x\\]", .Trapezoid), ("[\\x/]", .InvertedTrapezoid),
+    ]
+    for (label, shape) in cases {
+        let chart = parse_flowchart("flowchart LR; A-->B; A$label:::hot; B-->A; classDef hot color:red")?
+        assert chart.items[1].shape == shape && chart.items[1].label.lines[0] == "x"
+        assert chart.node_count() == 2 && chart.edge_count() == 2
+        let changed = parse_flowchart("graph; A$label; A[plain]")?
+        assert changed.items[1].shape == .Box && changed.items[1].label.lines[0] == "plain"
+    }
+    let graph = parse_flowchart("graph LR; A[/tmp]-->B[\"/path/\"]-->C[\\\"a]; %% b\"\\]-->D>\"flag; #\"]; E")?
+    assert graph.items[1].shape == .Box && graph.items[1].label.lines[0] == "/tmp"
+    assert graph.items[2].shape == .Box && graph.items[2].label.lines[0] == "/path/"
+    assert graph.items[3].shape == .SlantLeft && graph.items[3].label.lines[0] == "a]; %% b"
+    assert graph.items[4].shape == .Flag && graph.items[4].label.lines[0] == "flag; #"
+    assert graph.node_count() == 5
+    let plain = parse_flowchart("graph LR; A[\\\"quoted\\\"]-->B")?
+    assert plain.items[1].shape == .Box && plain.items[1].label.lines[0] == "\"quoted\""
+    for separator in ["; ", " --> ", " & "] {
+        let split = parse_flowchart("graph; A[\\\"open]${separator}B[\\\"slant\"\\] --> C")?
+        assert split.node_count() == 3
+        assert split.items[1].shape == .Box && split.items[1].label.lines[0] == "\"open"
+        assert split.items[2].shape == .SlantLeft && split.items[2].label.lines[0] == "slant"
+    }
+    let comparison = parse_flowchart("graph; A -- 5>2 --> B; subgraph A > B; C; end")?
+    assert comparison.edges[0].label == "5>2" && comparison.items[3].label.lines[0] == "A > B"
+    for bad in ["[(bad]", "[[bad]", "([bad]", "(((bad))", "{{bad}", ">bad", "[//]", "[/bad/"] {
+        assert (try parse_flowchart("graph\nA$bad")) is .Err(e) && e.line == 2 && e.kind == .Label
+    }
 }

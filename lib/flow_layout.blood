@@ -127,6 +127,13 @@ priv fn flow_container(chart: Flowchart, mut plan: FlowPlan, group: u64,
             }
         }
         if edge.arrow.stroke != .Solid { gap = std.num.max(gap, 2) }
+        // One row fits the arrowhead alone. If the ports do not line
+        // up, leave a row for the bend so the path stays between nodes.
+        if !horizontal && gap == 1 && edge.arrow.head != .Open {
+            let from = flow_vertical_offset(chart.items[arc.source].shape, plan.boxes[arc.source], dir == .BT)
+            let to = flow_vertical_offset(chart.items[arc.target].shape, plan.boxes[arc.target], dir == .TB)
+            if from != to { gap = 2 }
+        }
         if edge.arrow.both { gap += 1 }
         let k = std.num.min(a, b)
         layers[k].gap = std.num.max(layers[k].gap, gap)
@@ -180,15 +187,12 @@ priv fn flow_plan(chart: Flowchart, opts: FlowOptions) -> FlowPlan fails { Diagr
         axes: Vec.filled<FlowDirection>(chart.edges.len(), primary),
         spans: Vec.filled<u64>(chart.edges.len(), MAX_FLOW_NODES + 1)
     }
-    let borders = 2 + 2 * opts.padding
     for i in 1..count {
         let item = chart.items[i]
         if item.shape is .Group {
             axes[i] = item.direction ?? axes[item.parent]
         } else {
-            plan.boxes[i] = DiagramBox {
-                width: item.label.width + borders, height: item.label.lines.len() + borders
-            }
+            plan.boxes[i] = flow_node_size(item, opts.padding)
         }
     }
     for k in 0..count {

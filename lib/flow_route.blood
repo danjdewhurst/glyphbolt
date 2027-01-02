@@ -6,7 +6,7 @@ priv const MAX_FLOW_WORK: u64 = 2 * MAX_CELLS
 // Directions and edge arms use the same north/east/south/west order as the
 // canvas pen. A route crosses a frame only at right angles, never its title.
 @derive(Copy, Eq)
-priv enum FlowWall { Free, Solid, NodeH, NodeV, FrameH, FrameV }
+priv enum FlowWall { Free, Solid, NodeH, NodeV, Contour, FrameH, FrameV }
 
 @derive(Copy)
 priv struct FlowPixel {
@@ -71,6 +71,9 @@ priv struct FlowPort {
     width: u64 = 0
 }
 
+@derive(Copy)
+priv struct FlowEndpoint { box: DiagramBox, shape: FlowShape }
+
 priv fn flow_obstacles(mut board: FlowBoard, item: FlowItem, box: DiagramBox) {
     let group = item.shape is .Group
     let title = (box.width - item.label.width) / 2
@@ -82,13 +85,18 @@ priv fn flow_obstacles(mut board: FlowBoard, item: FlowItem, box: DiagramBox) {
             board.cells[row + box.width - 1].wall = .FrameV
             continue
         }
-        for x in 0..box.width {
-            let vertical = x == 0 || x + 1 == box.width
+        let outline = flow_outline(item.shape, box, y)
+        for x in outline.left..outline.right + 1 {
+            let vertical = x == outline.left || x == outline.right
             board.cells[row + x].wall =
                 if horizontal && vertical { .Solid }
                 else if group && y == 0 && x + 1 >= title && x <= title + item.label.width { .Solid }
                 else if group { .FrameH }
+                else if item.shape == .Cylinder && y == 1 { .Solid }
+                else if horizontal && item.shape == .Subroutine && (x == 1 || x + 2 == box.width) { .Solid }
                 else if horizontal { .NodeH }
+                else if (x == outline.left && outline.west != .Straight) ||
+                        (x == outline.right && outline.east != .Straight) { .Contour }
                 else if vertical { .NodeV }
                 else { .Solid }
         }
@@ -159,25 +167,33 @@ priv fn flow_next(board: FlowBoard, i: u64, side: u8) -> u64 {
     }
 }
 
-priv fn flow_border(board: FlowBoard, box: DiagramBox, side: u8) -> u64 {
-    let x = box.x + match side { 1 => box.width - 1, 3 => 0, _ => box.width / 2 }
-    let y = box.y + match side { 0 => 0, 2 => box.height - 1, _ => box.height / 2 }
-    y * board.width + x
+priv fn flow_border(board: FlowBoard, node: FlowEndpoint, side: u8, shift: u64 = 0, plus: bool = false) -> u64 {
+    let box = node.box
+    let centre = if side % 2 == 0 { box.width / 2 } else { box.height / 2 }
+    let at = if plus { centre + shift } else { centre - shift }
+    if side % 2 == 0 {
+        let y = if side == 0 { box.y } else { box.y + box.height - 1 }
+        return y * board.width + box.x + at
+    }
+    let row = flow_outline(node.shape, box, at)
+    (box.y + at) * board.width + box.x + (if side == 1 { row.right } else { row.left })
 }
 
-priv fn flow_port(board: FlowBoard, index: u64, box: DiagramBox, other: DiagramBox, side: u8, arrow: FlowArrow,
+priv fn flow_port(board: FlowBoard, index: u64, node: FlowEndpoint, target: FlowEndpoint, side: u8, arrow: FlowArrow,
                   width: u64, bundle: u64 = 0) -> Option<FlowPort> {
-    let border = flow_border(board, box, side)
+    let box = node.box
+    let other = target.box
     let length = if side % 2 == 0 { box.width } else { box.height }
-    let unit = if side % 2 == 0 { 1u64 } else { board.width }
     // A grouped link may fan into a previously labelled port. Reuse its
     // exact approach instead of printing the same label over and over.
     if width != 0 {
-        let start = border - length / 2 * unit
         for k in bundle..index {
-            if board.ports[k] is .Some(old) && old.side == side && old.border > start &&
-                old.border < start + (length - 1) * unit && (old.border - start) % unit == 0 {
-                return .Some(old)
+            if board.ports[k] is .Some(old) && old.side == side {
+                let x = old.border % board.width
+                let y = old.border / board.width
+                if x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height {
+                    return .Some(old)
+                }
             }
         }
     }
@@ -191,7 +207,10 @@ priv fn flow_port(board: FlowBoard, index: u64, box: DiagramBox, other: DiagramB
         if shift >= length / 2 { break }
         let plus = (n % 2 == 1) == positive
         if plus && length / 2 + shift + 1 >= length { continue }
-        let pin = if plus { border + shift * unit } else { border - shift * unit }
+        let pin = flow_border(board, node, side, shift, plus)
+        let wall = board.cells[pin].wall
+        if side % 2 == 0 && wall != .NodeH { continue }
+        if side % 2 == 1 && !(wall is .NodeV | .Contour) { continue }
         let port = flow_stub(board, pin, side, arrow.head, width) ?? continue
         let ink = board.cells[if port.marker == MAX_CELLS { pin } else { port.marker }]
         if ink.owner == 0 { return .Some(port) }
@@ -453,8 +472,8 @@ priv fn flow_face(side: u8, choice: u8, from: DiagramBox, to: DiagramBox) -> u8 
 
 priv fn flow_route(mut board: FlowBoard, chart: Flowchart, plan: FlowPlan, index: u64) fails { DiagramError } {
     let edge = chart.edges[index]
-    let source = plan.boxes[edge.source]
-    let target = plan.boxes[edge.target]
+    let source = FlowEndpoint { box: plan.boxes[edge.source], shape: chart.items[edge.source].shape }
+    let target = FlowEndpoint { box: plan.boxes[edge.target], shape: chart.items[edge.target].shape }
     let side: u8 = match plan.axes[index] { .TB => 2, .BT => 0, .LR => 1, .RL => 3 }
     let incoming = side ^ 2
     // Feedback edges and loops use the outside lane. A loop enters a
@@ -480,8 +499,8 @@ priv fn flow_route(mut board: FlowBoard, chart: Flowchart, plan: FlowPlan, index
     let faces = [0u8, 1, 3, 2]
     for first in faces {
         for last in faces {
-            let from = flow_face(side, first, source, target)
-            let to = flow_face(incoming, last, target, source)
+            let from = flow_face(side, first, source.box, target.box)
+            let to = flow_face(incoming, last, target.box, source.box)
             if edge.source == edge.target && from == to { continue }
             let branch = label_source || label_target || grouped
             let local = chart.items[edge.source].parent == chart.items[edge.target].parent

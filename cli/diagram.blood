@@ -8,7 +8,12 @@ Render Mermaid locally. Pass one UTF-8 argument, pipe the source or use
 --input FILE. Use -- before a source starting with -. Start with graph or
 flowchart and an optional direction (default TD), sequenceDiagram or erDiagram.
 Separate statements with newlines or semicolons. Use %% for a comment.
-An optional --- frontmatter block can set a single-line title.
+Between --- lines, set title: Text, title: | for literal lines or title: >
+for folded text. Indent block content with spaces. Use up to 32 title rows
+and 1024 UTF-8 bytes. Other metadata cannot change rendering options.
+Flowchart shapes include A[(Store)], B[[Run]], C([Done]), D((Stop)),
+E(((End))), F{{Check}}, G>Note], H[/Input/], I[\\Output\\], J[/Sort\\]
+and K[\\Merge/]. Quote the label to keep literal slashes in a box.
 Use classDef for node label colours or box and rect for sequence frames.
 
   --direction DIR    Flowcharts only. Override with LR, RL, TD, TB or BT.
@@ -39,7 +44,9 @@ Exit: 0 success, width warning or closed pipe, 1 I/O error, 2 usage or diagram e
 
 Examples:
   gbolt diagram 'graph LR; Read -->|ok| Write' --padding 0
+  printf '%s\\n' --- 'title: |-' '  Build' '  Report' --- 'graph LR; A-->B' | gbolt diagram
   glyphbolt diagram --input examples/publish.mmd --width 80 --ascii
+  gbolt diagram --input examples/orders.mmd --width 80 --padding 0
   gbolt diagram 'sequenceDiagram; A->>+B: Request; B-->>-A: Reply'
   glyphbolt diagram --input examples/build.mmd --width 80 --colour rgb
   gbolt diagram 'erDiagram; AUTHOR ||--o{ BOOK : writes'
