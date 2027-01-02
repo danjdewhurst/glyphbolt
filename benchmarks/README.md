@@ -170,6 +170,12 @@ includes input, parsing, subgraph layout, labelled routing and file output.
 Run `blood bench -k bench_flowchart --samples 31` for the Unicode library
 render and plain encoding without process startup or file access.
 
+## Orders v1
+
+Run `glyphbolt diagram --input examples/orders.mmd --width 80 --padding 0 --ascii --no-colour`.
+Check [orders.txt](orders.txt) before comparing timings. CI records the first
+measurement without a percentage when the base lacks the source or fixture.
+
 Run `blood bench -k bench_compound_flowchart --samples 31` for the
 [order example](../examples/orders.mmd) with zero padding and an 80-column
 target. This measures a literal title, six compound nodes, two labelled

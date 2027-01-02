@@ -11,7 +11,10 @@ test "diagram title blocks preserve literal text and skip other metadata across 
     assert parse_diagram("${src}erDiagram; A")? is .EntityRelationship(c) && c.title() == title
     let hidden = "config:\n  title: |\n    hidden\nnotes: >\n  title: hidden\n  ---"
     assert parse_flowchart("---\n$hidden\n---\ngraph; A")?.title().is_empty()
-    for config in ["{\ntitle: hidden\n}", "[\"}\", { # ]\ntitle: hidden\n}]",
+    for config in ["Once\n  'twas", "words\n  [more", "!!str &a words\n  {more",
+                   "\n  notes: Once\n    \"more", "  # note\n  nested: [\ntitle: hidden\n  ]",
+                   "&a # comment\n  tags: {\ntitle: hidden\n  }",
+                   "{\ntitle: hidden\n}", "[\"}\", { # ]\ntitle: hidden\n}]",
                    "'don''t\ntitle: hidden\n'", "\"a\\\"b\ntitle: hidden\n\"",
                    "&hold !!map {\ntitle: hidden\n}", "!tag \"note\ntitle: hidden\n\"",
                    "\n  nested: {\ntitle: hidden\n  }", "\n  - [\ntitle: hidden\n  ]",

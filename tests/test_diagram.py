@@ -93,6 +93,11 @@ class DiagramCLI(unittest.TestCase):
             self.assertEqual((warning["code"], warning["actual"], warning["target"]),
                              ("diagram_width", 6, 5))
 
+    def test_plain_metadata_continuations_cannot_hide_a_later_title(self):
+        for continuation in ("'twas", '"midnight', "[chapter", "{notes"):
+            source = f"---\nnotes: Once\n  {continuation}\ntitle: Report\n---\ngraph; A"
+            self.assertEqual(self.render(data=source.encode()).splitlines()[0], b"Report")
+
     def test_invalid_title_blocks_and_ignored_controls_have_safe_diagnostics(self):
         for fields, line, kind in (
             ("title: >+9-\n  bad", 2, "frontmatter"), ("title: |2\n bad", 3, "frontmatter"),

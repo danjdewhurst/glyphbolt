@@ -141,12 +141,14 @@ priv struct DiagramMetadata {
 priv fn diagram_skip_metadata(mut state: DiagramMetadata, text: view str, level: u64) {
     let i = 0u64
     if state.quote == 0 && state.depth == 0 {
-        // A tag or anchor can precede a collection, quoted value or
-        // block. In an ignored block, brackets and quotes are literal.
+        // A tag or anchor can precede a collection, quoted value or scalar.
         while i < text.len() && (text.byte(i) is '!' | '&') {
             let _ = script_word(text, mut i)
         }
-        if i < text.len() && (text.byte(i) is '|' | '>') {
+        // Both block and plain scalars can continue on indented lines.
+        // Quotes and brackets on those lines are ordinary text. A bare
+        // key or comment can still introduce a nested collection.
+        if i < text.len() && !(text.byte(i) is '#' | '[' | '{' | '\'' | '"') {
             state.block = .Some(level)
             return
         }
