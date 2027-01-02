@@ -109,10 +109,16 @@ priv fn flow_slant_quote(input: str, start: u64) -> bool {
     false
 }
 
+priv fn flow_closer(b: u8) -> u8 {
+    match b { '[' => ']', '(' => ')', '{' => '}', '|' => '|', _ => 0 }
+}
+
 // Delimiters, comments and link operators in quoted labels are literal.
 priv fn flow_label_end(src: str, start: u64, close: str, mut quoted: bool,
                        inline_edge: bool = false) -> Option<u64> {
     let at = start
+    let closer = 0u8
+    let pending = false
     while at < src.len() {
         let b = src.byte(at)
         if b == '\\' && at + 1 < src.len() && (src.byte(at + 1) is '"' | '\\') {
@@ -120,11 +126,18 @@ priv fn flow_label_end(src: str, start: u64, close: str, mut quoted: bool,
             continue
         }
         if b == '"' { quoted = !quoted }
-        // Bare edge text ends at a statement or comment boundary. A later
-        // arrow in another statement must never close an unfinished edge.
-        if inline_edge && !quoted && (b == ';' || (b == '%' && src[at..].starts_with("%%")) ||
-                                     (b == '\\' && src[at..].starts_with("\\n"))) { return .None }
+        if inline_edge && !quoted {
+            // f(x; y) is valid. Only protect punctuation if this pair
+            // actually closes before the arrow. [0, 10) needs no pair.
+            if b == ';' || (b == '%' && src[at..].starts_with("%%")) ||
+               (b == '\\' && src[at..].starts_with("\\n")) {
+                if closer == 0 { return .None }
+                pending = true
+            } else if closer == 0 { closer = flow_closer(b) }
+            else if closer == b { closer = 0; pending = false }
+        }
         if !quoted && b == close.byte(0) && (close.len() == 1 || src[at..].starts_with(close)) {
+            if pending { return .None }
             return .Some(at)
         }
         at += 1
@@ -579,7 +592,7 @@ priv fn flow_statements(mut parser: FlowParser, src: str, mut rows: FlowLines) f
                 raw = src[..rows.end]
                 continue
             } else {
-                closer = match b { '[' => ']', '(' => ')', '{' => '}', '|' => '|', _ => 0 }
+                closer = flow_closer(b)
             }
         }
         at += 1

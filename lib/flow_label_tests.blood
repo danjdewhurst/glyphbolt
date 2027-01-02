@@ -97,13 +97,15 @@ test "escaped breaks inside a compound shape need its full closing delimiter" {
 
 test "flowchart edge text cannot open a node or borrow a later arrow" {
     for (begin, end) in [("--", "-->"), ("==", "==>"), ("-.", ".->")] {
-        for range in ["[0, 10)", "(a, b]", "{n", "v > 2"] {
+        for range in ["[0, 10)", "(a, b]", "{n", "v > 2", "f(x; y)", "[a; b]", "{50%%}", "|a;b|"] {
             let graph = parse_flowchart("graph LR\nA $begin $range $end B\nC[Next]")?
             assert graph.edges[0].label == range && graph.items[3].line == 3
         }
         for divider in [";", "%%", "\\n"] {
-            let src = "graph\nA $begin text $divider B $end C"
-            assert (try parse_flowchart(src)) is .Err(e) && e.line == 2 && e.kind == .Label
+            for text in ["text", "unfinished ["] {
+                let src = "graph\nA $begin $text $divider B $end C"
+                assert (try parse_flowchart(src)) is .Err(e) && e.line == 2 && e.kind == .Label
+            }
         }
         let quoted = parse_flowchart("graph\nA $begin \"[a; %%]\" $end C")?
         assert quoted.edges[0].label == "[a; %%]"

@@ -114,6 +114,9 @@ class DiagramCLI(unittest.TestCase):
         src = "graph LR\nA -- [0, 10) --> B\nC[Next]"
         art = self.render(data=src.encode())
         self.assertIn(b"[0, 10)", art)
+        for field in ("f(x; y)", "[a; b]", "{50%%}", "|a;b|"):
+            bare = "graph LR; A -- " + field + " --> B"
+            self.assertEqual(self.render(bare), self.render('graph LR; A -- "' + field + '" --> B'))
         self.assertIn(b"Next", art)
         self.assertEqual(art, self.render(src.replace("\n", r"\n")))
         self.assertEqual(self.render(r"graph\nsubgraph A > B\nX\nend"),
