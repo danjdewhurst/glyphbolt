@@ -17,6 +17,7 @@ import unittest
 
 
 NAMES = ("./glyphbolt", "./gbolt")
+EFFECTS = ("wipe", "slide", "expand", "middleout", "scattered", "rain", "pour", "randomsequence")
 HIDE = b"\x1b[?25l"
 RESTORE = b"\x1b[0m\x1b[?25h"
 ENTER = b"\x1b[?1049h"
@@ -51,8 +52,11 @@ class AnimationTests(unittest.TestCase):
 
     def test_help_and_completions(self):
         help_text = self.both("--help")
-        self.assertIn(b"wipe", help_text)
-        self.assertIn(b"slide", help_text)
+        listing = self.both("--list-effects", data=None, preexec_fn=lambda: os.close(0))
+        self.assertEqual(listing, "".join(f"{e}\n" for e in EFFECTS).encode())
+        self.assertIn(b"--list-effects", help_text)
+        for name in EFFECTS:
+            self.assertIn(name.encode(), help_text)
         self.assertIn(b"--snapshot", help_text)
         self.assertNotIn(b"\x1b", help_text)
         self.assertIn(b"animate", subprocess.check_output(["./gbolt", "--help"], timeout=3))
@@ -61,11 +65,97 @@ class AnimationTests(unittest.TestCase):
             self.assertLessEqual(set(re.findall(rb"--[a-z-]+", help_text)),
                                  set(re.findall(rb"--[a-z-]+", script)))
             self.assertIn(b"animate)", script)
-            self.assertIn(b"wipe slide", script)
+            self.assertIn(b" ".join((*listing.splitlines(), b"random")), script)
         bash = b'eval "$(./gbolt completions bash)"\n' \
                b'COMP_WORDS=(glyphbolt animate --effect s); COMP_CWORD=3\n' \
-               b'_glyphbolt; printf "%s\\n" "$COMPREPLY"\n'
-        self.assertEqual(subprocess.check_output(["bash"], input=bash, timeout=3), b"slide\n")
+               b'_glyphbolt; printf "%s\\n" "${COMPREPLY[@]}"\n' \
+               b'COMP_WORDS=(gbolt animate --effect random --include rain,po); COMP_CWORD=5\n' \
+               b'_glyphbolt; printf "%s\\n" "${COMPREPLY[@]}"\n'
+        bash += b'COMP_WORDS=(gbolt animate --effect pour,ra); COMP_CWORD=3\n' \
+                b'_glyphbolt; printf "%s\\n" "${COMPREPLY[@]}"\n'
+        self.assertEqual(subprocess.check_output(["bash"], input=bash, timeout=3),
+                         b"slide\nscattered\nrain,pour\npour,rain\npour,randomsequence\n")
+
+    def test_effects_replay_unicode_gradient_frames_without_a_terminal(self):
+        text = "A界é!\nB\tC\nGlyphbolt"
+        opts = ("--width", "13", "--height", "7", "--text-anchor", "c", "--frames", "31",
+                "--seed", "7", "--gradient", "#ef7935,#168cd5", "--colour", "rgb")
+        final = self.both(*opts, "--snapshot", "30", text)
+        streams = set()
+        for effect in EFFECTS:
+            with self.subTest(effect=effect):
+                args = (*opts, "--effect", effect)
+                stream = self.both(*args, data=text.encode())
+                streams.add(stream)
+                lines = stream.splitlines(keepends=True)
+                self.assertEqual(len(lines), 7 * 31)
+                self.assertEqual(stream[:7], b"\n" * 7)
+                self.assertEqual(b"".join(lines[-7:]), final)
+                for i in (0, 15, 30):
+                    frame = self.both(*args, "--snapshot", str(i), text)
+                    self.assertEqual(frame, b"".join(lines[7 * i:7 * (i + 1)]))
+        self.assertEqual(len(streams), len(EFFECTS))
+
+    def test_random_selection_picks_once_and_preserves_the_effect_seed(self):
+        opts = ("--frames", "31", "--width", "12", "--height", "5", "--text-anchor", "c",
+                "--no-colour", "GLYPHBOLT\n123456789")
+        for seed, flags, expected in (
+            ("0", ("--include", "rain,pour"), "rain"),
+            ("1", ("--include", "pour,rain,pour"), "pour"),
+            ("7", ("--include", "rain,slide,scattered", "--exclude", "slide,scattered"), "rain"),
+            ("42", ("--exclude", "slide,randomsequence"), "expand"),
+            ("18446744073709551615", (), "randomsequence"),
+        ):
+            with self.subTest(seed=seed, flags=flags):
+                args = (*opts, *flags, "--effect", "random", "--seed", seed)
+                direct = self.both(*opts, "--seed", seed, "--effect", expected)
+                self.assertEqual(self.both(*args), direct)
+                self.assertEqual(self.both(*args, "--snapshot", "15"),
+                                 b"".join(direct.splitlines(keepends=True)[75:80]))
+
+    def test_effect_lists_and_loops_reuse_the_layout_and_seed(self):
+        flags = ("--width", "12", "--height", "4", "--text-anchor", "s", "--colour", "rgb",
+                 "--gradient", "#7733e0,#ffab55", "--seed", "42", "--frames", "9", "A界é\nHello")
+        names = ("slide", "rain", "wipe", "rain")
+        expected = b"".join(self.both(*flags, "--effect", name) for name in names) * 2
+        seq = (*flags, "--effect", ",".join(names), "--loops", "2")
+        self.assertEqual(self.both(*seq), expected)
+        self.assertEqual(self.both(*seq, "--no-newline"), expected[:-1])
+        for n in (0, 8, 9, 12, 27, 35, 36, 65, 71):
+            want = expected.splitlines(keepends=True)[4*n:4*(n+1)]
+            self.assertEqual(self.both(*seq, "--snapshot", str(n)), b"".join(want))
+        random = (*flags, "--effect", "random", "--include", "rain,slide,pour")
+        self.assertEqual(self.both(*random, "--loops", "3"), self.both(*random) * 3)
+        self.assertEqual(self.both("--effect", "rain,pour", "--frames", "1", "--loops", "2", "TXT"),
+                         b"TXT\n" * 4)
+        self.assertEqual(self.both("--frames", "1", "--loops", "1000000", "--snapshot", "999999", "X"),
+                         b"X\n")
+
+    def test_sequence_limits_apply_before_playback(self):
+        for flags in (("--loops", "0"), ("--loops", "1000001"), ("--effect", "random,wipe"),
+                      ("--effect", "wipe,,rain"), ("--effect", "pour,"), ("--effect", "rain," * 103 + "slide"),
+                      ("--effect", "pour,rain", "--frames", "5", "--loops", "2", "--snapshot", "20"),
+                      ("--effect", "rain,pour", "--frames", "500001"),
+                      ("--loops", "2", "--frames", "500001"), ("--loops", "1", "--continuous")):
+            with self.subTest(flags=flags):
+                self.error("invalid_arguments", *flags, "Hello")
+        self.error("animation_error", "--width", "4096", "--height", "256", "--frames", "33",
+                   "--effect", "wipe,rain", "--loops", "2", "X")
+
+    def test_effect_filter_errors_and_listing_conflicts(self):
+        for flags in (
+            ("--include", "wipe"), ("--effect", "slide", "--exclude", "rain"),
+            ("--effect", "random", "--include", "rain", "--exclude", "rain"),
+            ("--effect", "random", "--exclude", ",".join(EFFECTS)),
+            ("--effect", "random", "--include", "rain,random"),
+            ("--effect", "random", "--include", "wipe,,slide"),
+            ("--effect", "random", "--exclude", "rain,"),
+            ("--effect", "random", "--exclude", "no\x1b[2J"),
+            ("--effect", "random", "--include", "rain," * 103 + "slide"),
+            ("--list-effects", "X"), ("--list-effects", "--width", "9"),
+            ("--list-effects", "--input", "missing"),
+        ):
+            self.error("invalid_arguments", *flags, data=b"Hello")
 
     def test_pipes_are_finite_unpaced_and_plain(self):
         default = self.both(data=b"Hello\n", start_new_session=True)
@@ -125,7 +215,7 @@ class AnimationTests(unittest.TestCase):
     def test_16_colour_gradient_snapshots_match_the_stream(self):
         args = ("xy", "--width", "2", "--frames", "5", "--colour", "16",
                 "--gradient", "#ff0000,#00ff00")
-        for effect in ("wipe", "slide"):
+        for effect in EFFECTS:
             opts = (*args, "--effect", effect)
             frames = self.both(*opts).splitlines(keepends=True)
             self.assertEqual(frames[-1], b"\x1b[91mx\x1b[92my\x1b[0m\n")
@@ -134,10 +224,11 @@ class AnimationTests(unittest.TestCase):
 
     def test_input_safety_and_colour_restoration(self):
         text = b"\x1b[2J\x1b[31mA\x1b]52;c;hidden\x07B\x1b[0m\x08C\r\n"
-        for effect in ("wipe", "slide"):
+        for effect in EFFECTS:
             args = ("--effect", effect, "--frames", "7", "--width", "3", "--preserve-colour")
             plain = self.both(*args, data=text)
-            self.assertNotRegex(plain, rb"[^ABC\n]")
+            self.assertNotRegex(plain, rb"[^ABC |\n]" if effect == "rain" else rb"[^ABC \n]")
+            self.assertNotIn(b" \n", plain)
             self.assertTrue(plain.endswith(b"ABC\n"))
             colour = self.both(*args, "--colour", "256", data=text)
             self.assertEqual(re.sub(rb"\x1b\[[0-9;]+m", b"", colour), plain)
@@ -200,9 +291,13 @@ class AnimationTests(unittest.TestCase):
         self.assertEqual(self.both("--frames", "1", "OK", **closed), b"OK\n")
 
     def test_invalid_playback_fails_before_waiting_for_input(self):
-        for name in NAMES:
+        for name, args in (
+            ("./glyphbolt", ("--continuous",)),
+            ("./gbolt", ("--continuous",)),
+            ("./gbolt", ("--effect", "random", "--include", "pour", "--exclude", "pour")),
+        ):
             with subprocess.Popen(
-                [name, "animate", "--continuous", "--json-errors"],
+                [name, "animate", *args, "--json-errors"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             ) as proc:
                 try:
@@ -244,10 +339,11 @@ class AnimationTests(unittest.TestCase):
             with self.subTest(args=flags):
                 self.error("invalid_arguments", *flags, "X")
         self.error("animation_error", "--width", "4096", "--frames", "1000000", "X")
-        # A slide needs one waypoint and two scene keys per sprite.
-        maximum = self.both("--width", "4096", "--effect", "slide", "--frames", "1000000",
-                            "--snapshot", "999999", data=b"x" * 65536)
-        self.assertEqual(maximum, (b"x" * 4096 + b"\n") * 16)
+        # Each effect must fit the key budget even at maximum sprite density.
+        for effect in EFFECTS:
+            maximum = self.both("--width", "4096", "--effect", effect, "--frames", "1000000",
+                                "--snapshot", "999999", data=b"x" * 65536)
+            self.assertEqual(maximum, (b"x" * 4096 + b"\n") * 16)
         self.error("animation_error", "--width", "4096", data=b"x" * 65537)
         self.error("animation_error", "e" + "\u0301" * 128)
         last = self.both("--fps", "1000", "--frames", "1000000", "--snapshot", "999999",
@@ -334,6 +430,16 @@ class PlaybackTerminal:
 
 
 class TerminalAnimationTests(PlaybackTerminal, unittest.TestCase):
+    def test_one_screen_and_one_cursor_for_the_entire_sequence(self):
+        status, out, err = self.terminal("./gbolt", "--effect", "slide,pour", "--height", "3", "--frames", "3",
+                                         "--loops", "2", "--fps", "250", "--alternate-screen", data=b"AB")
+        self.assertEqual((status, err), (0, b""))
+        for control in (ENTER, HIDE, RESTORE, LEAVE):
+            self.assertEqual(out.count(control), 1)
+        self.assertEqual(out.count(CLEAR), 36)
+        self.assertEqual(out.count(b"\x1b[2A"), 11)
+        self.assertTrue(out.endswith(RESTORE + LEAVE))
+
     def test_inline_output_uses_stdout_size_and_preserves_other_rows(self):
         for name in NAMES:
             status, out, err = self.terminal(name, "--frames", "2", "--fps", "100", data=b"abcdefghij")
@@ -389,6 +495,8 @@ class TerminalAnimationTests(PlaybackTerminal, unittest.TestCase):
         for name, sig, flags, ending in (
             ("./glyphbolt", signal.SIGINT, (), RESTORE + b"\r\n"),
             ("./gbolt", signal.SIGTERM, ("--alternate-screen",), RESTORE + LEAVE),
+            ("./gbolt", signal.SIGINT, ("--effect", "random", "--include", "rain,pour", "--seed", "7"),
+             RESTORE + b"\r\n"),
         ):
             status, out, err = self.terminal(name, "--continuous", "--fps", "500",
                                              "Bolt", *flags, action=sig, after=60)
@@ -401,6 +509,8 @@ class TerminalAnimationTests(PlaybackTerminal, unittest.TestCase):
             self.assertEqual(frames[:29], frames[30:59])
             self.assertEqual(frames[29], b"Bolt")
             self.assertEqual(frames[30], b"")
+            if "--effect" in flags:
+                self.assertIn(b"|", out)
 
     def test_resume_starts_below_the_shell_prompt(self):
         status, out, err = self.terminal("./gbolt", "abc\n123", "--frames", "10", "--fps", "30",

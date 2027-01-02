@@ -5,9 +5,9 @@ test "animation effects start empty and finish on exact text including margins a
         let src = layout("A界é!\nB\tC", width: width, height: 4, text_anchor: .Centre,
                          viewport_width: width + 2, viewport_height: 6, canvas_anchor: .SE,
                          style: .{ fg: .Indexed(3), bg: .Indexed(4) })?
-        for effect in [TextEffect.Wipe, .Slide] {
+        for effect in TEXT_EFFECTS {
             for seed in [0u64, 7, std.u64.MAX] {
-                for frames in [1u64, 2, 37] {
+                for frames in [1u64, 2, 3, 37, MAX_ANIMATION_FRAMES] {
                     let movie = src.animate_effect(effect, seed, frames: frames, fps: 29)?
                     let (cols, rows) = movie.extent()
                     assert cols == width + 2 && rows == 6
@@ -16,7 +16,7 @@ test "animation effects start empty and finish on exact text including margins a
                     assert end.grid.to_text(.Plain) == src.to_text(.Plain)
                     if frames > 1 { assert movie.frame(0)?.grid.to_text(.Indexed) == "\n\n\n\n\n\n" }
                     movie.seek_us(500_000)
-                    if frames == 37 {
+                    if frames >= 37 {
                         let .Some(mid) = movie.next() else { assert false; return }
                         assert mid.index == 14
                         let replay = src.animate_effect(effect, seed, frames: frames, fps: 29)?
@@ -25,6 +25,102 @@ test "animation effects start empty and finish on exact text including margins a
                 }
             }
         }
+    }
+}
+
+test "animation random selection uses catalogue order and applies exclusions last" {
+    assert TextEffect.random(0, [], TEXT_EFFECTS).is_none()
+    assert TextEffect.random(7, [.Rain, .Pour], [.Rain]) == .Some(.Pour)
+    assert TextEffect.random(7, [.Slide], [.Slide]).is_none()
+    let seen: Vec<TextEffect> = []
+    for seed in 0u64..128 {
+        let .Some(chosen) = TextEffect.random(seed) else { assert false; return }
+        if !seen.contains(chosen) { seen.push(chosen) }
+        let pair = TextEffect.random(seed, [.Slide, .Rain])
+        assert pair == TextEffect.random(seed, [.Rain, .Rain, .Wipe, .Slide], [.Wipe])
+        assert pair is .Some(.Slide) | .Some(.Rain)
+    }
+    assert seen.len() == TEXT_EFFECTS.len()
+}
+
+test "animation expand scales both axes while middleout opens a line then separates rows" {
+    let src = layout("A   B\n\n  C\n\nD   E", width: 40)?
+    let expand = src.animate_effect(.Expand, 0, frames: 31)?
+    let middle = src.animate_effect(.MiddleOut, 0, frames: 31)?
+    for i in 0..expand.len() {
+        assert expand.position(i, 0)? == Point { x: 2, y: 2 }
+        assert middle.position(i, 0)?.y == 2
+    }
+    assert expand.frame(10)?.grid.to_text(.Plain) == "\n A B\n  C\n D E\n\n"
+    assert middle.frame(1)?.grid.to_text(.Plain) == "\n\n  C\n\n\n"
+    assert middle.frame(10)?.grid.to_text(.Plain) == "\n\nD C E\n\n\n"
+    assert middle.frame(15)?.grid.to_text(.Plain) == "\nA   B\n  C\nD   E\n\n"
+    let line = layout("ABCDE", width: 5)?.animate_effect(.MiddleOut, 3, frames: 21)?
+    assert line.frame(1)?.grid.to_text(.Plain) == "  C\n"
+    assert line.frame(10)?.grid.to_text(.Plain) == " BCD\n"
+    let sparse = layout("A       B", width: 9)?.animate_effect(.MiddleOut, 3, frames: 21)?
+    assert sparse.frame(1)?.grid.to_text(.Plain) == "A       B\n"
+}
+
+test "animation scattered moves whole wide glyphs with their destination colour" {
+    let src = layout("界", width: 10, height: 5, text_anchor: .SE)?
+    let gradient = Gradient { stops: [0xff0000, 0x0000ff] }
+    let movie = src.animate_effect(.Scattered, 7, frames: 31, gradient: .Some(gradient))?
+    let .Some(glyph) = movie.sprite(0) else { assert false; return }
+    assert movie.position(0, 0)? != glyph.at
+    for i in 1u64..31 {
+        let p = movie.position(0, i)?
+        assert p.x >= 0 && p.x <= 8 && p.y >= 0 && p.y < 5
+        let frame = movie.frame(i)?
+        for offset in 0u64..2 {
+            let .Some(c) = frame.grid.cell(p.x.to_u64() + offset, p.y.to_u64()) else { assert false; return }
+            assert c.text == "界" && c.width == 2
+            if i >= 10 { assert c.style == glyph.style }
+        }
+    }
+}
+
+test "animation rain falls down each column before revealing its letters from the bottom" {
+    let short = layout("X", width: 1)?.animate_effect(.Rain, 7, frames: 3)?
+    assert short.frame(1)?.grid.to_text(.Plain) == "|\n"
+    let movie = layout("A\n\n\n\nB", width: 1)?.animate_effect(.Rain, 7, frames: 31)?
+    let landed = false
+    for i in 1u64..31 {
+        let p = movie.position(1, i)?
+        assert p.x == 0 && p.y >= movie.position(1, i - 1)?.y
+        let text = movie.frame(i)?.grid.to_text(.Plain)
+        if text.contains("A") { assert landed }
+        if text.contains("B") { landed = true }
+        if landed { assert text.ends_with("B\n") }
+    }
+    assert landed
+}
+
+test "animation pour follows arcs from one spout and turns after every row" {
+    let movie = layout("ABC\nDEF\nGHI", width: 3)?.animate_effect(.Pour, 7, frames: 31)?
+    for i in 0..movie.len() { assert movie.position(i, 0)? == Point { x: 1, y: -1 } }
+    assert movie.position(8, 5)? == Point { x: 2, y: 0 }
+    assert movie.frame(10)?.grid.to_text(.Plain) == "G\n H\n  I\n"
+    assert movie.frame(17)?.grid.to_text(.Plain) == " EF\nD\nGHI\n"
+}
+
+test "animation randomsequence reveals each glyph once in shuffled order without moving it" {
+    let src = layout("ABCDEFGHI", width: 9)?
+    let movie = src.animate_effect(.RandomSequence, 7, frames: 10)?
+    let other = src.animate_effect(.RandomSequence, 42, frames: 10)?
+    assert movie.frame(4)?.grid.to_text(.Plain) != other.frame(4)?.grid.to_text(.Plain)
+    let seen = [false; 9]
+    while movie.next() is .Some(frame) {
+        let count = 0u64
+        for i in 0..movie.len() {
+            let .Some(c) = frame.grid.cell(i, 0) else { assert false; return }
+            if c.text == " " { assert !seen[i]; continue }
+            let .Some(original) = src.cell(i, 0) else { assert false; return }
+            assert c.text == original.text
+            seen[i] = true
+            count += 1
+        }
+        assert count == frame.index
     }
 }
 
@@ -79,4 +175,40 @@ test "animation snapshots own their glyphs after the source and tracks change" {
     let after = movie.frame(0)?
     assert before.grid.to_text(.Plain) == "$word$word\n"
     assert after.grid.to_text(.Plain) == "A$word\n"
+}
+
+test "animation sequences keep colour and absolute deadlines across passes and random seeks" {
+    let src = layout("A界é\nZ", width: 9, height: 5, text_anchor: .SE, viewport_width: 11, canvas_anchor: .SE)?
+    let gradient = Gradient { stops: [0xff0000, 0x00ff00] }
+    let opts = AnimationOptions { frames: 7, fps: 29, gradient: .Some(gradient) }
+    let seq = src.animate_sequence(TEXT_EFFECTS, 31, 2, opts)?
+    assert seq.frame_count() == 112 && seq.sprite_count() == 4
+    let (cols, rows) = seq.extent()
+    assert cols == 11 && rows == 5
+    let due = 0u64
+    for i in 0..seq.frame_count() {
+        let frame = seq.frame(i)?
+        assert frame.index == i && frame.time_us == due
+        due += frame.duration_us
+        assert due == (i + 1) * 1_000_000 / 29
+        let single = src.animate_effect(TEXT_EFFECTS[i / 7 % 8], 31, opts)?
+        assert frame.grid.to_text(.Truecolour) == single.frame(i % 7)?.grid.to_text(.Truecolour)
+    }
+    for i in [98u64, 6, 111, 76, 18, 83, 29, 0] {
+        let single = src.animate_effect(TEXT_EFFECTS[i / 7 % 8], 31, opts)?
+        assert seq.frame(i)?.grid.to_text(.Truecolour) == single.frame(i % 7)?.grid.to_text(.Truecolour)
+    }
+    assert (try seq.frame(112)) is .Err(.InvalidFrame)
+}
+
+test "animation sequences bound the total before multiplication" {
+    let src = layout("x", width: 1)?
+    assert (try src.animate_sequence([], 0, 1, frames: 1)) is .Err(.InvalidClock)
+    assert (try src.animate_sequence([.Slide], 0, 0, frames: 1)) is .Err(.InvalidClock)
+    assert (try src.animate_sequence([.Slide], 0, 1, frames: 0)) is .Err(.InvalidClock)
+    assert (try src.animate_sequence([.Slide, .Rain], 0, std.u64.MAX, frames: 2)) is .Err(.InvalidClock)
+    assert (try src.animate_sequence([.Rain], 0, 2, frames: std.u64.MAX)) is .Err(.InvalidClock)
+    let seq = src.animate_sequence([.Slide, .Rain], 0, 250_000, frames: 2)?
+    assert seq.frame_count() == 1_000_000
+    assert seq.frame(999_999)?.grid.to_text(.Plain) == "x\n"
 }

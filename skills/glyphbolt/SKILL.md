@@ -65,7 +65,7 @@ For entity relationships, read the markers beside their tables. Check that the k
 glyphbolt diagram --input catalogue.mmd --width 80 --ascii --no-colour
 ```
 
-**Text animation.** Check a single frame with a fixed seed. Frame numbers start at zero. Use `--effect slide` or `--effect wipe` and set a finite `--frames` count. Omit `--snapshot` to play on a terminal or pipe all frames without delays.
+**Text animation.** Run `glyphbolt animate --list-effects` for one name per line. Choose a name with `--effect` or use `--effect random --include rain,pour` for a seeded choice. For a sequence, use `--effect slide,rain` and set the pass count with `--loops`. Choose `--frames` per effect and check one frame with a fixed seed. Frame numbers start at zero and span every pass. Omit `--snapshot` to play on a terminal or pipe all frames without delays.
 
 ```sh
 glyphbolt animate Glyphbolt --width 9 --effect wipe --seed 7 --frames 9 --snapshot 4 --no-colour

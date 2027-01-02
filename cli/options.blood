@@ -168,10 +168,9 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
             if req.command is .Animate { return set_animation_value(mut req.playback, key, value)? }
             if !(req.command is .Image) { fail Usage { message: "Unknown render option." } }
             match key {
-                "--fps" | "--frames" | "--snapshot" | "--hold-ms" => {
+                "--fps" | "--frames" | "--snapshot" | "--hold-ms" | "--loops" => {
                     set_animation_value(mut req.playback, key, value)?
                 },
-                "--loops" => { req.motion.passes = animation_number(key, value, 1, 1_000_000)? },
                 "--speed" => { req.motion.speed = animation_number(key, value, 1, 10_000)? },
                 "--slideshow-ms" => { req.motion.slides_ms = animation_number(key, value, 1, 60_000)? },
                 "--files-from" => {
@@ -255,6 +254,10 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
                 "--preserve-colour" => { req.options.preserve_colour = true },
                 "--show-hardblank" => { req.fig.show_hardblank = true },
                 "--overwrite" => { req.overwrite = true },
+                "--list-effects" => {
+                    if !(req.command is .Animate) { fail Usage { message: "Use --list-effects with animate." } }
+                    req.playback.list_effects = true
+                },
                 "--continuous" | "--alternate-screen" | "--no-newline" => {
                     if !(req.command is .Animate | .Image) {
                         fail Usage { message: "Use this option with animate or image playback." }
@@ -379,7 +382,7 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
     if !req.font.is_empty() && !(req.command is .Banner) {
         fail Usage { message: "Use --font with banner." }
     }
-    if req.command is .Animate && !req.help { check_animation_options(req, seen)? }
+    if req.command is .Animate && !req.help { check_animation_options(mut req, seen)? }
     if !(req.command is .Text | .Banner | .Draw | .Animate) && !seen.is_empty() {
         fail Usage { message: "Render options need text or banner." }
     }

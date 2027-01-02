@@ -105,9 +105,12 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 ## 7. Deliver the effect catalogue and simulations
 
 - [x] Implement the first two named effects, wipe and slide, with deterministic previews. [221, 232]
-- [ ] Add random selection with inclusion and exclusion lists, repeat counts and canvas reuse. Add the interactive picker, text editing, frame stepping, opt-in plugins and generated effect flags. Let agents select and configure effects without entering the editor. [169–171, 174–175, 177–178]
+- [x] Add deterministic previews for expand, middleout, scattered, rain, pour and randomsequence. [206, 211, 214, 216–217, 219]
+- [x] [List effects and select one by seed](docs/animation.md#choosing-an-effect) with inclusion and exclusion lists. [169]
+- [x] [Repeat an ordered sequence of effects](docs/animation.md#sequences-and-loops) on one canvas. [170–171]
+- [ ] Add the interactive picker, text editing, frame stepping, opt-in plugins and generated effect flags. Let agents select and configure effects without entering the editor. [174–175, 177–178]
 - [ ] Build the pulsing BLOOD banner, stretching drips, droplets, splash ripples and filling pool. Simulate fire with diffusion, cooling, glow, drifting sparks, keyboard controls and live resizing. [188–195]
-- [ ] Implement the remaining 35 [named effects](COMPARISON.md#effect-names) in small batches. Give each effect a deterministic preview. [196–220, 222–231]
+- [ ] Implement the remaining 29 [named effects](COMPARISON.md#effect-names) in small batches. Give each effect a deterministic preview. [196–205, 207–210, 212–213, 215, 218, 220, 222–231]
 
 **Exit check.** Compare the registered names with the full baseline list. Run each effect headlessly with a frame limit and inspect first, middle and final frames. Check filtered selection, repeat counts and canvas reuse. Test resize, cancellation and invalid plugin configuration.
 
