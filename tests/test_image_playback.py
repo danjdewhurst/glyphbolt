@@ -34,18 +34,18 @@ def gif(repeats=None, comment=0):
     return data + b";"
 
 
-def apng(plays=1, corrupt=False):
+def apng(plays=1, corrupt=False, scale=1):
     """A separate black poster followed by four partial frames."""
     def chunk(tag, body):
         return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(tag + body))
 
     black, white = bytes(3) + b"\xff", b"\xff" * 4
-    data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 3, 1, 8, 6, 0, 0, 0))
+    data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 3 * scale, scale, 8, 6, 0, 0, 0))
     data += chunk(b"acTL", struct.pack(">II", 4, plays))
-    data += chunk(b"IDAT", zlib.compress(b"\0" + black * 3))
+    data += chunk(b"IDAT", zlib.compress((b"\0" + black * (3 * scale)) * scale))
     for i, (x, colour, dispose) in enumerate(((0, white, 0), (1, white, 2), (2, white, 1), (1, black, 0))):
-        data += chunk(b"fcTL", struct.pack(">IIIIIHHBB", i * 2, 1, 1, x, 0, 5, 100, dispose, 0))
-        stream = b"invalid" if corrupt and i == 2 else zlib.compress(b"\0" + colour)
+        data += chunk(b"fcTL", struct.pack(">IIIIIHHBB", i * 2, scale, scale, x * scale, 0, 5, 100, dispose, 0))
+        stream = b"invalid" if corrupt and i == 2 else zlib.compress((b"\0" + colour * scale) * scale)
         data += chunk(b"fdAT", struct.pack(">I", i * 2 + 1) + stream)
     return data + chunk(b"IEND", b"")
 
@@ -112,9 +112,11 @@ class ImagePlayback(ImageCommands, unittest.TestCase):
         self.error("invalid_image", "--play", data=WEBP.read_bytes()[:-8])
 
     def test_thread_cap_applies_to_playback_and_snapshot(self):
-        args = (FLIGHT, "--colour", "256", "--symbols", "sextants", "--width", "63")
+        data = apng(scale=320)  # 960 × 320 pixels per frame
+        args = ("--colour", "256", "--symbols", "sextants", "--width", "63")
         for flags in (("--play", "--frames", "2"), ("--snapshot", "2")):
-            self.assertEqual(self.render(*args, *flags), self.render(*args, *flags, "--threads", "4"))
+            expected = self.render(*args, *flags, data=data)
+            self.assertEqual(self.render(*args, *flags, "--threads", "4", data=data), expected)
 
     def test_sampled_frames_match_full_stream(self):
         for options in (("--symbols", "half", "--colour", "rgb"), ("--ramp", ".@",

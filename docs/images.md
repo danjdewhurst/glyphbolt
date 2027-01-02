@@ -214,7 +214,7 @@ Use `--threads N` to set an upper limit of 1–8 workers for character conversio
 
 Each worker uses its own row buffers. Glyphbolt reduces the worker count for small images, low sampling budgets, narrow strips and a smaller Blood task pool. `BLOOD_THREADS` can limit the pool further. These settings limit concurrent row work. The runtime may start extra threads to manage the pool.
 
-Decoding, the global tone histogram, outlines, error diffusion, assembling sheets, encoding and writing output stay serial. Images and frames stay in input order. More workers can use more memory and may take longer for small inputs. Native graphics bypass character sampling. Omit `--threads` or set it to 1 with an explicit graphics protocol.
+Decoding, the global tone histogram, outlines, error diffusion, assembling sheets, encoding and writing output stay serial. Images and frames stay in input order. More workers can use more memory and may take longer for small inputs. Native graphics bypass character sampling. Omit `--threads` or set it to 1 with an explicit graphics protocol. With a higher limit, automatic graphics selection uses characters.
 
 ## Preview quality
 

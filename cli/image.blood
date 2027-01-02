@@ -371,6 +371,7 @@ Shape matching (these options select --symbols match):
   --contrast N        Scale contrast around mid-grey (0-400%, default 100).
   --auto-contrast     Stretch visible tones from the 1st to 99th percentile.
   --threads N         Limit row workers for large images (1-8, default 1).
+                      A second worker needs 262144 pixels or samples.
                       Decoding, outlines and diffusion stay serial.
   --preprocess on|off Stretch tones and boost RGB saturation (default off).
   --effort MODE       Exact area sampling (exact, default), up to 4 x 4
@@ -417,7 +418,7 @@ Ctrl+C during the interactive probe exits with status 130.
 
 Examples:
   gbolt image examples/ridge.png --width 32 --viewport 64x16 --canvas-anchor c
-  gbolt image examples/ridge.png --threads 2 --effort balanced --preprocess on --width 24
+  gbolt image examples/ridge.png --effort balanced --preprocess on --width 24
   gbolt image examples/ridge.png --watch --duration-ms 5000 --width 40
   gbolt image examples/ridge.png --relative on --width 24
   gbolt image examples/ridge.png examples/beacon.svg --slideshow-ms 900 --clear
