@@ -12,6 +12,9 @@ test "diagram title blocks preserve literal text and skip other metadata across 
     let hidden = "config:\n  title: |\n    hidden\nnotes: >\n  title: hidden\n  ---"
     assert parse_flowchart("---\n$hidden\n---\ngraph; A")?.title().is_empty()
     for config in ["Once\n  'twas", "words\n  [more", "!!str &a words\n  {more",
+                   "\n  Once\n  'twas", "\n    Once\n  [more", "&a\n  Once\n  {more",
+                   "\n  nested: # note\n    Once\n    \"more", "\n  &a Once\n  'twas",
+                   "\n  &a key: {\ntitle: hidden\n  }", "\n  &a key: x\n  next: [\ntitle: hidden\n  ]",
                    "\n  notes: Once\n    \"more", "  # note\n  nested: [\ntitle: hidden\n  ]",
                    "&a # comment\n  tags: {\ntitle: hidden\n  }",
                    "{\ntitle: hidden\n}", "[\"}\", { # ]\ntitle: hidden\n}]",

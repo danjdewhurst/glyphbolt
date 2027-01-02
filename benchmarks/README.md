@@ -182,6 +182,11 @@ target. This measures a literal title, six compound nodes, two labelled
 branches and plain Unicode encoding. Use it as a standalone baseline on
 builds that support the title and shapes.
 
+Use `blood bench -k bench_flowchart_escaped_quotes --samples 31` to measure
+parsing alone. Its four lines repeat a box label starting with an escaped
+quote 8,188 times in total. Reusing one node isolates the cost of telling
+these labels apart from slanted nodes with quoted text.
+
 ## Sequence v1
 
 Run `glyphbolt diagram --input examples/build.mmd --width 80 --ascii --no-colour`.

@@ -95,8 +95,9 @@ class DiagramCLI(unittest.TestCase):
 
     def test_plain_metadata_continuations_cannot_hide_a_later_title(self):
         for continuation in ("'twas", '"midnight', "[chapter", "{notes"):
-            source = f"---\nnotes: Once\n  {continuation}\ntitle: Report\n---\ngraph; A"
-            self.assertEqual(self.render(data=source.encode()).splitlines()[0], b"Report")
+            for start in ("notes: Once", "notes:\n  Once", "notes: # header\n    Once"):
+                source = f"---\n{start}\n  {continuation}\ntitle: Report\n---\ngraph; A"
+                self.assertEqual(self.render(data=source.encode()).splitlines()[0], b"Report")
 
     def test_invalid_title_blocks_and_ignored_controls_have_safe_diagnostics(self):
         for fields, line, kind in (

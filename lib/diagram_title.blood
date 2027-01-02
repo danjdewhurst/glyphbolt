@@ -136,19 +136,31 @@ priv struct DiagramMetadata {
     quote: u8 = 0
     depth: u64 = 0
     block: Option<u64> = .None
+    pending: Option<u64> = .None
+}
+
+// Ignore tags and anchors on metadata keys as well as values. An anchored
+// key can still introduce a multiline collection on its right.
+priv fn diagram_metadata_start(text: view str) -> u64 {
+    let i = 0u64
+    while i < text.len() && (text.byte(i) is '!' | '&') {
+        let _ = script_word(text, mut i)
+    }
+    i
 }
 
 priv fn diagram_skip_metadata(mut state: DiagramMetadata, text: view str, level: u64) {
     let i = 0u64
     if state.quote == 0 && state.depth == 0 {
-        // A tag or anchor can precede a collection, quoted value or scalar.
-        while i < text.len() && (text.byte(i) is '!' | '&') {
-            let _ = script_word(text, mut i)
+        i = diagram_metadata_start(text)
+        if i == text.len() || text.byte(i) == '#' {
+            state.pending = .Some(level)
+            return
         }
         // Both block and plain scalars can continue on indented lines.
         // Quotes and brackets on those lines are ordinary text. A bare
         // key or comment can still introduce a nested collection.
-        if i < text.len() && !(text.byte(i) is '#' | '[' | '{' | '\'' | '"') {
+        if !(text.byte(i) is '[' | '{' | '\'' | '"') {
             state.block = .Some(level)
             return
         }
@@ -179,11 +191,11 @@ priv fn diagram_skip_metadata(mut state: DiagramMetadata, text: view str, level:
 // Only a colon followed by whitespace or end of line starts a value.
 // A quoted key may contain colons, and a collection can span whole lines.
 priv fn diagram_key_end(entry: view str) -> Option<u64> {
-    if entry.is_empty() || (entry.byte(0) is '[' | '{' | '|' | '>' | '&' | '!') { return .None }
-    let at = 0u64
-    if entry.byte(0) is '"' | '\'' {
-        let end = diagram_quote_end(entry) ?? return .None
-        at = end + 1
+    let at = diagram_metadata_start(entry)
+    if at == entry.len() || (entry.byte(at) is '[' | '{' | '|' | '>' | '#') { return .None }
+    if entry.byte(at) is '"' | '\'' {
+        let end = diagram_quote_end(entry[at..]) ?? return .None
+        at += end + 1
     }
     while at < entry.len() {
         if entry.byte(at) == ':' && (at + 1 == entry.len() || (entry.byte(at + 1) is ' ' | '\t')) {
@@ -220,6 +232,8 @@ priv fn diagram_frontmatter(src: str, mut pos: u64, mut line: u64, indent: view 
         if trimmed.is_empty() || trimmed.starts_with("#") { continue }
         if metadata.block is .Some(parent) && level > parent { continue }
         metadata.block = .None
+        let pending = metadata.pending
+        metadata.pending = .None
         let skip = 0u64
         while skip < trimmed.len() && trimmed.byte(skip) == '-' &&
                 (skip + 1 == trimmed.len() || (trimmed.byte(skip + 1) is ' ' | '\t')) {
@@ -231,7 +245,15 @@ priv fn diagram_frontmatter(src: str, mut pos: u64, mut line: u64, indent: view 
         after_title = false
         let entry = trimmed[skip..]
         let colon = diagram_key_end(entry) ?? {
-            diagram_skip_metadata(mut metadata, entry, level)
+            // A plain scalar can begin below its key. Continuation lines
+            // need only be deeper than the key, even if the first line is
+            // indented further. A list item starts a new value of its own.
+            let owner = level
+            if skip == 0 && pending is .Some(parent) && level > parent &&
+                    !(entry is "?" | ":") && !entry.starts_with("? ") && !entry.starts_with(": ") {
+                owner = parent
+            }
+            diagram_skip_metadata(mut metadata, entry, owner)
             continue
         }
         let key = std.text.trim_end_view(entry[..colon])
