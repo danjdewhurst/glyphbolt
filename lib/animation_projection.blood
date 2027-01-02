@@ -8,6 +8,9 @@ priv enum Projection {
     Beams { column: Option<u64>, row: Option<u64> },
     Laser { id: u64, origin: u64, x: u64, y: u64 },
     Grid { x: u64, y: u64, width: u64, height: u64, dx: u64, dy: u64 },
+    Bits { seed: u64 },
+    Matrix { seed: u64 },
+    Tape { noise: u64 },
 }
 
 priv struct LightFrame {
@@ -18,6 +21,7 @@ priv struct LightFrame {
     right: u64 = 0
     bottom: u64 = 0
     projection: Projection = .None
+    motion: SignalMotion = .Still
 }
 
 priv fn grid_pitch(field: Lighting) -> (u64, u64) {
@@ -74,6 +78,25 @@ priv fn sample_lights(movie: Animation, frame: u64) -> LightFrame {
             sample.right = std.num.min(right + 2, movie.columns)
             sample.bottom = std.num.min(bottom + 2, movie.rows)
         },
+        .BinaryPath | .Matrix if t < 970 => {
+            let falling = field.pattern is .Matrix
+            sample.projection = if falling { .Matrix(field.seed) } else { .Bits(field.seed) }
+            sample.left = field.left
+            sample.top = if falling { 0 } else { field.top }
+            sample.right = right + 1
+            sample.bottom = bottom + 1
+        },
+        .Print(count) => {
+            // A single letter needs only one strike after the cursor.
+            let stop = (if count == 1 { 520 } else { 830 }) + std.rand.splitmix_word(field.seed, 0) % 111
+            let tip = frame * count * 1000 / (last * stop)
+            if tip < count {
+                let feed = bottom - movie.actors[tip].sprite.at.y.to_u64()
+                sample.motion = .Feed { tip, rows: feed }
+            }
+        },
+        .Unstable if t >= 65 && t < 880 => shake_text(mut sample, field),
+        .VhsTape if t < 900 => tape_band(mut sample, field),
         _ => {},
     }
     move sample
@@ -86,6 +109,11 @@ priv fn light_stroke(sample: LightFrame, col: u64, line: u64) -> Option<LightStr
     if col < sample.left || col >= sample.right || line < sample.top || line >= sample.bottom { return .None }
     let (vertical, horizontal) = match sample.projection {
         .None => return .None,
+        .Bits(_) | .Matrix(_) => {
+            if code_cell(sample, col, line) is .Moving(stroke) { return .Some(stroke) }
+            return .None
+        },
+        .Tape(noise) => return tape_noise(sample, noise, col, line),
         .Laser { origin, x, y, .. } => {
             if line >= y || col != (origin * (y - line) + x * line + y / 2) / y { return .None }
             let symbol = if line == 0 { '+' } else if x == origin { '|' } else if x < origin { '/' } else { '\\' }

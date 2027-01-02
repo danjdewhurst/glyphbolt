@@ -106,5 +106,6 @@ priv fn actor_position(actor: Actor, frame: u64) -> Point {
 pub fn Animation.position(movie: Animation, id: u64, frame: u64) -> Point fails { AnimationError } {
     if id >= movie.len() { fail .InvalidSprite }
     if frame >= movie.options.frames { fail .InvalidFrame }
+    if movie.actors[id].lit { return signal_position(movie, id, sample_lights(movie, frame)) }
     actor_position(movie.actors[id], frame)
 }

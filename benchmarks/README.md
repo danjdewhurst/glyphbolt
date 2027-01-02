@@ -288,7 +288,12 @@ encoding frame zero. The effects case prepares and encodes 30 plain frames
 each for expand, middleout, scattered, rain, pour and randomsequence. It
 reuses one centred 80×24 canvas with seed 7. The 60-frame case reuses a prepared
 80×24 animation. It samples curved paths, fades a gradient and encodes
-each frame in RGB. All cases exclude terminal I/O and real-time pacing.
+each frame in RGB. The sparse case encodes 64 plain slide frames with
+two letters at opposite corners of a 4,096×256 canvas. The sparse matrix
+case uses the same layout and encodes frame 32 in RGB, including the
+falling trails in otherwise empty columns. Run both with
+`blood bench -k bench_animation_sparse --samples 31`. All cases exclude
+terminal I/O and real-time pacing.
 
 To check steady memory on Linux, vary `--frames` from 60 to 60,000 and
 1,000,000. Compare peak RSS in KiB for the same release build.
@@ -327,6 +332,30 @@ per effect. The library uses the same 80×24 RGB setup as Text lighting v1.
 ./gbolt animate Glyphbolt --width 9 --height 3 --text-anchor s --frames 7 --seed 7 --no-colour \
     --effect beams,laseretch,spotlights,synthgrid | cmp - benchmarks/projections.txt
 blood bench -k bench_animation_projections --samples 31
+```
+
+## Code streams and corrections v1
+
+Two lines of text show where the bits turn and the falling digits stop.
+Compare [all 20 plain frames](codes.txt) on every launch. The library
+benchmark uses a centred 80×24 banner and 30 RGB frames per effect.
+
+```sh
+printf 'Glyph\nbolt' | ./gbolt animate --width 5 --height 4 --text-anchor s --frames 5 \
+    --seed 7 --no-colour --effect binarypath,decrypt,errorcorrect,matrix | cmp - benchmarks/codes.txt
+blood bench -k bench_animation_codes --samples 31
+```
+
+## Print, unstable and VHS tape v1
+
+Watch the first line feed upwards, the letters scatter and the static
+cross each row. Check [all 15 plain frames](signal.txt). The library
+benchmark uses a centred 80×24 banner and 30 RGB frames per effect.
+
+```sh
+printf 'Glyph\nbolt' | ./gbolt animate --width 5 --height 4 --text-anchor s --frames 5 \
+    --seed 7 --no-colour --effect print,unstable,vhstape | cmp - benchmarks/signal.txt
+blood bench -k bench_animation_signal --samples 31
 ```
 
 ## Simulations v1

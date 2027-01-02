@@ -31,6 +31,13 @@ Run `./gbolt animate --list-effects` on its own for one name per line on stdout.
 | `laseretch` | Trace letters in reading order with a red laser and a bright tip. | Angle of the beam above the text |
 | `spotlights` | Move two pools of light across the text and widen them until they meet. | Which side the warm light starts on |
 | `synthgrid` | Draw a neon grid, light up tiles and retract the grid. | Tile colours and timing |
+| `binarypath` | Send strings of warm binary digits back and forth over the rows. Reveal letters behind each string. | Starting edge, bits and timing |
+| `decrypt` | Change violet punctuation to blue hex digits, then restore letters one by one. | Symbols and reveal order |
+| `errorcorrect` | Tint one glyph red in each group of three. On single-column letters, change `?` to `!`, then a green `+` and the original letter. | Error positions |
+| `matrix` | Drop green trails of hex digits down the columns and leave the text behind. | Symbols, timing and trail lengths |
+| `print` | Type each line at a warm amber cursor. Feed the paper up for the next line. | Typing speed |
+| `unstable` | Shake the letters, scatter them in a flash of orange and pull them back into place. | Vibration, directions and sparks |
+| `vhstape` | Roll two bands of static down the picture. Shift the affected rows sideways and tint them cyan or pink. | Offset, direction and static |
 
 Give falling characters room to move with `--height` and `--text-anchor s`.
 In `rain`, columns joined by a wide character fall together. A coloured space
@@ -58,6 +65,38 @@ crosses the text. Give the laser room above the letters with `--height` and
 The last command captures frame 22 of `laseretch`. Omit `--snapshot 67` to
 play all four effects. To [save the full sequence](animation-encoding.md),
 replace `--snapshot 67` with `--format webp --output lights.webp`.
+
+`binarypath` turns at the outermost letters. Each group of up to three rows
+has its own path. Give `matrix` room to fall above the letters. Both can
+draw through gaps. The code effects use printable ASCII marks and keep
+two-column glyphs and painted spaces intact. They are visual treatments
+only. `decrypt` and `errorcorrect` leave the input data unchanged.
+If `errorcorrect` selects a wide glyph, the colour changes but the glyph
+stays intact. A selected space has no visible error mark.
+
+```sh
+./gbolt animate --input benchmarks/banner.txt --width 40 --height 10 --text-anchor s \
+    --effect binarypath,matrix --frames 45 --seed 7 --colour rgb
+./gbolt animate Glyphbolt --width 9 --effect decrypt,errorcorrect --frames 31 --seed 7 --snapshot 43 --no-colour
+```
+
+The second command shows frame 12 of `errorcorrect`. Short runs can skip
+some of the symbols between the blank and finished frames.
+
+`print` starts at the bottom line of the text and keeps empty lines when
+the paper moves. `unstable` reflects letters at the canvas edges. Letters
+can overlap until they settle. In `vhstape`, shifted rows can run off the
+edges. On one line the static travels across the text. All three effects
+keep wide glyphs whole and move painted backgrounds with the letters.
+
+```sh
+printf 'Glyph\nbolt' | ./gbolt animate --effect print --frames 31 --seed 7 --width 5 --no-colour
+./gbolt animate --input benchmarks/banner.txt --width 40 --height 9 --text-anchor c \
+    --effect unstable,vhstape --frames 31 --seed 7 --snapshot 37 --colour rgb
+```
+
+The second command captures frame 6 of `vhstape`. Omit `--snapshot 37`
+to watch the letters scatter before the static starts.
 
 This loop previews the middle frame of each effect on the same banner.
 
@@ -137,14 +176,16 @@ The [grid limits](cli.md) apply. Supply visible text. An animation holds at most
 
 Use `grid.animate_effect(.Slide, 7, frames: 36, fps: 24)?` for the same seeded effect without terminal I/O. Iterate `glyphbolt.TEXT_EFFECTS` and call `effect.name()` for the CLI names. `glyphbolt.TextEffect.random(7, [.Rain, .Pour], [.Pour])` returns `.Some(.Rain)`. The two lists are optional. An empty inclusion list permits all names. An empty result returns `.None`. Pass the selected effect and the same seed to `animate_effect` to match the CLI.
 
-The lighting effects `.ColorShift`, `.Highlight`, `.Sweep`, `.Waves`, `.Beams`,
-`.LaserEtch`, `.Spotlights` and `.SynthGrid` sample the requested frame
-directly. They create no scene keys or motion callbacks. Calling
-`movie.track` replaces the lighting on that sprite.
+The effects from `.ColorShift` through `.VhsTape` sample the requested
+frame directly. They create no scene keys or motion callbacks. For
+`.Print`, `.Unstable` and `.VhsTape`, `movie.position(id, frame)?` includes
+the movement even when a glyph is hidden. Calling `movie.track` replaces
+the effect on that sprite.
 
-When upgrading from eight effects, add these eight variants to exhaustive
-matches on `TextEffect`. The `TEXT_EFFECTS` array now has 16 entries.
-Use an explicit inclusion list to keep the same seeded choices.
+When upgrading from 16 effects, add `.BinaryPath`, `.Decrypt`, `.ErrorCorrect`,
+`.Matrix`, `.Print`, `.Unstable` and `.VhsTape` to exhaustive matches on
+`TextEffect`. The `TEXT_EFFECTS` array now has 23 entries. Use an explicit
+inclusion list to keep the same seeded choices.
 
 To reuse one canvas, call `grid.animate_sequence([.Rain, .Pour], 7, 2, frames: 31, fps: 16)?`. The second argument is the seed and the third is the total number of passes. The result is a `TextSequence` with `frame_count()`, `sprite_count()` and `extent()`. Use `sequence.frame(108)?` to seek directly. This replaces motion tracks as needed. The result owns its grid and uses the clock of the full sequence.
 

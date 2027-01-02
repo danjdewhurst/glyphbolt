@@ -114,6 +114,20 @@ test "animation replaces either half of a wide glyph and clips complete symbols"
     assert movie.frame(1)?.grid.to_text(.Plain) == " é猫\n"
 }
 
+test "animation rechecks row order and overlapping scene widths on every seek" {
+    let src = layout("Axé\n\nZ", width: 5, height: 4, style: .{ bg: .Indexed(2) })?
+    let movie = src.animate(frames: 4)?
+    movie.track(0, .{
+        path: [.{ frame: 1, to: .{ x: 0, y: 0 } }, .{ frame: 2, to: .{ x: 4, y: 2 } },
+               .{ frame: 3, to: .{ x: 0, y: 0 } }],
+        scenes: [.{ frame: 1, text: "界" }, .{ frame: 2 }],
+    })?
+    assert movie.frame(0)?.grid.to_text(.Truecolour) == src.to_text(.Truecolour)
+    assert movie.frame(2)?.grid.to_text(.Plain) == " xé\n\nZ   A\n\n"
+    assert movie.frame(1)?.grid.to_text(.Plain) == " xé\n\nZ\n\n"
+    assert movie.frame(3)?.grid.to_text(.Truecolour) == src.to_text(.Truecolour)
+}
+
 test "animation keeps moving regional indicators in distinct cells" {
     let movie = layout("🇦\n🇧", width: 4)?.animate(frames: 2)?
     movie.track(1, .{ path: [.{ frame: 1, to: .{ x: 2, y: 0 } }] })?

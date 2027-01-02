@@ -1,11 +1,13 @@
 namespace glyphbolt
 
-// Sample a field of light directly at the original glyph positions. A
-// travelling band can cross a glyph many times without storing scene keys.
+// Sample colour and movement from the original glyph positions. A band
+// can cross a glyph many times without storing scene keys.
 @derive(Copy)
 priv enum LightPattern {
     ColorShift, Highlight, Sweep, Waves,
     Beams, LaserEtch { count: u64 }, Spotlights, SynthGrid,
+    BinaryPath, Decrypt, ErrorCorrect { count: u64 }, Matrix,
+    Print { count: u64 }, Unstable, VhsTape,
 }
 
 @derive(Copy)
@@ -43,9 +45,10 @@ priv fn spectrum_at(phase: u64) -> Colour {
     blend_rgb(SPECTRUM[i], SPECTRUM[(i + 1) % SPECTRUM.len()], (scaled % 1000).to_i64(), 1000)
 }
 
-// These effects only change the foreground. Keep backgrounds, including
-// painted spaces, and fade back to the original indexed or RGB colour.
-priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, opts: AnimationOptions) -> bool {
+// Keep backgrounds, including painted spaces. The original position
+// stays in the text bounds even when a tracking fault shifts the row.
+priv fn illuminate(mut ink: FrameGlyph, home: Point, field: Lighting, sample: LightFrame,
+                   opts: AnimationOptions) -> bool {
     // Beams and grid lines can hit either column of a wide glyph. The
     // laser passes behind already etched letters and stops at the tip.
     if sample.projection is .Beams { .. } | .Grid { .. } {
@@ -58,8 +61,8 @@ priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, opt
         }
     }
     let t = sample.progress / 1000
-    let x = ink.x - field.left
-    let y = ink.y - field.top
+    let x = home.x.to_u64() - field.left
+    let y = home.y.to_u64() - field.top
     let across = if field.seed & 1 == 0 { x } else { field.span - x }
     let target = ink.style.fg
     let original = animation_rgb(target, opts.foreground)
@@ -149,6 +152,13 @@ priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, opt
             let glow = if pulse & 1 == 0 { 0xb886ffu32 } else { 0x43dfedu32 }
             ink.style.fg = blend_rgb(0xffebff, glow, std.num.min(t - start, 200).to_i64(), 200)
         },
+        .BinaryPath | .Matrix => return trace_code(mut ink, sample, original),
+        .Decrypt => return decode_letter(mut ink, field.seed, t, original),
+        .ErrorCorrect(count) => {
+            correct_letter(mut ink, field.seed, sample.progress, count, original)
+            return true
+        },
+        .Print(_) | .Unstable | .VhsTape => return signal_ink(mut ink, sample, original),
     }
     if t > 800 { ink.style.fg = scene_blend(ink.style.fg, target, .{ at: (t - 800).to_i64(), span: 200 }, opts.foreground) }
     true
