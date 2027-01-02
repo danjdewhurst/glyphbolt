@@ -106,23 +106,39 @@ priv fn tmux_lines(height: u64) -> u64 needs { std.os.Libc } {
 
 // Never send the tail of an interrupted escape sequence to the shell.
 // After a suspension the runtime has cancelled the partial transfer.
-priv fn write_graphics(wire: str, reserve: str, cancel: str) -> bool
-    needs { std.os.Libc, std.os.ExitCleanup } {
+priv fn write_graphics(wire: [u8], reserve: [u8], cancel: str) -> bool
+    needs { std.os.Libc, std.os.ExitCleanup, std.sys.Clock } {
     let _ = std.os.ExitCleanup.register(1, cancel, -1, 1) ?? return false
-    loop {
-        let error = std.os.term_exit_write_bounded(1, reserve, FRAME_WRITE_MS)
-        if error == 0 { error = std.os.term_exit_write_bounded(1, wire, FRAME_WRITE_MS) }
-        if error == 0 { return std.os.ExitCleanup.clear() == 0 }
-        if error != std.os.EINTR || std.os.term_exit_take_resumed() == 0 {
-            let _ = std.os.ExitCleanup.finish()
-            return false
+    let total = reserve.len() + wire.len()
+    let at = 0u64
+    let idle = std.time.Timer.start()
+    while at < total {
+        if std.os.term_exit_take_resumed() != 0 {
+            at = 0
+            idle = std.time.Timer.start()
         }
+        let pending = if at < reserve.len() { reserve[at..] } else { wire[at - reserve.len()..] }
+        let (n, owned) = std.os.term_exit_write_owned_once(1, pending)
+        if owned == 0 { break }
+        if n > 0 {
+            at += n.to_u64()
+            // Limit stalls, not the time to send a large picture over SSH.
+            idle = std.time.Timer.start()
+            continue
+        }
+        if n != -std.os.EINTR.to_i64() && n != -std.os.EAGAIN.to_i64() { break }
+        if idle.elapsed_ns() >= FRAME_WRITE_MS * 1_000_000 { break }
+        let ready = std.os.term_poll(1, std.os.POLLOUT, 100)
+        if ready < 0 && ready != -std.os.EINTR { break }
     }
+    if at == total { return std.os.ExitCleanup.clear() == 0 }
+    let _ = std.os.ExitCleanup.finish()
+    false
 }
 
 priv fn print_graphics(req: Request, src: view glyphbolt.PixelImage,
                        protocol: glyphbolt.GraphicsProtocol, json: bool) -> Option<u8>
-    needs { std.sys.Stdio, std.os.Libc, std.os.ExitCleanup } {
+    needs { std.sys.Stdio, std.os.Libc, std.os.ExitCleanup, std.sys.Clock } {
     if req.graphics is .Auto && !graphics_fit(src) { return .None }
     let wire = src.to_graphics(protocol, req.graphics_options) catch { e => {
         if req.graphics is .Auto { return .None }
@@ -136,7 +152,10 @@ priv fn print_graphics(req: Request, src: view glyphbolt.PixelImage,
     let reserve = std.text.repeat("\n", lines)
     if lines > 0 {
         wire.push(reserve)
-        reserve.push("\x1b[${lines}A")
+        // tmux batches cursor movement but passes through a small image
+        // immediately. Erase the first reserved cell to flush movement
+        // at the image origin before tmux forwards the first packet.
+        reserve.push("\x1b[${lines}A\x1b[X")
     } else { wire.push("\n") }
     if write_graphics(wire, reserve, protocol.cancel_bytes(via)) { return .Some(0) }
     report(json, "output_error", "Could not write terminal graphics.")
