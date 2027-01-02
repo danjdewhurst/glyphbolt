@@ -353,6 +353,8 @@ class GraphicsCLI(unittest.TestCase):
             ("--passthrough", "tmux"), ("--graphics", "auto", "--passthrough", "screen"),
             ("--graphics", "sixel", "--passthrough", "other"), ("--escape-compression", "on"),
             ("--graphics", "auto", "--escape-compression", "on"),
+            ("--graphics", "probe", "--passthrough", "screen"),
+            ("--graphics", "probe", "--escape-compression", "off"),
             ("--graphics", "iterm2", "--escape-compression", "off"),
             ("--graphics", "kitty", "--escape-compression", "maybe"),
         ]:

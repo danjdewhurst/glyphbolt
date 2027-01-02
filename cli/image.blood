@@ -94,7 +94,6 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
         return 2
     } }
     let links = req.batch.links && !(opts.colour is .Plain) && req.output.is_empty() && std.sys.Stdio.is_tty(1)
-    let protocol = graphics_protocol(req.graphics)
     let bytes_left = MAX_BATCH_BYTES
     for i in 0..paths.len() {
         let path = paths[i].clone()
@@ -131,6 +130,13 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
                 if index > 0 { detail.push(" Limit the batch to 67108864 pixels and split complex SVGs across batches.") }
                 report(json, "image_limit", detail, index)
                 return 2
+            },
+        }
+        let protocol = graphics_protocol(req.graphics, src) catch {
+            ProbeError.Interrupted => return 130,
+            ProbeError.Terminal => {
+                report(json, "output_error", "Could not query or restore the terminal.")
+                return 1
             },
         }
         if protocol is .Some(selected) {
@@ -187,12 +193,14 @@ fewer opacity layers.
                       paths. No empty entries. Write ./- for a file named -.
   --null              With --files-from, separate paths with NUL instead.
   --no-orient         Ignore JPEG EXIF orientation (applied by default).
-  --graphics MODE     characters (default), auto, kitty, iterm2 or sixel.
-                      Auto needs a direct Kitty or iTerm2 3.5+ terminal,
-                      matching environment and reported pixel space.
-                      No probes. See the terminal hints below.
-                      Fall back to characters for pipes, saves, NO_COLOR,
-                      tmux, screen, Zellij, missing hints or character options.
+  --graphics MODE     characters (default), auto, probe, kitty, iterm2 or sixel.
+                      Auto checks Kitty or iTerm2 3.5+ hints. It sends no queries.
+                      Probe queries Kitty, iTerm2 and Sixel for a local still.
+                      Requires stdin and stdout on the same direct terminal.
+                      Reads up to 512 reply bytes for 150 ms. Avoid typing.
+                      Both need reported pixel space. Fall back to characters
+                      on missing support, pipes to stdout, saves, NO_COLOR,
+                      tmux, screen, Zellij or character options.
                       Explicit protocols send one still at source size to stdout,
                       even in a pipe. Omit --files-from, --output and cell options.
   --passthrough MODE  With explicit graphics: none (default), tmux or screen.
@@ -200,7 +208,7 @@ fewer opacity layers.
   --escape-compression on|off
                       Kitty zlib when smaller or Sixel repeats (default on).
                       For stills, opt into ANSI REP on stdout with --colour
-                      16, 256 or rgb (default off). Omit for auto or iterm2.
+                      16, 256 or rgb (default off). Omit for auto, probe or iterm2.
 
 Graphics limits: 4096 pixels per side, 2097152 pixels, 16 MiB per stream.
 Kitty uses RGBA. iTerm2 uses PNG (3.5+ for multipart over 786336 PNG bytes).
@@ -323,9 +331,11 @@ SVG drawing work across all files: four times the single-image limit.
 Playback: 1000000 frames, 134217728 cells, 536870912 canvas pixels,
 512 MiB across file passes. Continuous loops apply these limits per pass.
 Exit: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout error.
+Ctrl+C during the interactive probe exits with status 130.
 
 Examples:
   gbolt image examples/ridge.png --graphics auto
+  gbolt image examples/ridge.png --graphics probe
   gbolt image examples/ridge.png --graphics kitty --passthrough tmux
   gbolt image examples/ridge.png --graphics iterm2 | wc -c
   gbolt image examples/ridge.png --graphics sixel --escape-compression off

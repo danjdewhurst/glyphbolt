@@ -295,7 +295,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
         --raster-bg) words='transparent' ;;
         --format) if (( movie )); then words='$EXPORT_NAMES'; else words='$STILL_NAMES'; fi ;;
         --filter) words='$filters' ;;
-        --graphics) words='characters auto kitty iterm2 sixel' ;;
+        --graphics) words='characters auto probe kitty iterm2 sixel' ;;
         --passthrough) words='none tmux screen' ;;
         --escape-compression) words='on off' ;;
         --symbols) words='$symbols' ;;
@@ -371,7 +371,7 @@ _glyphbolt() {
         --raster-bg) choices=(transparent) ;;
         --format) if (( movie )); then choices=($EXPORT_NAMES); else choices=($STILL_NAMES); fi ;;
         --filter) choices=($filters) ;;
-        --graphics) choices=(characters auto kitty iterm2 sixel) ;;
+        --graphics) choices=(characters auto probe kitty iterm2 sixel) ;;
         --passthrough) choices=(none tmux screen) ;;
         --escape-compression) choices=(on off) ;;
         --symbols) choices=($symbols) ;;

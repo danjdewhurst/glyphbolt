@@ -246,7 +246,7 @@ Glyphbolt supports [TrueType fonts and background alpha](docs/exports.md#raster-
 | Stream images via iTerm2 graphics protocol | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Sixel output | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Graphics passthrough for tmux and screen | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Probe terminal capabilities interactively | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Probe terminal capabilities interactively | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Control escape sequence compression | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Set CPU thread limit | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Set conversion effort or quality budget | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
@@ -257,7 +257,7 @@ Glyphbolt supports [TrueType fonts and background alpha](docs/exports.md#raster-
 | Toggle image preprocessing | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Provide shell completion scripts | ✓ | ✓ | ✗ | ✓ | ✗ | ✗ |
 
-Glyphbolt sends [one decoded raster](docs/images.md#terminal-graphics) at its original size. Passthrough supports one explicit multiplexer. Compression controls ANSI cell repeats, Kitty zlib and Sixel repeats. Automatic selection checks the environment and output size without sending probes.
+Glyphbolt sends [one decoded raster](docs/images.md#terminal-graphics) at its original size. Passthrough supports one explicit multiplexer. Compression controls ANSI cell repeats, Kitty zlib and Sixel repeats. Automatic selection checks the environment and output size without sending queries. A separate [interactive probe](docs/images.md#interactive-probe) waits up to 150 ms for replies on a direct terminal.
 
 ### Browser tools
 
