@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import pty
 import select
 import signal
 import subprocess
@@ -74,6 +75,55 @@ class WatchImages(ImageCommands, unittest.TestCase):
             finally:
                 if p.poll() is None:
                     p.kill()
+
+    def test_missing_or_partial_file_during_a_save_keeps_the_last_good_frame(self):
+        for action in ("remove", "truncate"):
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp, "image.ppm")
+                path.write_bytes(WHITE)
+                with subprocess.Popen(["./gbolt", "image", path, "--watch", "--frames", "2", *FIXED],
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+                    try:
+                        self.assertTrue(select.select([p.stdout], [], [], 3)[0])
+                        self.assertEqual(p.stdout.readline(), b"##\n")
+                        if action == "remove":
+                            path.unlink()
+                        else:
+                            path.write_bytes(b"P3\n1 1\n")
+                        time.sleep(.34)
+                        path.write_bytes(DARK)
+                        out, err = p.communicate(timeout=3)
+                        self.assertEqual((p.returncode, out, err), (0, b"..\n", b""))
+                    finally:
+                        if p.poll() is None:
+                            p.kill()
+
+    def test_disconnected_terminal_stops_a_continuous_watch_without_sighup(self):
+        master, slave = pty.openpty()
+        try:
+            with subprocess.Popen(["./gbolt", "image", RIDGE, "--watch", "--continuous", "--json-errors", *FIXED],
+                                  stdout=slave, stdin=slave, stderr=subprocess.PIPE, start_new_session=True,
+                                  env={**os.environ, "TERM": "xterm-256color"}) as p:
+                try:
+                    data = bytearray()
+                    while CLEAR not in data:
+                        self.assertTrue(select.select([master], [], [], 3)[0])
+                        data.extend(os.read(master, 1024))
+                    os.close(master)
+                    master = None
+                    self.assertIn(p.wait(timeout=3), (0, 1))
+                    err = p.stderr.read()
+                    if p.returncode == 1:
+                        self.assertEqual(json.loads(err)["code"], "output_error")
+                    else:
+                        self.assertEqual(err, b"")
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+        finally:
+            os.close(slave)
+            if master is not None:
+                os.close(master)
 
     def test_invalid_or_missing_replacement_fails_cleanly(self):
         for action, status, code in (("remove", 1, "input_error"), ("truncate", 2, "invalid_image")):

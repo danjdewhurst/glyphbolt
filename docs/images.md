@@ -74,7 +74,7 @@ The 1,048,576-cell limit includes leading space. Terminal playback checks the ac
 
 ## Watch a file
 
-Use `--watch` to preview edits to a single local image. Glyphbolt draws the initial still and checks the path every 250 ms. It reopens a file when the identity or metadata changes and renders it again only when the bytes differ. Several rapid edits can appear as one change. Write a new image beside the original and rename it into place so a reader never sees a partial file.
+Use `--watch` to preview edits to a single local image. Glyphbolt draws the initial still and checks the path every 250 ms. It reopens the file when its identity or metadata changes and checks it again on the next poll. Only a change to the bytes produces a new picture. Several rapid edits can appear as one change. Write a new image beside the original and rename it into place so a reader never sees a partial file.
 
 ```sh
 ./gbolt image examples/ridge.png --watch --duration-ms 5000 --width 40
@@ -83,7 +83,7 @@ Use `--watch` to preview edits to a single local image. Glyphbolt draws the init
 
 The default duration is 30 seconds. Set `--duration-ms` from 1 to 3600000. Add `--frames N` to stop earlier after N pictures, including the initial one. A repaint after a job-control pause does not count as a file change. A terminal can run until interrupted with `--continuous` and neither limit. To watch an animated file, use its first still. Omit `--play`, `--snapshot` and slideshow options.
 
-A terminal reuses the area of the largest image so a smaller replacement leaves no stray rows. A pipe receives consecutive pictures without cursor controls or blank separators. Set both dimensions with `--stretch` for a fixed row count. Omit `--output` and `--format`. If the path disappears or a replacement cannot be read or decoded, the command restores the terminal and exits with a diagnostic. Use `--json-errors` for structured errors.
+A terminal reuses the area of the largest image so a smaller replacement leaves no stray rows. A pipe receives consecutive pictures without cursor controls or blank separators. Set both dimensions with `--stretch` for a fixed row count. Omit `--output` and `--format`. Initial errors stop the command immediately. If an edit briefly removes or truncates the file, Glyphbolt keeps the last picture and retries at the next two polls if time permits. If the problem persists, it restores the terminal and exits with a diagnostic. Use `--json-errors` for structured errors.
 
 ## Screen controls
 

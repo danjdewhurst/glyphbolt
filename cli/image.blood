@@ -315,7 +315,8 @@ Playback
   --watch             Show one local still and refresh it on change. Check
                       every 250 ms. Stop after 30 s or use --duration-ms N
                       (1-3600000), --frames N or terminal --continuous.
-                      The first image counts. Replace the file atomically.
+                      The first image counts. Retry a failed update twice
+                      if time remains. Prefer atomic replacement.
   --duration-ms N      Limit --watch in milliseconds. Output goes to stdout.
   --play              Play one GIF, APNG or animated WebP. Stdin works too.
   --snapshot N        Select a composited frame instead. Count from 0.
