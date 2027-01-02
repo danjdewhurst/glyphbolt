@@ -400,11 +400,15 @@ class GraphicsCLI(unittest.TestCase):
         for env, protocol in [(KITTY, "kitty"), (ITERM, "iterm2")]:
             expected = self.render(protocol, data=WHITE) + b"\r\n"
             self.assertEqual(self.terminal(env, "--graphics", "auto"), expected)
+            for defaults in (("--preprocess", "off"), ("--effort", "exact")):
+                self.assertEqual(self.render(protocol, *defaults, data=WHITE) + b"\r\n", expected)
+                self.assertEqual(self.terminal(env, "--graphics", "auto", *defaults), expected)
             self.assertNotEqual(self.terminal(env), expected)
             for extra in [{"NO_COLOR": "yes"}, {"TMUX": "1"}, {"STY": "test"}, {"ZELLIJ": "0"},
                           {"TERM": "dumb"}, {"TERM": "unknown"}]:
                 self.assertEqual(self.terminal(env | extra, "--graphics", "auto"), self.terminal(env | extra))
-            for flags in [("--width", "5"), ("--no-colour",), ("--ascii",), ("--symbols", "blocks")]:
+            for flags in [("--width", "5"), ("--no-colour",), ("--ascii",), ("--symbols", "blocks"),
+                          ("--preprocess", "on"), ("--effort", "balanced")]:
                 self.assertEqual(self.terminal(env, "--graphics", "auto", *flags), self.terminal(env, *flags))
         for env in [{"TERM": "xterm-kitty"}, {"TERM_PROGRAM": "iTerm.app"}, KITTY | ITERM]:
             self.assertEqual(self.terminal(env, "--graphics", "auto"), self.terminal(env))

@@ -126,9 +126,14 @@ dimensions with `--auto-contrast --ramp ' @' --dither diffusion` and checks
 the [two-symbol result](diffusion.txt). Both workloads are informational.
 
 The [preview workload](preview.txt) samples the ridge at 24 columns with
-`--effort balanced --preprocess on --ascii --no-colour`. The Blood benchmark
-`bench_image_preview` measures sampling and plain text conversion for a
-640 × 360 input at 80 columns, with decoding and preprocessing excluded.
+`--effort balanced --preprocess on --ascii --no-colour`. It measures both options together.
+A base revision without the fixture has no time for this workload.
+
+Compare `bench_image_ascii`, `bench_image_preview` and `bench_image_fast`
+to isolate exact, balanced and fast sampling. They use the same 640 × 360
+source and 80-column plain output with no decoding or preprocessing.
+`bench_image_preview_median` uses balanced sampling, RGB median ink and
+tone preprocessing at the same dimensions.
 
 The [watch workload](watch.txt) measures the first picture only. Run
 `glyphbolt image examples/ridge.png --watch --frames 1 --width 24 --ascii --no-colour`.

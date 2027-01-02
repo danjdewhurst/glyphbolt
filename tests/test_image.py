@@ -363,6 +363,27 @@ class ImageCLI(ImageCommands, unittest.TestCase):
         self.assertEqual(self.render(*args, "--preprocess", "on", data=b"P6\n1 1\n255\n\x96\x64\x32"),
                          b"\x1b[38;2;160;99;36m4\x1b[0m\n")
 
+    def test_balanced_preview_matches_the_same_samples_as_an_exact_image(self):
+        # Reduce 128 x 64 to two cells. Build a second image containing only
+        # the 4 x 4 centre samples per subcell in the expected order.
+        def pixel(x, y):
+            return bytes((2 * x, 4 * y, (x + y) % 5 * 60, (x * y) % 251))
+
+        src = rgba(128, 64, b"".join(pixel(x, y) for y in range(64) for x in range(128)))
+        for across, down, flags in (
+            (1, 1, ("--symbols", "ascii", "--dither", "ordered")),
+            (1, 2, ("--symbols", "half")),
+            (2, 4, ("--symbols", "braille", "--outline", "12:32")),
+            (4, 8, ("--symbols", "match")),
+        ):
+            w, h = 8 * across, 4 * down
+            subset = rgba(w, h, b"".join(pixel((2 * x + 1) * 64 // w, (2 * y + 1) * 32 // h)
+                                         for y in range(h) for x in range(w)))
+            args = ("--stretch", "--width", "2", "--height", "1", "--preprocess", "on",
+                    "--colour", "rgb", "--cell-colour", "median", *flags)
+            expected = self.render(*args, data=subset)
+            self.assertEqual(self.render(*args, "--effort", "balanced", data=src), expected)
+
     def test_effort_failures_before_input(self):
         for args in (("--effort", "high"), ("--preprocess", "auto"), ("--effort", "fast", "--effort", "exact"),
                      ("--preprocess", "on", "--graphics", "kitty"), ("--effort", "fast", "--formats")):

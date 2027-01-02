@@ -114,7 +114,8 @@ class ImagePlayback(ImageCommands, unittest.TestCase):
     def test_sampled_frames_match_full_stream(self):
         for options in (("--symbols", "half", "--colour", "rgb"), ("--ramp", ".@",
                          "--dither", "noise", "--seed", "9", "--colour", "16", "--quantise", "din99d"),
-                        ("--symbols", "braille", "--outline", "12:32", "--no-colour")):
+                        ("--symbols", "braille", "--outline", "12:32", "--no-colour"),
+                        ("--symbols", "ascii", "--effort", "fast", "--preprocess", "on", "--colour", "rgb")):
             args = (FLIGHT, "--width", "32", *options)
             out = self.render("--play", *args)
             self.assertNotIn(b"\x1b[?", out)

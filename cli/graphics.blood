@@ -48,6 +48,7 @@ priv fn check_graphics(mut req: Request, seen: Set<str>) fails { Usage } {
     // cell size, colour mode or file destination.
     for flag in seen.items_view() {
         if (flag == "--relative" && !req.motion.relative) || (flag == "--polite" && !req.motion.polite) { continue }
+        if (flag == "--preprocess" && !req.image.preprocess) || (flag == "--effort" && req.image.effort is .Exact) { continue }
         if flag is "--input" | "--no-orient" | "--graphics" | "--passthrough" | "--escape-compression" {
             continue
         }

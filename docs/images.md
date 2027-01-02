@@ -221,6 +221,8 @@ For a quick preview, `--effort balanced` reads up to four evenly spaced points p
 
 Use `--preprocess on` for low-contrast pictures, especially with a small terminal palette. This applies the same tone stretch as `--auto-contrast` once, then increases each RGB channel's distance from the adjusted brightness by a quarter, clamped to 0–255. Greys stay neutral. In plain or greyscale output only the stretch matters. The default is `off`. An explicit `--auto-contrast` still works when preprocessing is off.
 
+The defaults `--preprocess off` and `--effort exact` also work with terminal graphics. Other values require character output. Automatic graphics selection then uses characters.
+
 ## Image contrast, outlines and dithering
 
 All three effects are off by default. They run in this order.
