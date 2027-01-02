@@ -38,7 +38,7 @@ priv fn check_image_playback(mut req: Request, seen: Set<str>) fails { Usage } {
         }
         return
     }
-    if !req.output.is_empty() {
+    if !req.output.is_empty() && req.animation_format.is_none() {
         fail Usage { message: "Use --snapshot with --output or redirect the frame stream." }
     }
     if req.playback.continuous && (seen.contains("--loops") || seen.contains("--frames") ||
@@ -137,6 +137,14 @@ priv fn image_animation(req: Request, move options: glyphbolt.ImageOptions, mode
         return 2
     } }
     if count * cols * rows > MAX_PLAYBACK_WORK { return playback_limit(json) }
+    if req.animation_format.is_some() {
+        return publish_movie(req, count, mode, raster, json, []) { index =>
+            match try rendered_frame(req, mut reader, renderer, index) {
+                .Ok(frame) => .Some(move frame),
+                .Err(e) => { let _ = image_animation_error(e, json); .None },
+            }
+        }
+    }
     let writer = frame_writer(play, mode, terminal)
     let result = play_image_frames(req, mut reader, renderer, mode, mut writer, count) catch { e => {
         let closed = end_playback(writer, .Done, json)
@@ -146,23 +154,29 @@ priv fn image_animation(req: Request, move options: glyphbolt.ImageOptions, mode
     end_playback(writer, result, json)
 }
 
+priv fn rendered_frame(req: Request, mut reader: glyphbolt.ImageAnimation, renderer: glyphbolt.ImageRenderer,
+                       index: u64) -> FileFrame fails { glyphbolt.ImageError } {
+    let position = index % reader.info().frame_count
+    let frame = reader.select(position)? ?? fail .Invalid
+    // The options and canvas size have already passed the checks.
+    let grid = renderer.render(frame.pixels) ?? fail .Invalid
+    let fps = req.playback.fps
+    let delay_ns = if fps > 0 { fixed_delay(index, fps) } else { image_delay_ns(frame.delay_ns, req.motion.speed) }
+    FileFrame { grid: move grid, delay_ns }
+}
+
 priv fn play_image_frames(req: Request, mut reader: glyphbolt.ImageAnimation,
                           renderer: glyphbolt.ImageRenderer, mode: glyphbolt.ColourMode,
                           mut writer: FrameWriter, count: u64) -> PlaybackResult
     needs { std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } fails { glyphbolt.ImageError } {
-    let info = reader.info()
     let play: view Playback = req.playback
     let index = 0u64
     let elapsed_ns = 0u64
     while play.continuous || index < count {
-        let position = index % info.frame_count
-        let frame = reader.select(position)? ?? fail .Invalid
-        // The options and canvas size have already passed the checks.
-        // The remaining failure would be an invalid decoded pixel buffer.
-        let grid = renderer.render(frame.pixels) ?? fail .Invalid
+        let frame = rendered_frame(req, mut reader, renderer, index)?
+        let grid = move frame.grid
         let start = elapsed_ns / 1000
-        if play.fps > 0 { elapsed_ns = (index + 1) * 1_000_000_000 / play.fps }
-        else { elapsed_ns += image_delay_ns(frame.delay_ns, req.motion.speed) }
+        elapsed_ns += frame.delay_ns
         let last = !play.continuous && index + 1 == count
         let text = grid.to_text(mode, req.quantisation)
         let result = write_frame(mut writer, text, grid.width(), grid.height(), start, elapsed_ns / 1000 - start, last)
@@ -172,15 +186,24 @@ priv fn play_image_frames(req: Request, mut reader: glyphbolt.ImageAnimation,
     .Done
 }
 
-priv fn slideshow(req: Request, sheet: glyphbolt.ImageSheet, length: u64, mode: glyphbolt.ColourMode,
-                  terminal: bool, json: bool) -> u8
-    needs { std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } {
+priv fn slideshow(req: Request, sheet: glyphbolt.ImageSheet, paths: [str], mode: glyphbolt.ColourMode,
+                  terminal: bool, raster: Option<glyphbolt.RasterFont>, json: bool) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } {
+    let length = paths.len()
     let count = play_count(req, length, 1) ?? return playback_limit(json)
     let (cols, rows) = sheet.slide_size() catch { e => {
         report(json, "image_layout", e.message())
         return 2
     } }
     if count * cols * rows > MAX_PLAYBACK_WORK { return playback_limit(json) }
+    if req.animation_format.is_some() {
+        return publish_movie(req, count, mode, raster, json, paths) { index =>
+            match try sheet.slide_grid(index % length) {
+                .Ok(grid) => .Some(FileFrame { grid: move grid, delay_ns: req.motion.slides_ms * 1_000_000 }),
+                .Err(e) => { report(json, "image_layout", e.message()); .None },
+            }
+        }
+    }
     let writer = frame_writer(req.playback, mode, terminal)
     let index = 0u64
     let duration = req.motion.slides_ms * 1000

@@ -129,7 +129,7 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, terminal: bool,
         } }
     }
     if req.motion.slides_ms > 0 {
-        return slideshow(req, sheet, paths.len(), opts.colour, terminal, json)
+        return slideshow(req, sheet, paths, opts.colour, terminal, raster, json)
     }
     if req.format.is_some() {
         let grid = sheet.into_grid() catch { e => {
@@ -195,7 +195,7 @@ Playback
   --play              Play one GIF, APNG or animated WebP. Stdin works too.
   --snapshot N        Select a composited frame instead. Count from 0.
                       Omit grid, links, labels, border, margins and centring
-                      with --play or --snapshot. Only stills can use --output.
+                      with --play or --snapshot. Use --format gif or webp to save playback.
   --slideshow-ms N    Show each still for 1-60000 ms. Accept paths or a list.
                       Allow borders, labels, margins and centring. No grid or links.
   --speed N           Scale file speed by percent (1-10000, default 100).
@@ -267,7 +267,7 @@ Shape matching (these options select --symbols match):
   --intensity N       Dither strength (0-100%, default 100). Zero disables it.
   --seed N            Unsigned 64-bit seed for --dither noise (default 0).
 
-${export_help()}
+${export_help(true)}
   --output FILE       Save all images in one file. Default: create only.
   --overwrite         Allow replacing a different regular file.
   --json-errors       Write code and message to stderr as JSON. An error on

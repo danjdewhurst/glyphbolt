@@ -152,26 +152,78 @@ pub fn animate_drawing(input: str, opts: DrawOptions, inspect: |view str| -> ())
     move seq
 }
 
+/// Sequential grid export with the same bounds, frame numbering and
+/// inspections as terminal playback. Only one canvas is live at a time.
+pub struct DrawingFrames {
+    priv input: view str
+    priv sequence: DrawingSequence
+    priv ascii: bool
+    priv drawing: Drawing = Drawing.new()
+    priv offset: u64 = 0
+    priv index: u64 = 0
+}
+
+pub fn DrawingFrames.new(input: view str, opts: DrawOptions, inspect: |view str| -> ())
+    -> DrawingFrames from { input } fails { DrawError } {
+    let sequence = animate_drawing(input, opts, inspect)?
+    // Only timing and source lines are needed after validation. Release
+    // the terminal bytes before callers start allocating pixel buffers.
+    for picture in mut sequence.pictures { picture.text = "" }
+    DrawingFrames { input, sequence: move sequence, ascii: opts.ascii }
+}
+
+pub fn DrawingFrames.frame_count(reader: DrawingFrames) -> u64 { reader.sequence.count }
+
+priv fn draw_frame(mut reader: DrawingFrames, line: u64) -> Grid fails { DrawError } {
+    while reader.offset < reader.input.len() && reader.drawing.lines < line {
+        let start = reader.offset
+        let end = std.bytes.next_line(reader.input, mut reader.offset)
+        let command = reader.input[start..end].clone()
+        let _ = reader.drawing.execute_event(command)?
+    }
+    let grid = reader.drawing.grid(reader.ascii)?
+    let area = reader.drawing.bounds()
+    let common = reader.sequence.area
+    let left = (area.x - common.x).to_u64()
+    for i in 0..grid.rows.len() { grid.rows[i].left += left }
+    grid.top = (area.y - common.y).to_u64()
+    grid.columns = common.width
+    grid.lines = common.height
+    move grid
+}
+
+/// A replay error ends the stream. Never retry a partially applied command.
+pub fn DrawingFrames.next(mut reader: DrawingFrames) -> Option<AnimationFrame> fails { DrawError } {
+    let index = reader.index
+    if index >= reader.sequence.count { return .None }
+    let length = reader.sequence.pictures.len()
+    let picture = index % length
+    let line = reader.sequence.pictures[picture].line
+    reader.index = reader.sequence.count
+    if picture == 0 && index != 0 {
+        // A repeated pass re-executes the script. Never reset the total
+        // work counter or allow unlimited parsing of long comments.
+        if (index / length + 1) * reader.input.len() > MAX_DRAW_OUTPUT_BYTES {
+            fail DrawError { line, kind: .Limit }
+        }
+        let work = reader.drawing.canvas.work
+        reader.drawing = Drawing { canvas: Canvas { work } }
+        reader.offset = 0
+    }
+    let time_us = index / length * reader.sequence.pass_us + reader.sequence.pictures[picture].time_us
+    let duration_us = reader.sequence.pictures[picture].duration_us
+    let grid = draw_frame(mut reader, line)?
+    reader.index = index + 1
+    .Some(AnimationFrame { index, time_us, duration_us, grid: move grid })
+}
+
 /// Obtain one frame on the common canvas for a still export. Validate the
 /// same limits and report inspections once, just as for normal playback.
 /// Replay only the selected prefix, without keeping a grid for each frame.
 pub fn snapshot_drawing(input: str, opts: DrawOptions, index: u64, inspect: |view str| -> ())
     -> Option<Grid> fails { DrawError } {
-    let seq = animate_drawing(input, opts, inspect)?
-    let .Some(frame) = seq.frame(index) else { return .None }
-    let drawing = Drawing.new()
-    let next = 0u64
-    while next < input.len() && drawing.lines < frame.line {
-        let start = next
-        let end = std.bytes.next_line(input, mut next)
-        let _ = drawing.execute_event(input[start..end])?
-    }
-    let grid = drawing.grid(opts.ascii)?
-    let area = drawing.bounds()
-    let left = (area.x - seq.area.x).to_u64()
-    for i in 0..grid.rows.len() { grid.rows[i].left += left }
-    grid.top = (area.y - seq.area.y).to_u64()
-    grid.columns = seq.area.width
-    grid.lines = seq.area.height
-    .Some(move grid)
+    let reader = DrawingFrames.new(input, opts, inspect)?
+    if index >= reader.frame_count() { return .None }
+    let line = reader.sequence.pictures[index % reader.sequence.pictures.len()].line
+    .Some(draw_frame(mut reader, line)?)
 }

@@ -16,6 +16,7 @@ from test_render import NAMES, run
 
 
 FORMATS = "ansi bbcode html irc plain png ps svg tga troff".split()
+MOVIE_FORMATS = sorted(FORMATS + ["gif", "webp"])
 RIDGE = Path("examples/ridge.png")
 FONT = Path("tests/images/shapes.ttf")
 
@@ -58,15 +59,16 @@ class ExportTests(unittest.TestCase):
             self.assertNotIn(b"\x1b", p.stderr)
 
     def test_discovery_and_completions(self):
-        self.assertEqual(self.both("--export-formats").decode().splitlines(), FORMATS)
+        self.assertEqual(self.both("--export-formats").decode().splitlines(), MOVIE_FORMATS)
         self.assertNotIn(b"html", self.both("image", "--formats"))
         self.assertIn(b"--export-formats", self.both("--help"))
-        for command in ("banner", "text", "draw", "image", "diagram", "animate", "--export-formats"):
+        for command in ("banner", "text", "draw", "image", "diagram", "animate", "simulate", "--export-formats"):
             help_text = self.both(command, "--help").decode()
             self.assertIn("--format NAME", help_text)
             self.assertIn("--raster-font FILE", help_text)
             self.assertIn("--raster-bg VALUE", help_text)
-            for fmt in FORMATS:
+            movies = command in ("animate", "simulate", "draw", "image", "--export-formats")
+            for fmt in MOVIE_FORMATS if movies else FORMATS:
                 self.assertIn(fmt, help_text)
         for shell in ("bash", "zsh"):
             completion = self.both("completions", shell).decode()
@@ -76,7 +78,7 @@ class ExportTests(unittest.TestCase):
             self.assertIn(" ".join(FORMATS), completion)
         script = """
             eval "$(./gbolt completions bash)"
-            for cmd in banner text draw image diagram animate; do
+            for cmd in banner text draw image diagram animate simulate; do
                 COMP_WORDS=(glyphbolt "$cmd" --format "")
                 COMP_CWORD=3
                 _glyphbolt
@@ -85,7 +87,8 @@ class ExportTests(unittest.TestCase):
         """
         result = subprocess.run(["bash", "--noprofile", "--norc", "-c", script],
                                 capture_output=True, check=True, text=True, timeout=5)
-        self.assertEqual(result.stdout.splitlines(), [" ".join(FORMATS)] * 6)
+        still, movie = " ".join(FORMATS), " ".join(MOVIE_FORMATS)
+        self.assertEqual(result.stdout.splitlines(), [still, still, movie, movie, still, movie, movie])
 
     def test_explicit_terminal_formats_preserve_existing_bytes(self):
         for args in (("image", RIDGE, "--width", "40"),

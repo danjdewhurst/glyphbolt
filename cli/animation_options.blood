@@ -91,7 +91,7 @@ priv fn check_playback_options(req: Request, seen: Set<str>) fails { Usage } {
         if play.continuous || play.alternate || play.hold_ms.is_some() {
             fail Usage { message: "Omit --continuous, --alternate-screen and --hold-ms with --snapshot." }
         }
-    } else if !req.output.is_empty() {
+    } else if !req.output.is_empty() && req.animation_format.is_none() {
         fail Usage { message: "Use --snapshot with --output or redirect the frame stream." }
     }
     if play.continuous && (seen.contains("--frames") || play.loops > 0 || play.hold_ms.is_some()) {
@@ -121,6 +121,9 @@ priv fn check_animation_options(mut req: Request, seen: Set<str>) fails { Usage 
     if req.playback.loops == 0 { req.playback.loops = 1 }
     // The effect list is at most 512 bytes and each numeric factor is at most one million.
     let total = req.playback.frames * req.playback.effects.len() * req.playback.loops
+    if req.animation_format.is_some() && total > glyphbolt.MAX_ENCODED_FRAMES {
+        fail Usage { message: "Use at most 2046 frames across all effects and loops for GIF or WebP." }
+    }
     if total > glyphbolt.MAX_ANIMATION_FRAMES {
         fail Usage { message: "Use at most 1000000 frames across all effects and loops." }
     }
@@ -133,7 +136,7 @@ priv fn animation_help() -> str {
     let effects = effect_names(" ")
     "Play inline on an ANSI terminal. Pipes and TERM=dumb get consecutive frames
 of equal height without delays or cursor controls. Frame 0 starts blank.
-One frame shows the finished text. Only snapshots support --output.
+One frame shows the finished text. Use --output with --snapshot or --format gif or webp.
 
   --list-effects     Print one name per line and exit. Use on its own.
   --effect LIST      One or more names in order (default wipe). Use random

@@ -41,7 +41,7 @@ glyphbolt image ridge.png --width 80 --symbols half --colour rgb
 glyphbolt image ridge.png beacon.svg --grid 2 --width 79 --frame --labels --centre-x --ascii --no-colour
 ```
 
-**Animated images.** Start with a zero-based `--snapshot` of one GIF, APNG or animated WebP. For a bounded stream, replace it with `--play --frames 12`. The CLI honours stored timing only on a terminal. Use `--slideshow-ms 900` for a list of stills.
+**Animated images.** Start with a zero-based `--snapshot` of one GIF, APNG or animated WebP. For a bounded stream, replace it with `--play --frames 12`. The CLI uses stored timing on a terminal and in animated exports. Use `--slideshow-ms 900` for a list of stills.
 
 ```sh
 glyphbolt image flight.png --snapshot 7 --width 32 --ascii --no-colour
@@ -86,6 +86,8 @@ Inspect the result in a monospaced view at the destination width. Compare a seco
 - If a logo is only recognisable at a larger width, keep the requested limit and report which details were lost. Preserve important words as readable text alongside the art when appropriate.
 
 For a still file, choose a name from `glyphbolt --export-formats` and pass `--format NAME`. Use `--snapshot N` for an animation frame. Check the saved dimensions and colours in an independent reader. Use `--raster-bg transparent` for a transparent PNG or TGA. A file extension alone does not select a format.
+
+To save a finite animation, omit `--snapshot` and terminal controls. For example, `glyphbolt animate Bolt --width 8 --frames 12 --format gif --output bolt.gif`. Use `--format webp` for lossless RGBA. Keep each frame at least 10 ms for GIF or 1 ms for WebP. Use `--plays N` to set the file play count (default 1, zero for infinite). Check the frame count, delays and play count in an independent reader.
 
 Check the exit status and keep stderr separate. For automation, add `--json-errors` and read the `code` field on failure. Use `--output FILE` for a new file. This sends the art to the file instead of stdout. Only use `--overwrite` when replacement is authorised.
 

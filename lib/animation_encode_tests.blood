@@ -1,0 +1,252 @@
+namespace glyphbolt
+
+priv fn encoded_pixel() -> PixelImage {
+    PixelImage { width: 1, height: 1, rgba: [10, 20, 30, 255] }
+}
+
+test "animation encoder switches GIF palettes and clears an opaque first frame" {
+    // Four visible colours fill the first table. A transparent slot is
+    // still required to clear the canvas for the next frame.
+    let writer = AnimationEncoder.new(.Gif, 3)?
+    let frame = PixelImage { width: 4, height: 1, rgba: [
+        0, 0, 0, 255, 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255,
+    ] }
+    let first = frame.rgba.clone()
+    writer.add(frame.pixels(), 15_000_000)?
+    frame.rgba = [22, 11, 7, 0, 90, 80, 70, 127, 17, 34, 51, 128, 0, 0, 0, 255]
+    writer.add(frame.pixels(), 15_000_000)?
+    assert frame.rgba[0] == 22 && frame.rgba[7] == 127 && frame.rgba[11] == 128
+    frame.rgba = Vec.filled<u8>(16, 0)
+    writer.add(frame.pixels(), 70_000_000)?
+    let data = writer.finish()?
+    assert decode_image(data)?.rgba.view_of().eq(first)
+    let reader = open_animation(data)?
+    let info = reader.info()
+    assert info.format is .Gif && info.frame_count == 3 && info.width == 4 && info.height == 1
+    assert info.loop_count == .Some(2) && info.plays() == 3
+    assert reader.next()? is .Some(a) && a.delay_ms == 20 && a.pixels.rgba.eq(first)
+    let .Some(b) = reader.next()? else { assert false; return }
+    assert b.delay_ms == 10 && b.pixels.rgba[..8].eq(b"\x00\x00\x00\x00\x00\x00\x00\x00")
+    assert b.pixels.rgba[8..].eq(b"\x11\x22\x33\xff\x00\x00\x00\xff")
+    assert reader.next()? is .Some(c) && c.delay_ms == 70 && c.pixels.rgba.eq(frame.rgba)
+    assert reader.next()? is .None
+}
+
+test "animation encoder signals WebP alpha first seen on a later frame" {
+    let writer = AnimationEncoder.new(.Webp, 3)?
+    let frame = encoded_pixel()
+    writer.add(frame.pixels(), 40_000_000)?
+    frame.rgba[3] = 0
+    writer.add(frame.pixels(), 40_000_000)?
+    let data = writer.finish()?
+    assert data[20] == 0x12
+    let reader = open_animation(data)?
+    assert reader.info().plays() == 3
+    assert reader.next()? is .Some(first) && first.pixels.rgba[3] == 255
+    assert reader.next()? is .Some(last) && last.pixels.rgba.eq(frame.rgba)
+}
+
+test "animation encoder borrows reader frames and keeps WebP hidden RGB and alpha" {
+    let source = animation_webp()?
+    let reader = open_animation(source)?
+    let writer = AnimationEncoder.new(.Webp, reader.info().plays())?
+    while reader.next()? is .Some(frame) {
+        writer.add(frame.pixels, std.num.max(frame.delay_ns, 1_000_000))?
+    }
+    let data = writer.finish()?
+    assert std.bytes.load_u32_le(data, 4).to_u64() + 8 == data.len() && data[20] == 0x12
+    let decoded = open_animation(data)?
+    assert decoded.info().eq(reader.info())
+    reader.rewind()?
+    let at = 44u64
+    while reader.next()? is .Some(original) {
+        let .Some(frame) = decoded.next()? else { assert false; return }
+        assert frame.delay_ns == std.num.max(original.delay_ns, 1_000_000)
+        assert frame.pixels.rgba.eq(original.pixels.rgba)
+        assert data[at..at + 4].eq(b"ANMF") && data[at + 23] == 2
+        assert data[at + 24..at + 28].eq(b"VP8L")
+        let size = std.bytes.load_u32_le(data, at + 28).to_u64()
+        at += 32 + size + (size & 1)
+        if (size & 1) == 1 { assert data[at - 1] == 0 }
+    }
+    assert at == data.len() && decoded.next()? is .None
+    assert decode_image(data)?.rgba.view_of().eq(decode_image(source)?.rgba)
+}
+
+test "animation encoder rounds cumulative deadlines without dropping identical frames" {
+    let frame = encoded_pixel()
+    for format in [AnimationFormat.Gif, AnimationFormat.Webp] {
+        let tick = if format is .Gif { 10_000_000u64 } else { 1_000_000u64 }
+        let writer = AnimationEncoder.new(format, 0)?
+        for i in 0u64..60 {
+            writer.add(frame.pixels(), (i + 1) * 1_000_000_000 / 60 - i * 1_000_000_000 / 60)?
+        }
+        let data = writer.finish()?
+        if format is .Webp { assert data[20] == 2 }
+        let reader = open_animation(data)?
+        assert reader.info().frame_count == 60 && reader.info().loop_count == .Some(0)
+        let elapsed = 0u64
+        for i in 1u64..=60 {
+            let .Some(actual) = reader.next()? else { assert false; return }
+            elapsed += actual.delay_ns
+            assert elapsed == (i * 1_000_000_000 / 60 + tick / 2) / tick * tick
+        }
+        assert elapsed == 1_000_000_000 && reader.next()? is .None
+    }
+}
+
+test "animation encoder validates play counts and one-frame timing at both format limits" {
+    let frame = encoded_pixel()
+    assert (try AnimationEncoder.new(.Apng)) is .Err(.UnsupportedFormat)
+    for format in [AnimationFormat.Gif, AnimationFormat.Webp] {
+        let gif = format is .Gif
+        let plays = if gif { 65_536u64 } else { 65_535u64 }
+        let tick = if gif { 10_000_000u64 } else { 1_000_000u64 }
+        let limit = if gif { 655_350_000_000u64 } else { 16_777_215_000_000u64 }
+        assert (try AnimationEncoder.new(format, plays + 1)) is .Err(.InvalidPlays)
+        assert (try AnimationEncoder.new(format, std.u64.MAX)) is .Err(.InvalidPlays)
+        let empty = AnimationEncoder.new(format)?
+        assert (try empty.finish()) is .Err(.Empty)
+        let once = AnimationEncoder.new(format)?
+        for delay in [0u64, tick - 1, limit + 1, std.u64.MAX] {
+            assert (try once.add(frame.pixels(), delay)) is .Err(.InvalidDelay)
+        }
+        once.add(frame.pixels(), tick)?
+        let single = once.finish()?
+        let one = open_animation(single)?
+        assert one.info().plays() == 1 && one.info().frame_count == 1
+        if gif { assert one.info().loop_count is .None }
+        else { assert one.info().loop_count == .Some(1) }
+        assert one.next()? is .Some(a) && a.delay_ns == tick
+        let many = AnimationEncoder.new(format, plays)?
+        many.add(frame.pixels(), limit)?
+        let data = many.finish()?
+        let reader = open_animation(data)?
+        assert reader.info().plays() == plays && reader.info().loop_count == .Some(65_535)
+        assert reader.next()? is .Some(b) && b.delay_ns == limit
+    }
+}
+
+test "animation encoder checks hostile dimensions and packing before taking a frame" {
+    for format in [AnimationFormat.Gif, AnimationFormat.Webp] {
+        let writer = AnimationEncoder.new(format)?
+        for (w, h) in [(std.u64.MAX, 2u64), (3, std.u64.MAX), (16385, 1), (4096, 4097)] {
+            let bad = PixelImage { width: w, height: h, rgba: [] }
+            assert (try writer.add(bad.pixels(), 10_000_000)) is .Err(.PixelLimit)
+        }
+        for (w, h, n) in [(0u64, 1u64, 0u64), (1, 0, 0), (1, 1, 3), (1, 1, 5)] {
+            let bad = PixelImage { width: w, height: h, rgba: Vec.filled<u8>(n, 255) }
+            assert (try writer.add(bad.pixels(), 10_000_000)) is .Err(.InvalidFrame)
+        }
+        let side = MAX_IMAGE_SIDE
+        let wide = PixelImage { width: side, height: 1, rgba: Vec.filled<u8>(side * 4, 255) }
+        let tall = PixelImage { width: 1, height: side, rgba: wide.rgba.clone() }
+        writer.add(wide.pixels(), 10_000_000)?
+        assert (try writer.add(tall.pixels(), 10_000_000)) is .Err(.SizeMismatch)
+        assert (try writer.add(wide.pixels(), std.u64.MAX)) is .Err(.InvalidDelay)
+        let data = writer.finish()?
+        let reader = open_animation(data)?
+        assert reader.info().frame_count == 1 && reader.info().width == side
+        assert reader.next()? is .Some(a) && a.pixels.rgba.eq(wide.rgba)
+    }
+}
+
+test "animation encoder checks complete byte counts and recovers from a late failure" {
+    let flat = PixelImage { width: 32, height: 32, rgba: Vec.filled<u8>(4096, 255) }
+    let varied = flat.clone()
+    for i in 0u32..1024 {
+        varied.rgba.put_u32_le(i.to_u64() * 4, (i * 1_478_671) | 0x8000_0000)
+    }
+    for format in [AnimationFormat.Gif, AnimationFormat.Webp] {
+        assert (try AnimationEncoder.new(format, 0, 0)) is .Err(.ByteLimit)
+        assert (try AnimationEncoder.new(format, 0, MAX_IMAGE_BYTES + 1)) is .Err(.ByteLimit)
+        let tiny = AnimationEncoder.new(format, 0, 1)?
+        assert (try tiny.add(flat.pixels(), 10_000_000)) is .Err(.ByteLimit)
+        assert (try tiny.finish()) is .Err(.Empty)
+        let full = AnimationEncoder.new(format, 0)?
+        full.add(flat.pixels(), 16_500_000)?
+        full.add(flat.pixels(), 16_500_000)?
+        let expected = full.finish()?
+        let exact = AnimationEncoder.new(format, 0, expected.len())?
+        exact.add(flat.pixels(), 16_500_000)?
+        assert (try exact.add(varied.pixels(), 17_500_000)) is .Err(.ByteLimit)
+        exact.add(flat.pixels(), 16_500_000)?
+        assert exact.finish()?.view_of().eq(expected)
+        let short = AnimationEncoder.new(format, 0, expected.len() - 1)?
+        short.add(flat.pixels(), 16_500_000)?
+        assert (try short.add(flat.pixels(), 16_500_000)) is .Err(.ByteLimit)
+        let prefix = short.finish()?
+        assert open_animation(prefix)?.info().frame_count == 1
+    }
+}
+
+@tag("stress")
+test "animation encoder fits the final frame within both readers' block limits" {
+    let src = encoded_pixel()
+    for format in [AnimationFormat.Gif, AnimationFormat.Webp] {
+        let writer = AnimationEncoder.new(format, 0)?
+        for _ in 0..MAX_ENCODED_FRAMES { writer.add(src.pixels(), 10_000_000)? }
+        assert (try writer.add(src.pixels(), 10_000_000)) is .Err(.FrameLimit)
+        let data = writer.finish()?
+        let reader = open_animation(data)?
+        assert reader.info().frame_count == MAX_ENCODED_FRAMES
+        assert reader.select(MAX_ENCODED_FRAMES - 1)? is .Some(last) && last.pixels.rgba.eq(src.rgba)
+    }
+}
+
+test "animation encoder checks the cumulative work budget before compression" {
+    let frame = PixelImage { width: 1024, height: 1024, rgba: Vec.filled<u8>(4 * 1024 * 1024, 255) }
+    let writer = AnimationEncoder.new(.Webp)?
+    writer.add(frame.pixels(), 10_000_000)?
+    // Simulate the rest of a 512-frame prefix without encoding 2 GiB.
+    writer.count = MAX_ANIMATION_PIXELS / (frame.width * frame.height)
+    assert (try writer.add(frame.pixels(), 10_000_000)) is .Err(.PixelLimit)
+}
+
+test "animation encoder keeps an explicit GIF palette for a transparent identity grey ramp" {
+    let frame = PixelImage { width: 256, height: 1, rgba: [] }
+    for i in 0u32..256 {
+        frame.rgba.push_u32_le(if i == 0 { 0 } else { 0xff00_0000 | (i * 0x010101) })
+    }
+    let writer = AnimationEncoder.new(.Gif)?
+    writer.add(frame.pixels(), 30_000_000)?
+    frame.rgba.put_u32_le(0, 0xff00_00ff)
+    frame.rgba.put_u32_le(4, 0)
+    writer.add(frame.pixels(), 30_000_000)?
+    let data = writer.finish()?
+    assert !data[13..16].eq(b"\x00\x00\x00")
+    let reader = open_animation(data)?
+    let .Some(first) = reader.next()? else { assert false; return }
+    assert first.pixels.rgba[3] == 0 && first.pixels.rgba[4..8].eq(b"\x01\x01\x01\xff")
+    assert first.pixels.rgba[8..].eq(frame.rgba[8..])
+    let .Some(last) = reader.next()? else { assert false; return }
+    assert last.pixels.rgba[..4].eq(frame.rgba[..4]) && last.pixels.rgba[7] == 0
+    assert last.pixels.rgba[8..].eq(frame.rgba[8..])
+}
+
+test "animation encoder prevents libwebp timestamp rollover at a rounded deadline" {
+    let writer = AnimationEncoder.new(.Webp)?
+    let frame = encoded_pixel()
+    for _ in 0..128 { writer.add(frame.pixels(), 16_777_215_000_000)? }
+    // 128 maximum delays leave exactly 127 ms before signed overflow.
+    assert (try writer.add(frame.pixels(), 127_500_000)) is .Err(.DurationLimit)
+    writer.add(frame.pixels(), 127_499_999)?
+    let data = writer.finish()?
+    let reader = open_animation(data)?
+    assert reader.select(128)? is .Some(last) && last.delay_ms == 127
+}
+
+test "animation encoder retains a smooth 256-level grey ramp in a 255-colour GIF" {
+    let frame = PixelImage { width: 256, height: 1, rgba: [] }
+    for i in 0u32..256 { frame.rgba.push_u32_le(0xff00_0000 | (i * 0x010101)) }
+    let writer = AnimationEncoder.new(.Gif)?
+    writer.add(frame.pixels(), 40_000_000)?
+    let data = writer.finish()?
+    let pixels = decode_image(data)?.rgba
+    let changes = 0u64
+    for i in 0u64..256 {
+        let at = i * 4
+        if !pixels[at..at + 4].eq(frame.rgba[at..at + 4]) { changes += 1 }
+    }
+    assert changes == 1
+}

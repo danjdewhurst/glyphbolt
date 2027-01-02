@@ -35,6 +35,8 @@ priv struct Request {
     sample: str = "Glyphbolt"
     destination: str = ""
     format: Option<glyphbolt.ExportFormat> = .None
+    animation_format: Option<glyphbolt.AnimationFormat> = .None
+    plays: Option<u64> = .None
     raster_font: str = ""
     raster_bg: Option<u32> = .None
     output: str = ""
@@ -143,7 +145,14 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
         },
         "--sample" => { req.sample = value.clone() },
         "--to" => { req.destination = value.clone() },
-        "--format" => { req.format = .Some(parse_format(value)?) },
+        "--format" => {
+            match value {
+                "gif" => { req.animation_format = .Some(.Gif) },
+                "webp" => { req.animation_format = .Some(.Webp) },
+                _ => { req.format = .Some(parse_format(value)?) },
+            }
+        },
+        "--plays" => { req.plays = .Some(animation_number(key, value, 0, 65_536)?) },
         "--raster-font" => { req.raster_font = value.clone() },
         "--raster-bg" => { req.raster_bg = .Some(raster_background(value)?) },
         "--output" => { req.output = value.clone() },

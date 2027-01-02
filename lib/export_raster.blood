@@ -5,7 +5,26 @@ namespace glyphbolt
 pub const MAX_RASTER_PIXELS: u64 = MAX_EXPORT_BYTES / 4
 priv const MAX_RASTER_GLYPHS: u64 = 512
 
-priv struct RasterMask { alpha: [u8; 256] = [0u8; 256] }
+priv struct RasterMask {
+    present: bool = true
+    alpha: [u8; 256] = [0u8; 256]
+}
+
+/// Reuse the same face and outline budget across an animation. Missing
+/// glyphs count once, just like glyphs that have a usable outline.
+pub struct Rasterizer {
+    priv options: ExportOptions
+    priv cache: RasterCache = .{}
+}
+
+priv struct RasterCache {
+    masks: std.BTreeMap<u32, RasterMask> = std.BTreeMap.new()
+    remaining: u64 = MAX_OUTLINE_EDGES
+}
+
+pub fn Rasterizer.new(opts: ExportOptions = .{}) -> Rasterizer from { opts } {
+    Rasterizer { options: opts }
+}
 
 // Use a precomposed glyph when the face can represent a sequence such
 // as e + acute. Keep one advance even when a cluster needs shaping.
@@ -24,29 +43,36 @@ priv fn raster_key(text: view str, width: u64) -> u32 {
     scalar * 2 + (width - 1).to_u32()
 }
 
-priv fn raster_masks(grid: Grid, font: RasterFont) -> std.BTreeMap<u32, RasterMask> fails { ExportError } {
-    let sampler = outline_sampler(font)
+priv fn raster_masks(grid: Grid, font: RasterFont, mut cache: RasterCache)
+    fails { ExportError } {
     let codes = Set.new<u32>()
     walk_grid(grid, false, false) { _x, _y, text, width, _style =>
         if width <= 2 && codes.len() <= MAX_RASTER_GLYPHS && !std.text.is_whitespace(std.text.decode_char(text, 0).c) &&
            (width != 1 || !cell_shapes(text, { _a, _b, _c, _d => () })) {
-            let _ = codes.insert(raster_key(text, width))
+            let key = raster_key(text, width)
+            if cache.masks.get_view(key).is_none() { let _ = codes.insert(key) }
         }
     }
-    if codes.len() > MAX_RASTER_GLYPHS { fail .FontLimit }
-    let result = std.BTreeMap.new<u32, RasterMask>()
+    if cache.masks.len() + codes.len() > MAX_RASTER_GLYPHS { fail .FontLimit }
+    if codes.is_empty() { return }
+    let sampler = outline_sampler(font)
+    sampler.sink.remaining = cache.remaining
     for key in codes.items_view() {
         let areas = [0u64; 256]
         let cells = 1 + (key & 1).to_u64()
-        sample_outline(font, mut sampler, key / 2, mut areas, cells) catch {
-            ShapeFontError.Glyphs => continue,
-            ShapeFontError.Limit => fail .FontLimit, _ => fail .InvalidFont,
+        let sampled = try sample_outline(font, mut sampler, key / 2, mut areas, cells)
+        cache.remaining = sampler.sink.remaining
+        if sampled is .Err(error) {
+            match error {
+                ShapeFontError.Glyphs => { cache.masks.insert(key, RasterMask { present: false }); continue },
+                ShapeFontError.Limit => fail .FontLimit,
+                _ => fail .InvalidFont,
+            }
         }
         let mask = RasterMask {}
         for i in 0..cells * CELL_WIDTH * CELL_HEIGHT { mask.alpha[i] = areas[i].to_u8() }
-        result.insert(key, move mask)
+        cache.masks.insert(key, move mask)
     }
-    result
 }
 
 // Straight alpha, including partially covered edges on a translucent
@@ -79,7 +105,7 @@ priv fn raster_character(mut dst: [u8], stride: u64, x: u64, y: u64, width: u64,
     if width == 1 && cell_shapes(text, { dx, dy, w, h =>
         paint_rect(mut dst, stride, x + dx, y + dy, w, h, ink)
     }) { return }
-    if width <= 2 && masks.len() > 0 && masks.get_view(raster_key(text, width)) is .Some(mask) {
+    if width <= 2 && masks.len() > 0 && masks.get_view(raster_key(text, width)) is .Some(mask) && mask.present {
         let columns = CELL_WIDTH * width
         for row in 0..CELL_HEIGHT {
             for col in 0..columns {
@@ -110,10 +136,22 @@ priv fn raster_character(mut dst: [u8], stride: u64, x: u64, y: u64, width: u64,
     }
 }
 
-priv fn export_raster(grid: Grid, format: ExportFormat, opts: ExportOptions)
-    -> Vec<u8> fails { ExportError } {
+/// Render one grid as straight RGBA8. Each returned frame owns its pixels.
+pub fn Rasterizer.render(mut painter: Rasterizer, grid: Grid) -> PixelImage fails { ExportError } {
+    check_export(grid)?
+    paint_grid(mut painter, grid)?
+}
+
+priv fn paint_grid(mut painter: Rasterizer, grid: Grid) -> PixelImage fails { ExportError } {
     let (width, height) = export_size(grid, MAX_RASTER_PIXELS)?
-    let masks = if opts.raster_font is .Some(font) { raster_masks(grid, font)? } else { std.BTreeMap.new() }
+    if painter.options.raster_font.is_some() {
+        let cache = std.mem.replace<RasterCache>(mut painter.cache, .{})
+        let .Some(font) = painter.options.raster_font else { fail .InvalidFont }
+        let result = try raster_masks(grid, font, mut cache)
+        painter.cache = move cache
+        if result is .Err(error) { fail error }
+    }
+    let opts = painter.options
     let canvas = opts.raster_background ?? 0x000000ff
     let rgba = Vec.filled<u8>(width * height * 4, 0)
     if canvas != 0 { paint_rect(mut rgba, width, 0, 0, width, height, canvas) }
@@ -127,9 +165,16 @@ priv fn export_raster(grid: Grid, format: ExportFormat, opts: ExportOptions)
             paint_rect(mut rgba, width, left, top, advance * CELL_WIDTH, CELL_HEIGHT, bg)
         }
         let ink = (export_ink(colours.fg, if bg & 255 == 0 { 0 } else { bg >> 8 }) << 8) | 255
-        raster_character(mut rgba, width, left, top, advance, text, ink, bg, masks)
+        raster_character(mut rgba, width, left, top, advance, text, ink, bg, painter.cache.masks)
     }
-    let src = image.Image { w: width.to_u32(), h: height.to_u32(), pixels: move rgba }
+    PixelImage { width, height, rgba: move rgba }
+}
+
+priv fn export_raster(grid: Grid, format: ExportFormat, opts: ExportOptions)
+    -> Vec<u8> fails { ExportError } {
+    let painter = Rasterizer.new(opts)
+    let frame = paint_grid(mut painter, grid)?
+    let src = image.Image { w: frame.width.to_u32(), h: frame.height.to_u32(), pixels: move frame.rgba }
     if format is .Png { image.png_encode(src) ?? fail .Limit }
     else { image.tga_encode(src, compression: .Rle, origin: .TopLeft) ?? fail .Limit }
 }

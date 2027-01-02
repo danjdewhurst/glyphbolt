@@ -1,0 +1,199 @@
+namespace glyphbolt
+
+// Leave room for the GIF loop extension (including its sub-blocks) and
+// trailer. Each frame costs two blocks, or two chunks in lossless WebP.
+pub const MAX_ENCODED_FRAMES: u64 = (MAX_IMAGE_CHUNKS - 4) / 2
+
+@derive(Copy, Eq)
+pub enum AnimationEncodeError {
+    UnsupportedFormat, InvalidPlays, InvalidDelay, InvalidFrame, SizeMismatch,
+    Empty, FrameLimit, PixelLimit, ByteLimit, DurationLimit, Codec,
+}
+
+pub fn AnimationEncodeError.message(error: AnimationEncodeError) -> str {
+    match error {
+        .UnsupportedFormat => "Choose GIF or WebP for animation output.",
+        .InvalidPlays => "Use zero for infinite playback or up to 65536 plays for GIF and 65535 for WebP.",
+        .InvalidDelay => "Use a frame delay of 10 to 655350 ms for GIF or 1 to 16777215 ms for WebP.",
+        .InvalidFrame => "Supply a non-empty frame with four RGBA bytes per pixel.",
+        .SizeMismatch => "Give every frame the same pixel width and height.",
+        .Empty => "Add at least one frame before finishing the animation.",
+        .FrameLimit => "Encode up to 2046 frames per animation.",
+        .PixelLimit => "Use up to 16384 pixels per side, 16777216 per frame and 536870912 per animation.",
+        .ByteLimit => "Keep the encoded animation within the requested byte limit and 16 MiB.",
+        .DurationLimit => "Keep one WebP pass within 2147483647 milliseconds.",
+        .Codec => "The image codec could not encode this frame.",
+    }
+}
+
+/// A single pass of full-canvas frames. Only the encoded output persists.
+pub struct AnimationEncoder {
+    priv format: AnimationFormat
+    priv plays: u64
+    priv max_bytes: u64
+    priv width: u64 = 0
+    priv height: u64 = 0
+    priv count: u64 = 0
+    priv elapsed_ns: u64 = 0
+    priv data: Vec<u8> = []
+}
+
+/// Count total plays, including the first. Zero repeats forever.
+pub fn AnimationEncoder.new(format: AnimationFormat, plays: u64 = 1, max_bytes: u64 = MAX_IMAGE_BYTES)
+    -> AnimationEncoder fails { AnimationEncodeError } {
+    let max_plays = match format {
+        .Gif => 65_536u64, // Stored as extra repetitions after the first pass.
+        .Webp => 65_535u64,
+        .Apng => fail .UnsupportedFormat,
+    }
+    if plays > max_plays { fail .InvalidPlays }
+    if max_bytes == 0 || max_bytes > MAX_IMAGE_BYTES { fail .ByteLimit }
+    AnimationEncoder { format, plays, max_bytes }
+}
+
+/// Borrow one straight RGBA8 frame. A failed addition leaves the previous
+/// frames and their timing intact. The first successful frame fixes the size.
+pub fn AnimationEncoder.add(mut encoder: AnimationEncoder, frame: PixelView, delay_ns: u64)
+    fails { AnimationEncodeError } {
+    if encoder.count >= MAX_ENCODED_FRAMES { fail .FrameLimit }
+    frame.validate() catch {
+        ImageError.Limit => fail .PixelLimit,
+        _ => fail .InvalidFrame,
+    }
+    if encoder.count != 0 && (frame.width != encoder.width || frame.height != encoder.height) {
+        fail .SizeMismatch
+    }
+    if (encoder.count + 1) * frame.width * frame.height > MAX_ANIMATION_PIXELS { fail .PixelLimit }
+
+    // Round successive deadlines. Even MAX_ENCODED_FRAMES at the maximum
+    // delay fit in u64. Check each incoming delay before adding it.
+    let gif = encoder.format is .Gif
+    let tick = if gif { 10_000_000u64 } else { 1_000_000u64 }
+    let max_ticks = if gif { 65_535u64 } else { 16_777_215u64 }
+    if delay_ns < tick || delay_ns > max_ticks * tick { fail .InvalidDelay }
+    let elapsed = encoder.elapsed_ns + delay_ns
+    let end = (elapsed + tick / 2) / tick
+    let delay = end - (encoder.elapsed_ns + tick / 2) / tick
+    // libwebp reports cumulative timestamps in signed 32-bit milliseconds.
+    if !gif && end > std.i32.MAX.to_u64() { fail .DurationLimit }
+
+    if gif {
+        append_gif(mut encoder, frame, delay.to_u16())?
+    } else {
+        append_webp(mut encoder, frame, delay.to_u32())?
+    }
+    encoder.width = frame.width
+    encoder.height = frame.height
+    encoder.count += 1
+    encoder.elapsed_ns = elapsed
+}
+
+/// Consume the writer and return a complete GIF89a or animated WebP.
+pub fn AnimationEncoder.finish(move encoder: AnimationEncoder) -> Vec<u8> fails { AnimationEncodeError } {
+    if encoder.count == 0 { fail .Empty }
+    if encoder.format is .Gif { encoder.data.push(0x3b) }
+    else { encoder.data.put_u32_le(4, (encoder.data.len() - 8).to_u32()) }
+    move encoder.data
+}
+
+// Both pinned codecs require an owning image.Image. The copy also
+// lets GIF reduce the palette without touching the caller's pixels.
+priv fn encoding_raster(frame: PixelView) -> image.Image {
+    image.Image { w: frame.width.to_u32(), h: frame.height.to_u32(), pixels: frame.rgba.to_vec() }
+}
+
+// An identity grey ramp can cause readers such as Pillow to discard
+// the palette, then lose transparency when the next table arrives.
+priv fn gif_identity_ramp(table: [u8]) -> bool {
+    for i in 0..table.len() / 3 {
+        if std.bytes.load_u24_le(table, 3 * i) != i.to_u32() * 0x010101 { return false }
+    }
+    true
+}
+
+// The pinned still encoder writes a global table, an optional transparency
+// control block and a single full-size image. Use its LZW data unchanged.
+priv fn append_gif(mut encoder: AnimationEncoder, frame: PixelView, delay: u16)
+    fails { AnimationEncodeError } {
+    let first = encoder.count == 0
+    let repeat = first && encoder.plays != 1
+    // Screen and loop headers, control block, descriptor and final trailer.
+    let extra = (if first { 13u64 } else { 0 }) + (if repeat { 19u64 } else { 0 })
+    let fixed = encoder.data.len() + extra + 8 + 10 + 1
+    if fixed >= encoder.max_bytes { fail .ByteLimit }
+    let src = encoding_raster(frame)
+    let colours = prepare_gif_palette(mut src.pixels.view_of_mut())?
+    let still = image.gif_encode(src) ?? fail .Codec
+    let size = still[10] & 7
+    let entries = 2u64 << size
+    let end = 13 + 3 * entries
+    let control = still[end] == 0x21
+    let descriptor = if control { end + 8 } else { end }
+    let codes = still[descriptor + 10..still.len() - 1]
+
+    // Even an opaque first frame must enable a transparent canvas for
+    // later frames. Use an unused slot or grow a full power-of-two table.
+    let transparent = if control { still[end + 6] } else { std.num.min(colours, entries).to_u8() }
+    if !control && colours >= entries { size += 1 }
+    let palette = still[13..end].to_vec()
+    palette.resize_u8(6u64 << size, 0)
+    if control && transparent == 0 && gif_identity_ramp(palette) {
+        palette[2] = 1 // Change only the hidden blue of transparent black.
+    }
+    let local = !first && ((encoder.data[10] & 7) != size || !encoder.data[13..13 + palette.len()].eq(palette))
+    let table_bytes = if first || local { palette.len() } else { 0 }
+    if fixed + table_bytes + codes.len() > encoder.max_bytes { fail .ByteLimit }
+
+    if first {
+        encoder.data.push_bytes(still[..10])
+        encoder.data.push(0xf0 | size)
+        encoder.data.push(transparent)
+        encoder.data.push(0)
+        encoder.data.push_bytes(palette)
+    }
+    if repeat {
+        encoder.data.push_bytes(b"\x21\xff\x0bNETSCAPE2.0\x03\x01")
+        encoder.data.push_u16_le(if encoder.plays == 0 { 0 } else { (encoder.plays - 1).to_u16() })
+        encoder.data.push(0)
+    }
+    // Restore to transparent background after each full canvas.
+    encoder.data.push_bytes(b"\x21\xf9\x04\x09")
+    encoder.data.push_u16_le(delay)
+    encoder.data.push(transparent)
+    encoder.data.push(0)
+    encoder.data.push_bytes(still[descriptor..descriptor + 9])
+    if local {
+        encoder.data.push(0x80 | size)
+        encoder.data.push_bytes(palette)
+    } else { encoder.data.push(0) }
+    encoder.data.push_bytes(codes)
+}
+
+priv fn append_webp(mut encoder: AnimationEncoder, frame: PixelView, delay: u32)
+    fails { AnimationEncodeError } {
+    // RIFF, VP8X and ANIM on the first frame, then one ANMF per frame.
+    let extra = if encoder.count == 0 { 44u64 } else { 0u64 }
+    let fixed = encoder.data.len() + extra + 24
+    if fixed >= encoder.max_bytes { fail .ByteLimit }
+    let src = encoding_raster(frame)
+    let still = image.webp_encode(src) ?? fail .Codec
+    // Reuse the single VP8L chunk including its odd-byte pad.
+    let chunk = still[12..]
+    if fixed + chunk.len() > encoder.max_bytes { fail .ByteLimit }
+    if encoder.count == 0 {
+        encoder.data.push_bytes(b"RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x02\x00\x00\x00")
+        encoder.data.push_u24_le(src.w - 1)
+        encoder.data.push_u24_le(src.h - 1)
+        encoder.data.push_bytes(b"ANIM\x06\x00\x00\x00\x00\x00\x00\x00")
+        encoder.data.push_u16_le(encoder.plays.to_u16())
+    }
+    encoder.data[20] |= still[24] & 0x10 // VP8L alpha hint across all frames.
+    encoder.data.push_bytes(b"ANMF")
+    encoder.data.push_u32_le((16 + chunk.len()).to_u32())
+    encoder.data.push_bytes(b"\x00\x00\x00\x00\x00\x00")
+    encoder.data.push_u24_le(src.w - 1)
+    encoder.data.push_u24_le(src.h - 1)
+    encoder.data.push_u24_le(delay)
+    encoder.data.push(2) // Replace the entire canvas, including hidden RGB.
+    encoder.data.push_bytes(chunk)
+}

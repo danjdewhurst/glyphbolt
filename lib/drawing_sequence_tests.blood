@@ -123,6 +123,9 @@ test "drawing snapshots preserve grid bounds, style and report inspections only 
     let src = "fg red\ntext 0 0 e X\nrefresh\nbounds\ntext -2 -1 e 界\nrefresh\nclear\ntext 1 1 e Y"
     let opts = DrawOptions { loops: 2, colour: .Truecolour }
     let movie = draw_movie(src, opts)?
+    let inspections = 0u64
+    let .Ok(reader) = try DrawingFrames.new(src, opts) { _ => inspections += 1 } else { assert false; return }
+    assert reader.frame_count() == movie.frame_count()
     for i in 0..movie.frame_count() {
         let reports = 0u64
         let frame = snapshot_drawing(src, opts, i) { _ => reports += 1 }?
@@ -130,6 +133,19 @@ test "drawing snapshots preserve grid bounds, style and report inspections only 
         let .Some(grid) = frame else { assert false; continue }
         assert grid.width() == 4 && grid.height() == 3
         assert movie.frame(i) is .Some(f) && grid.to_text(.Truecolour) == f.text
+        let .Some(frame_grid) = reader.next()? else { assert false; continue }
+        assert frame_grid.index == i && frame_grid.grid.to_text(.Truecolour) == grid.to_text(.Truecolour)
+        assert movie.frame(i) is .Some(x) && frame_grid.time_us == x.time_us && frame_grid.duration_us == x.duration_us
     }
+    assert reader.next()? is .None && reader.next()? is .None
+    assert inspections == 1
     assert snapshot_drawing(src, opts, 6) { _ => }? is .None
+}
+
+test "drawing grids charge work across passes even for a small final canvas" {
+    let reader = DrawingFrames.new("text 0 0 e X", loops: 2) { _ => }?
+    assert reader.next()? is .Some(_)
+    reader.drawing.canvas.work = MAX_CANVAS_WORK
+    assert (try reader.next()) is .Err(e) && e.line == 1 && e.kind == .Limit
+    assert reader.next()? is .None
 }

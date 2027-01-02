@@ -145,12 +145,19 @@ test "slides use a shared extent with labels, margins and different image height
     let sheet = ImageSheet.new(2, opts, margin_x: 1, margin_y: 1, centre_y: true, labels: true)?
     sheet.add(still(2, 1, [255, 255]), "wide")?
     assert (try sheet.slide_size()) is .Err(.InvalidLayout)
+    assert (try sheet.slide_grid(0)) is .Err(.InvalidLayout)
     sheet.add(still(1, 2, [255, 255]), "tall")?
     let (cols, rows) = sheet.slide_size()?
     assert cols == 6 && rows == 7
     assert sheet.slide(0, .Plain)? == "\n\n @@@@\n wide\n\n\n\n"
     assert sheet.slide(1, .Plain)? == "\n @@@@\n @@@@\n @@@@\n @@@@\n tall\n\n"
     assert (try sheet.slide(2, .Plain)) is .Err(.InvalidLayout)
+    assert (try sheet.slide_grid(2)) is .Err(.InvalidLayout)
+    for i in [0u64, 1, 0] {
+        let slide = sheet.slide_grid(i)?
+        assert slide.width() == cols && slide.height() == rows
+        assert slide.to_text(.Plain) == sheet.slide(i, .Plain)?
+    }
     let grid = ImageSheet.new(1, ImageOptions {}, columns: 1)?
     grid.add(still(1, 1, [255]))?
     assert (try grid.slide_size()) is .Err(.InvalidLayout)
@@ -167,6 +174,13 @@ test "image sheet into_grid checks completion and preserves all tile offsets" {
         sheet.add(still(3, 1, [255, 0, 255]), "界é")?
         sheet.add(still(1, 3, [255, 0, 255]), "B")?
         sheet.add(PixelImage { width: 1, height: 1, rgba: [255, 0, 255, 0] }, "longer name")?
+        if columns == 0 {
+            for i in 0u64..3 {
+                let slide = sheet.slide_grid(i)?
+                assert slide.to_text(.Truecolour) == sheet.slide(i, .Truecolour)?
+                assert slide.to_text(.Plain) == sheet.slide(i, .Plain)?
+            }
+        } else { assert (try sheet.slide_grid(0)) is .Err(.InvalidLayout) }
         let plain = sheet.to_text(.Plain)?
         let rgb = sheet.to_text(.Truecolour)?
         let grid = sheet.into_grid()?

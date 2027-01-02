@@ -52,7 +52,7 @@ AB
 
 ### Checking and saving frames
 
-Use `--snapshot N` with either playback mode to print one frame without timing or cursor movement. Count from zero across all passes. Use `--output FILE` with a snapshot or a still drawing. Both accept [still export formats](exports.md), including PNG and SVG. To save all frames, redirect stdout. The original [radio mast](../examples/radio.draw) takes 760 ms per pass. Each frame occupies nine rows.
+Use `--snapshot N` with either playback mode to print one frame without timing or cursor movement. Count from zero across all passes. Use `--output FILE` with a snapshot or a still drawing. Both accept [still export formats](exports.md), including PNG and SVG. For [animated GIF or WebP](animation-encoding.md), omit `--snapshot` and use `--format gif` or `--format webp` with `--output FILE`. Redirect stdout to save a stream of text frames. The original [radio mast](../examples/radio.draw) takes 760 ms per pass. Each frame occupies nine rows.
 
 ```sh
 ./gbolt draw --play --input examples/radio.draw --ascii --no-colour | cmp - benchmarks/radio.txt

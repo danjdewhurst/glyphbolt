@@ -15,6 +15,8 @@ assert grid.cell(2, 0).is_none()
 
 [Animate a grid](animation.md#blood-library) with `grid.animate_effect(.Wipe, 7, frames: 30)?`. Iterate or sample owned frames without a terminal. For custom motion, set waypoints and scene keys on a sprite.
 
+[Save GIF or lossless WebP](animation-encoding.md#blood-library) with `glyphbolt.AnimationEncoder`. It accepts borrowed RGBA pixels. Use `glyphbolt.Rasterizer` to paint a series of grids with a shared font cache.
+
 [Simulate fire or dripping letters](simulations.md#blood-library) with `glyphbolt.Simulation.new(.Fire, 80, 24, seed: 7)?` or `.Drip`. Call `advance()` once per tick and `frame()` to sample the current grid.
 
 Use `glyphbolt.parse_figfont(source)?` for an in-memory font. Pass the result to `glyphbolt.render_figfont(text, font, options)?` or `glyphbolt.layout_figfont(text, font, options)?`. An optional `FigOptions` argument controls spacing, direction and hardblanks. `glyphbolt.read_font_zip(bytes)?` checks and expands a pack into names and UTF-8 source strings. Parse each source before use. For name discovery alone, call `glyphbolt.list_font_zip(bytes)?`.

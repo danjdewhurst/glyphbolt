@@ -6,8 +6,8 @@ priv fn help_text(command: Command) -> str {
     if command is .Image { return image_help() }
     if command is .Exports {
         return "Usage: glyphbolt --export-formats
-List still output names, one per line. Use image --formats for input.
-${export_help()}
+List output names, one per line. Use image --formats for input.
+${export_help(true)}
 
 Example: gbolt banner Bolt --format html --output bolt.html
 Exit: 0 success or closed pipe, 1 output error, 2 invalid arguments.
@@ -46,8 +46,8 @@ Brushes and tiles use single-column glyphs. Omit BRUSH for automatic lines.
   --repl           Read stdin live. Use show to print and quit to exit.
                    Show pending art on quit or EOF. No files or playback.
   --input FILE     Read a regular script file instead of stdin.
-${export_help()}
-  --output FILE    Save the final artwork or one playback --snapshot.
+${export_help(true)}
+  --output FILE    Save a drawing, one --snapshot or a GIF/WebP.
   --overwrite      Allow replacing a different regular output file.
   --ascii          Use ASCII line art and replace other Unicode with ?.
   --colour MODE    auto (plain when redirected), none, 16, 256 or rgb.
@@ -133,7 +133,7 @@ The last five options require --font. Use decimal masks. Zero permits any
 collision. The smush mode uses the font's own rules.
 "
         } else if command is .Animate { animation_help() } else { "" }
-        let output = if command is .Animate { "Save one --snapshot. Default: create only." }
+        let output = if command is .Animate { "Save one --snapshot or a GIF/WebP. Default: create only." }
                      else { "Save instead of writing to stdout. Default: create only." }
         let examples = if command is .Animate {
             "  glyphbolt animate --list-effects
@@ -162,7 +162,7 @@ $details
   --paragraphs       Join nonblank lines with a space before wrapping.
   --blank-lines MODE keep (default), trim outer rows or squeeze internal
                      gaps to one row and trim. Applies before positioning.
-${export_help()}
+${export_help(command is .Animate)}
   --output FILE      $output
   --overwrite        Allow replacement of a different regular file.
   --width N          Canvas columns 1..4096 (stdout terminal width or 80).
@@ -214,7 +214,7 @@ Pass text as one argument, pipe it or use --input FILE.
 Use COMMAND --help for options, defaults and examples.
 
   -h, --help           Print help.
-      --export-formats List still output names for --format.
+      --export-formats List output names for --format.
       --version        Print the build description (also with no arguments).
       --json-errors    Write code and message as JSON on stderr (default: text).
 
@@ -228,13 +228,13 @@ Exit codes: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout erro
 priv fn completions(shell: str) -> str fails { Usage } {
     let flags = "--format --raster-font --raster-bg --input --encoding --control --paragraphs --blank-lines --filter --output --overwrite --width --height --wrap --tab-width --text-anchor --canvas-anchor --viewport --ignore-terminal --ascii --colour --no-colour --preserve-colour --fg --bg --json-errors --help"
     let effects = effect_names(" ")
-    let animation = "$flags --list-effects --effect --include --exclude --frames --loops --fps --seed --snapshot --continuous --alternate-screen --hold-ms --no-newline --fade-background --gradient --gradient-steps --gradient-direction"
+    let animation = "--plays $flags --list-effects --effect --include --exclude --frames --loops --fps --seed --snapshot --continuous --alternate-screen --hold-ms --no-newline --fade-background --gradient --gradient-steps --gradient-direction"
     let banner = "$flags --font --font-entry --direction --horizontal --vertical --show-hardblank"
     let actions = "list inspect preview validate install"
     let diagrams = "--format --raster-font --raster-bg --direction --spacing-x --spacing-y --padding --coordinates --width --ignore-terminal --ascii --colour --no-colour --input --output --overwrite --json-errors --help"
-    let drawing = "--format --raster-font --raster-bg --repl --input --output --overwrite --ascii --colour --no-colour --play --step-ms --loops --frames --snapshot --no-newline --alternate-screen --hold-ms --json-errors --help"
-    let images = "--format --raster-font --raster-bg --formats --play --fps --frames --speed --loops --snapshot --slideshow-ms --alternate-screen --continuous --hold-ms --no-newline --no-orient --files-from --null --grid --margin --centre-x --centre-y --frame --labels --links --input --output --overwrite --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --repeat --classes --exclude --font --font-entry --glyphs --fill --palette --cell-colour --fg --quantise --threshold --alpha-threshold --matte --brightness --contrast --auto-contrast --dither --grain --intensity --seed --outline --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
-    let simulation = "--format --raster-font --raster-bg --width --height --ignore-terminal --ascii --colour --no-colour --frames --fps --seed --snapshot --continuous --alternate-screen --hold-ms --no-newline --output --overwrite --json-errors --help"
+    let drawing = "--plays --format --raster-font --raster-bg --repl --input --output --overwrite --ascii --colour --no-colour --play --step-ms --loops --frames --snapshot --no-newline --alternate-screen --hold-ms --json-errors --help"
+    let images = "--plays --format --raster-font --raster-bg --formats --play --fps --frames --speed --loops --snapshot --slideshow-ms --alternate-screen --continuous --hold-ms --no-newline --no-orient --files-from --null --grid --margin --centre-x --centre-y --frame --labels --links --input --output --overwrite --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --repeat --classes --exclude --font --font-entry --glyphs --fill --palette --cell-colour --fg --quantise --threshold --alpha-threshold --matte --brightness --contrast --auto-contrast --dither --grain --intensity --seed --outline --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
+    let simulation = "--plays --format --raster-font --raster-bg --width --height --ignore-terminal --ascii --colour --no-colour --frames --fps --seed --snapshot --continuous --alternate-screen --hold-ms --no-newline --output --overwrite --json-errors --help"
     let commands = "text banner diagram draw fonts image animate simulate completions --help --export-formats --version --json-errors"
     let symbols = "ascii dense blocks half braille sextants octants match"
     let classes = "ascii letters digits punctuation lines blocks"
@@ -243,13 +243,14 @@ priv fn completions(shell: str) -> str fails { Usage } {
     let colours = "default black red green yellow blue magenta cyan white bright-black bright-red bright-green bright-yellow bright-blue bright-magenta bright-cyan bright-white"
     if shell == "bash" {
         return "_glyphbolt() {
-    local words='$commands' i file paths=0 diagram=0 animate=0 cur=\"$${COMP_WORDS[COMP_CWORD]}\"
+    local words='$commands' i file paths=0 diagram=0 animate=0 movie=0 cur=\"$${COMP_WORDS[COMP_CWORD]}\"
     COMPREPLY=()
     for ((i=1; i<COMP_CWORD; i++)); do
         case \"$${COMP_WORDS[i]}\" in
             text) words='$flags'; break ;;
-            animate) words='$animation'; animate=1; break ;;
+            animate) words='$animation'; animate=1; movie=1; break ;;
             simulate)
+                movie=1
                 words='fire drip --help'
                 for ((i=i+1; i<COMP_CWORD; i++)); do
                     case \"$${COMP_WORDS[i]}\" in
@@ -260,8 +261,8 @@ priv fn completions(shell: str) -> str fails { Usage } {
                 break ;;
             banner) words='$banner'; break ;;
             diagram) words='$diagrams'; diagram=1; break ;;
-            draw) words='$drawing'; paths=1; break ;;
-            image) words='$images'; paths=1; break ;;
+            draw) words='$drawing'; paths=1; movie=1; break ;;
+            image) words='$images'; paths=1; movie=1; break ;;
             fonts) words='$actions' ;;
             preview) words='--width --sample --help --json-errors'; break ;;
             install) words='--to --help --json-errors'; break ;;
@@ -286,9 +287,9 @@ priv fn completions(shell: str) -> str fails { Usage } {
             fi
             words='$classes' ;;
         --gradient-direction) words='horizontal vertical diagonal reverse-diagonal' ;;
-        --frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--step-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
+        --plays|--frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--step-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
         --raster-bg) words='transparent' ;;
-        --format) words='$EXPORT_NAMES' ;;
+        --format) if (( movie )); then words='$EXPORT_NAMES'; else words='$STILL_NAMES'; fi ;;
         --filter) words='$filters' ;;
         --symbols) words='$symbols' ;;
         --classes) words='$classes' ;;
@@ -320,13 +321,14 @@ complete -o filenames -F _glyphbolt glyphbolt gbolt
         return "#compdef glyphbolt gbolt
 _glyphbolt() {
     local -a choices
-    local i paths=0 diagram=0 animate=0
+    local i paths=0 diagram=0 animate=0 movie=0
     choices=($commands)
     for ((i=2; i<CURRENT; i++)); do
         case $$words[i] in
             text) choices=($flags); break ;;
-            animate) choices=($animation); animate=1; break ;;
+            animate) choices=($animation); animate=1; movie=1; break ;;
             simulate)
+                movie=1
                 choices=(fire drip --help)
                 for ((i=i+1; i<CURRENT; i++)); do
                     case $$words[i] in
@@ -337,8 +339,8 @@ _glyphbolt() {
                 break ;;
             banner) choices=($banner); break ;;
             diagram) choices=($diagrams); diagram=1; break ;;
-            draw) choices=($drawing); paths=1; break ;;
-            image) choices=($images); paths=1; break ;;
+            draw) choices=($drawing); paths=1; movie=1; break ;;
+            image) choices=($images); paths=1; movie=1; break ;;
             fonts) choices=($actions) ;;
             preview) choices=(--width --sample --help --json-errors); break ;;
             install) choices=(--to --help --json-errors); break ;;
@@ -358,9 +360,9 @@ _glyphbolt() {
                 elif [[ $$words[CURRENT-1] == --effect ]]; then choices=($effects random); fi
             else choices=($classes); fi ;;
         --gradient-direction) choices=(horizontal vertical diagonal reverse-diagonal) ;;
-        --frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--step-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
+        --plays|--frames|--fps|--snapshot|--speed|--loops|--slideshow-ms|--step-ms|--hold-ms|--gradient|--gradient-steps|--fade-background) return ;;
         --raster-bg) choices=(transparent) ;;
-        --format) choices=($EXPORT_NAMES) ;;
+        --format) if (( movie )); then choices=($EXPORT_NAMES); else choices=($STILL_NAMES); fi ;;
         --filter) choices=($filters) ;;
         --symbols) choices=($symbols) ;;
         --classes) choices=($classes) ;;

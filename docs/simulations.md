@@ -24,7 +24,7 @@ Use `--frames N` for 1 to 1,000,000 frames and `--fps N` for 1 to 1,000 fps. A s
 
 Use `--snapshot` with a [still export format](exports.md) to save the rendered frame. For example, `./gbolt simulate drip --snapshot 15 --width 60 --height 18 --format png --output drip.png` creates a 480 × 288 image.
 
-Only snapshots take `--output FILE`. Choose a new file or use `--overwrite` to replace a regular file. Without `--format`, saved and redirected artwork defaults to plain text. Use `--colour 16`, `--colour 256` or `--colour rgb` to retain ANSI colours. Add `--ascii` for ASCII drawing characters. See [CLI behaviour](cli.md) for colour detection, file protection and JSON errors.
+Use `--output FILE` for a snapshot or a [GIF or WebP animation](animation-encoding.md). To save a full run, omit `--snapshot` and `--interactive`. Use `--format gif` or `--format webp`. Choose a new file or use `--overwrite` to replace a regular file. Without `--format`, saved and redirected artwork defaults to plain text. Use `--colour 16`, `--colour 256` or `--colour rgb` to retain ANSI colours. Add `--ascii` for ASCII drawing characters. See [CLI behaviour](cli.md) for colour detection, file protection and JSON errors.
 
 Pipes and `TERM=dumb` get consecutive frames without cursor controls or delays. Each frame has exactly the requested number of rows. Trailing spaces are omitted. `--no-newline` removes the final line ending only. Compare a stream with a snapshot in a shell.
 
