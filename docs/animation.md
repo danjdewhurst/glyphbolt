@@ -257,7 +257,9 @@ canvas and pauses playback. If it no longer fits, enlarge the window or
 quit. You can step through a large run even when its [playback limits](#limits)
 prevent playing it all at once.
 
-The picker uses raw keyboard input. Ctrl+Z has no binding in this mode.
+The picker uses raw keyboard input. If output is blocked, Ctrl+C interrupts
+the process with SIGINT to restore keyboard input before the screen.
+Ctrl+Z has no binding in this mode.
 A suspend signal (`SIGTSTP`) restores the terminal. On `SIGCONT`, the
 picker redraws the paused preview and any unfinished edit.
 

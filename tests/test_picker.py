@@ -228,19 +228,73 @@ class PickerTests(PlaybackTerminal, unittest.TestCase):
             self.read(b"Frame 4 ")
             self.finish(b"\r", b"Bolt\n")
 
+    def test_suspend_while_writing_keeps_the_draft(self):
+        with self.picker("./glyphbolt", "Bolt"):
+            termios.tcflow(self.slave, termios.TCOOFF)
+            try:
+                os.write(self.master, b"e!")
+                time.sleep(0.15)
+                self.proc.send_signal(signal.SIGTSTP)
+                self.wait_cooked()
+            finally:
+                termios.tcflow(self.slave, termios.TCOON)
+            self.wait_stopped()
+            self.read(CLOSE)
+            self.proc.send_signal(signal.SIGCONT)
+            self.assertIn(b"Bolt!|", self.read(b" discard"))
+            self.finish(b"\x03")
+
+    def wait_cooked(self):
+        until = time.monotonic() + 1
+        while time.monotonic() < until and termios.tcgetattr(self.slave) != self.original:
+            time.sleep(0.005)
+        self.assertEqual(termios.tcgetattr(self.slave), self.original)
+
+    def test_blocked_write_still_accepts_cancel_and_preserves_other_keys(self):
+        for cancel in (False, True):
+            with self.picker("./gbolt", "Bolt"):
+                termios.tcflow(self.slave, termios.TCOOFF)
+                try:
+                    os.write(self.master, b"e!")
+                    time.sleep(0.15)
+                    os.write(self.master, b"\x03" if cancel else b"?")
+                    if cancel:
+                        self.wait_cooked()
+                finally:
+                    termios.tcflow(self.slave, termios.TCOON)
+                if cancel:
+                    self.assertTrue(self.read(None).endswith(CLOSE))
+                    self.assertIn(self.proc.returncode, (-signal.SIGINT, 130))
+                else:
+                    self.read(b"Bolt!?|")
+                    self.finish(b"\x03")
+
+    def test_incomplete_alt_key_recovers_without_expiring_paste(self):
+        with self.picker("./glyphbolt", "Bolt"):
+            self.send(b"e", b" discard")
+            os.write(self.master, b"\x1b]")
+            time.sleep(0.45)
+            self.assertIn(b"Bolt!|", self.send(b"!", b" discard"))
+            os.write(self.master, PASTE + b"Sample")
+            time.sleep(0.45)
+            self.assertIn(b"Bolt!Sampleq|", self.send(b"q" + DONE, b" discard"))
+            self.finish(b"\x03")
+
+    def wait_stopped(self):
+        until = time.monotonic() + 2
+        while time.monotonic() < until:
+            pid, status = os.waitpid(self.proc.pid, os.WUNTRACED | os.WNOHANG)
+            if pid:
+                self.assertTrue(os.WIFSTOPPED(status))
+                return
+            time.sleep(0.005)
+        self.fail("picker did not suspend")
+
     def test_suspend_restores_cooked_mode_and_resume_repaints_the_draft(self):
         with self.picker("./glyphbolt", "Bolt"):
             self.send(b"e!", b" discard")
             self.proc.send_signal(signal.SIGTSTP)
-            until = time.monotonic() + 2
-            while time.monotonic() < until:
-                pid, status = os.waitpid(self.proc.pid, os.WUNTRACED | os.WNOHANG)
-                if pid:
-                    self.assertTrue(os.WIFSTOPPED(status))
-                    break
-                time.sleep(0.005)
-            else:
-                self.fail("picker did not suspend")
+            self.wait_stopped()
             self.assertTrue(self.read(CLOSE).endswith(CLOSE))
             self.restored()
             os.write(self.slave, b"$ fg\n")

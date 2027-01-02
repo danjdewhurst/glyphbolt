@@ -212,46 +212,77 @@ priv fn picker_loop(mut p: Picker, req: Request, opts: glyphbolt.Options, mut si
     let clock = std.time.Timer.start()
     let period = 1_000_000_000 / req.playback.fps
     let due = 0u64
+    let last_key = 0u64
+    let screen = ""
+    let sent = 0u64
+    let deadline = 0u64
     let dirty = true
     let clear = true
     loop {
+        let expired = !screen.is_empty() && clock.elapsed_ns() >= deadline
         let current = picker_size()
         if std.os.term_exit_take_resumed() != 0 || current != size {
             size = current
+            // A job-control stop or resize invalidates even a partial screen.
+            screen.clear()
             p.playing = false
             clear = true
             dirty = true
-        }
+        } else if expired { return .WriteFailed }
         if std.os.term_exit_resume_err_for(1) != 0 { return .WriteFailed }
-        if p.playing && clock.elapsed_ns() >= due {
-            p.frame += 1
-            p.playing = p.frame + 1 < p.movie.frame_count()
-            due += period
-            dirty = true
+        if screen.is_empty() {
+            if p.playing && clock.elapsed_ns() >= due {
+                p.frame += 1
+                p.playing = p.frame + 1 < p.movie.frame_count()
+                due += period
+                dirty = true
+            }
+            if dirty {
+                screen = picker_screen(p, opts, size, clear, req.seed) ?? return .FrameFailed
+                sent = 0
+                deadline = clock.elapsed_ns() + FRAME_WRITE_MS * 1_000_000
+                dirty = false
+                clear = false
+            }
         }
-        if dirty {
-            let screen = picker_screen(p, opts, size, clear, req.seed) ?? return .FrameFailed
-            if std.os.term_exit_write_bounded(1, screen, FRAME_WRITE_MS) != 0 { return .WriteFailed }
-            dirty = false
-            clear = false
-        }
-        // Poll for resizes even when the terminal is not a controlling TTY.
-        // Allow a short interval for the rest of a split escape sequence.
+        // A raw Ctrl+C is a byte. Keep reading keys during backpressure,
+        // retaining the unwritten bytes until this screen has drained.
         let delay = 100u64
+        if !screen.is_empty() {
+            let bytes: [u8] = screen
+            let (n, owned) = std.os.term_exit_write_owned_once(1, bytes[sent..])
+            if owned == 0 { return .WriteFailed }
+            if n > 0 { sent += n.to_u64() }
+            else if n != -std.os.EAGAIN.to_i64() && n != -std.os.EINTR.to_i64() { return .WriteFailed }
+            if sent == screen.len() { screen.clear() }
+            else {
+                let writable = std.os.term_poll(1, std.os.POLLOUT, 25)
+                if writable == -std.os.EINTR { continue }
+                if writable < 0 { return .WriteFailed }
+            }
+        }
+        // Poll for resizes even without a controlling TTY. An Esc prefix
+        // can start a cursor key, an Alt key or a terminal control string.
         if p.playing {
             let now = clock.elapsed_ns()
             delay = if due <= now { 0 } else { std.num.min(delay, (due - now + 999_999) / 1_000_000) }
         }
         if keys.mode is .Escape { delay = 60 }
+        if !screen.is_empty() || dirty { delay = 0 }
         let ready = std.os.term_poll(0, std.os.POLLIN, delay.to_i32())
         if ready == -std.os.EINTR { continue }
         if ready < 0 { return .ReadFailed }
         if ready == 0 {
-            if keys.mode is .Escape {
+            let idle = clock.elapsed_ns() - last_key
+            if keys.mode is .Escape && idle >= 60_000_000 {
                 keys.mode = .Normal
                 let result = picker_key(mut p, req, opts, size, .Escape)
                 if result != .Continue { return result }
                 dirty = true
+            } else if (keys.mode is .String | .StringEscape) && idle >= 250_000_000 {
+                // Alt+] can look like an unterminated OSC. Never expire a
+                // bracketed paste, whose contents must stay out of commands.
+                keys.mode = .Normal
             }
             continue
         }
@@ -261,13 +292,25 @@ priv fn picker_loop(mut p: Picker, req: Request, opts: glyphbolt.Options, mut si
         let (n, owned) = std.os.term_exit_read_owned_once(0, mut buf)
         if n == -std.os.EINTR.to_i64() || n == -std.os.EAGAIN.to_i64() { continue }
         if owned == 0 || n <= 0 { return .ReadFailed }
+        last_key = clock.elapsed_ns()
         let result = PickResult.Continue
         for i in 0..n.to_u64() {
             let .Some(key) = picker_byte(mut keys, buf[i]) else { continue }
             let was_playing = p.playing
             let editing = p.editing
             result = picker_key(mut p, req, opts, size, key)
-            if result == .Cancel { return result }
+            if result == .Cancel {
+                // During backpressure the signal guard restores cooked
+                // input first. Normal teardown writes the inverse first.
+                if buf[i] == 3 && std.os.term_poll(1, std.os.POLLOUT, 0) == 0 {
+                    let pid = std.os.current_pid().to_i32()
+                    if pid <= 0 { return .ReadFailed }
+                    provide { std.sys.ProcSys } {
+                        let _ = std.sys.ProcSys.send_signal(pid, std.os.SIGINT) ?? return .ReadFailed
+                    }
+                }
+                return result
+            }
             if result == .Print { break }
             if !was_playing && p.playing { due = clock.elapsed_ns() + period }
             if editing != p.editing { clear = true }
@@ -321,8 +364,6 @@ priv fn pick_text(req: Request, opts: glyphbolt.Options, input: str, move grid: 
     let result = if std.os.term_exit_step_for(1, 1, on, off) == 0 {
         picker_loop(mut p, req, opts, mut size)
     } else { PickResult.WriteFailed }
-    let _ = std.os.term_leave(0)
-    if result != .WriteFailed { let _ = std.os.term_poll(1, std.os.POLLOUT, FRAME_WRITE_MS.to_i32()) }
     if std.os.term_exit_finish_for(1, 1) != 0 || result == .WriteFailed {
         report(json, "output_error", "Could not write the picker or restore terminal state.")
         return 1
