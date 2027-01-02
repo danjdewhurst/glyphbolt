@@ -122,9 +122,9 @@ TOIlet can crop all four margins and apply a border. The pyfiglet option strips 
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
 | Raster images to ASCII | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Documented image conversion library API | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
-| Multiple input files per invocation | ✗ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| Multiple input files per invocation | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Fetch HTTP or HTTPS images | ✗ | ✗ | ✓ | ✓ | ✗ | ✗ |
-| Read file lists with newline or NUL separators | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Read file lists with newline or NUL separators | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | PNG and JPEG input | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | GIF input | ✓ | ✓ | ◐ | ✓ | ✓ | ✓ |
 | WebP and TIFF input | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -144,6 +144,7 @@ TOIlet can crop all four margins and apply a border. The pyfiglet option strips 
 | DDS and ICO input | ◐ | ◐ | ✗ | ✓ | ✗ | ✗ |
 
 - Glyphbolt combines the Blood 0.0.30 image and SVG packages with local decoders. The [static SVG profile](docs/images.md#static-svg) supports shapes, paths and linear gradients. Convert text to paths and flatten filters before use. See [formats and limits](docs/images.md#converting-images) and [supported image profiles](docs/images.md#supported-image-profiles).
+- Glyphbolt accepts [up to 64 local images](docs/images.md#image-batches-and-layout). Use paths or read a UTF-8 list from a regular file or stdin.
 - Chafa can use optional codecs. Its macOS ImageIO fallback accounts for the ◐ marks above. ImageIO decoded sample files for each of those formats on macOS 26.7.3, including 16-bit PGM. Other system versions may differ.
 - Both Blood tools use a decoder that detects TGA 2.0 files with a footer. Bloodscii can also fall back to the browser for formats such as SVG and AVIF. HEIF support depends on the browser.
 - GIF input can mean reading only the first frame. AIC needs `--only-save` to mix GIFs with stills or process several GIFs together.
@@ -199,13 +200,15 @@ Bloodscii uses ordered dithering for Braille. AIC offers Floyd–Steinberg dithe
 | Set both width and height in cells | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Stretch without preserving aspect ratio | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Set character cell aspect ratio | ✓ | ✓ | ✗ | ✓ | ✗ | ✗ |
-| Centre horizontally and vertically | ✗ | ✓ | ✗ | ✓ | ✗ | ✗ |
-| Grid of images | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Filename labels with optional links | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Reserve terminal margins | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Decorative frame around image | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| Centre horizontally and vertically | ✓ | ✓ | ✗ | ✓ | ✗ | ✗ |
+| Grid of images | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Filename labels with optional links | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Reserve terminal margins | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Decorative frame around image | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
 
 Glyphbolt uses [16 ANSI colours](docs/images.md#choosing-colours) for the basic palette. Use `--fg` for a single foreground. Use `--quantise` with explicit 16- or 256-colour output.
+
+Glyphbolt fits [frames, labels, gaps and margins](docs/images.md#arranging-the-images) inside the requested box. Use `--labels --links` for local file links on colour terminals.
 
 Chafa’s `--fg` describes the display palette in two-colour and uncoloured modes. It does not force the terminal foreground colour. Artem defaults to 80 columns. Its `--width` and `--height` options use terminal dimensions and require a detectable terminal size.
 

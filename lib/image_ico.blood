@@ -63,7 +63,7 @@ priv fn icon_size(n: u8) -> u64 { if n == 0 { 256 } else { n.to_u64() } }
 
 // Pick the largest surface, preferring greater declared bit depth and then
 // directory order on ties. Check the bounds of every entry, decode only one.
-priv fn decode_ico(data: [u8]) -> PixelImage fails { ImageError } {
+priv fn decode_ico(data: [u8], max_pixels: u64) -> PixelImage fails { ImageError } {
     if data.len() < 6 { fail .Invalid }
     let count = std.bytes.load_u16_le(data, 4).to_u64()
     if count > MAX_IMAGE_CHUNKS { fail .Limit }
@@ -92,6 +92,7 @@ priv fn decode_ico(data: [u8]) -> PixelImage fails { ImageError } {
     }
     let width = icon_size(data[best])
     let height = icon_size(data[best + 1])
+    check_image_size(width, height, max_pixels)?
     let start = std.bytes.load_u32_le(data, best + 12).to_u64()
     let size = std.bytes.load_u32_le(data, best + 8).to_u64()
     let body = data[start..start + size]
@@ -100,7 +101,7 @@ priv fn decode_ico(data: [u8]) -> PixelImage fails { ImageError } {
         // decoding it and never recurse into nested image containers.
         if body.len() < 24 || std.bytes.load_u32_be(body, 16).to_u64() != width ||
            std.bytes.load_u32_be(body, 20).to_u64() != height { fail .Invalid }
-        return decode_pixels(body, false, false)?
+        return decode_pixels(body, false, false, max_pixels)?
     }
     decode_icon_bitmap(body, width, height)?
 }

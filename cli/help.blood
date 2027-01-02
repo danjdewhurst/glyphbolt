@@ -167,7 +167,7 @@ $examples
   diagram [SOURCE]     Render a Mermaid flowchart, sequence or ER diagram.
   draw [SCRIPT]        Draw on a canvas from a script or use --repl.
   fonts ACTION         List, inspect, preview, validate or install fonts.
-  image [FILE]         Convert a local image or pipe to terminal art.
+  image [FILE ...]     Convert local images or a pipe. Arrange a grid.
   text [TEXT]          Wrap and position Unicode or ASCII text.
   completions SHELL    Generate bash or zsh completions for both names.
 
@@ -192,7 +192,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
     let actions = "list inspect preview validate install"
     let diagrams = "--direction --spacing-x --spacing-y --padding --coordinates --width --ignore-terminal --ascii --colour --no-colour --input --output --overwrite --json-errors --help"
     let drawing = "--repl --input --output --overwrite --ascii --colour --no-colour --json-errors --help"
-    let images = "--formats --no-orient --input --output --overwrite --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --repeat --classes --exclude --font --font-entry --glyphs --fill --palette --cell-colour --fg --quantise --threshold --alpha-threshold --matte --brightness --contrast --auto-contrast --dither --grain --intensity --seed --outline --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
+    let images = "--formats --no-orient --files-from --null --grid --margin --centre-x --centre-y --frame --labels --links --input --output --overwrite --width --height --stretch --cell-aspect --ignore-terminal --symbols --ascii --ramp --repeat --classes --exclude --font --font-entry --glyphs --fill --palette --cell-colour --fg --quantise --threshold --alpha-threshold --matte --brightness --contrast --auto-contrast --dither --grain --intensity --seed --outline --invert --flip-x --flip-y --colour --no-colour --json-errors --help"
     let commands = "text banner diagram draw fonts image animate completions --help --version --json-errors"
     let symbols = "ascii dense blocks half braille sextants octants match"
     let classes = "ascii letters digits punctuation lines blocks"
@@ -220,7 +220,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
         esac
     done
     case \"$${COMP_WORDS[COMP_CWORD-1]}\" in
-        --input|--control|--output|--font|--to|install|list|inspect|validate|preview) paths=2 ;;
+        --input|--files-from|--control|--output|--font|--to|install|list|inspect|validate|preview) paths=2 ;;
         --) (( paths )) || return; paths=2 ;;
         --width|--height|--spacing-x|--spacing-y|--padding|--tab-width|--viewport|--font-entry|--sample|bash|zsh) return ;;
         --effect) words='wipe slide' ;;
@@ -233,7 +233,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
         --palette) words='rgb greyscale green amber sepia' ;;
         --cell-colour) words='average median' ;;
         --quantise) words='rgb din99d' ;;
-        --seed|--outline|--grain|--intensity|--cell-aspect|--brightness|--contrast|--threshold|--alpha-threshold|--matte|--ramp|--repeat|--glyphs|--fill) return ;;
+        --margin|--grid|--seed|--outline|--grain|--intensity|--cell-aspect|--brightness|--contrast|--threshold|--alpha-threshold|--matte|--ramp|--repeat|--glyphs|--fill) return ;;
         --direction) if (( diagram )); then words='LR RL TD TB BT'; else words='font ltr rtl'; fi ;;
         --horizontal|--vertical) words='font full fit smush' ;;
         --encoding) words='utf8 latin1 cp437' ;;
@@ -276,7 +276,7 @@ _glyphbolt() {
         esac
     done
     case $$words[CURRENT-1] in
-        --input|--control|--output|--font|--to|install|list|inspect|validate|preview) _files; return ;;
+        --input|--files-from|--control|--output|--font|--to|install|list|inspect|validate|preview) _files; return ;;
         --) if (( paths )); then _files; fi; return ;;
         --width|--height|--spacing-x|--spacing-y|--padding|--tab-width|--viewport|--font-entry|--sample|bash|zsh) return ;;
         --effect) choices=(wipe slide) ;;
@@ -289,7 +289,7 @@ _glyphbolt() {
         --palette) choices=(rgb greyscale green amber sepia) ;;
         --cell-colour) choices=(average median) ;;
         --quantise) choices=(rgb din99d) ;;
-        --seed|--outline|--grain|--intensity|--cell-aspect|--brightness|--contrast|--threshold|--alpha-threshold|--matte|--ramp|--repeat|--glyphs|--fill) return ;;
+        --margin|--grid|--seed|--outline|--grain|--intensity|--cell-aspect|--brightness|--contrast|--threshold|--alpha-threshold|--matte|--ramp|--repeat|--glyphs|--fill) return ;;
         --direction) if (( diagram )); then choices=(LR RL TD TB BT); else choices=(font ltr rtl); fi ;;
         --horizontal|--vertical) choices=(font full fit smush) ;;
         --encoding) choices=(utf8 latin1 cp437) ;;

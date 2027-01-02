@@ -15,6 +15,7 @@ priv struct Request {
     auto_symbols: bool = false
     quantisation: glyphbolt.Quantisation = .Rgb
     auto_orient: bool = true
+    batch: ImageBatch = ImageBatch {}
     shapes: ShapeOptions = ShapeOptions {}
     seed: u64 = 0
     playback: Playback = Playback {}
@@ -166,6 +167,12 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
             if req.command is .Animate { return set_animation_value(mut req.playback, key, value)? }
             if !(req.command is .Image) { fail Usage { message: "Unknown render option." } }
             match key {
+                "--files-from" => {
+                    req.batch.from_list = true
+                    req.input = value.clone()
+                },
+                "--grid" => { req.batch.layout.columns = number(value, glyphbolt.MAX_SHEET_IMAGES)? },
+                "--margin" => { image_margins(mut req.batch.layout, value)? },
                 "--symbols" if value == "match" => { req.shapes.matching = true },
                 "--quantise" => {
                     req.quantisation = match value {
@@ -249,11 +256,18 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
                         _ => { req.playback.newline = false },
                     }
                 },
-                "--formats" | "--no-orient" | "--auto-contrast" |
+                "--formats" | "--no-orient" | "--auto-contrast" | "--null" |
+                "--centre-x" | "--centre-y" | "--frame" | "--labels" | "--links" |
                 "--stretch" | "--invert" | "--flip-x" | "--flip-y" => {
                     if !(req.command is .Image) { fail Usage { message: "Use this option with image." } }
                     match arg {
                         "--formats" => { req.formats = true },
+                        "--null" => { req.batch.nul = true },
+                        "--centre-x" => { req.batch.layout.centre_x = true },
+                        "--centre-y" => { req.batch.layout.centre_y = true },
+                        "--frame" => { req.batch.layout.frame = true },
+                        "--labels" => { req.batch.layout.labels = true },
+                        "--links" => { req.batch.links = true },
                         "--no-orient" => { req.auto_orient = false },
                         "--auto-contrast" => { req.image.auto_contrast = true },
                         "--stretch" => { req.image.stretch = true },
@@ -277,6 +291,12 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
                 "image" => .Image, "diagram" => .Diagram, "animate" => .Animate, "completions" => .Completions,
                 _ => fail Usage { message: "Expected text, banner, diagram, draw, fonts, image, animate or completions." },
             }
+        } else if req.command is .Image {
+            if req.batch.files.len() >= glyphbolt.MAX_SHEET_IMAGES || arg.is_empty() ||
+               arg.len() > glyphbolt.MAX_IMAGE_PATH {
+                fail Usage { message: "Supply up to 64 non-empty image paths of at most 4096 bytes each." }
+            }
+            req.batch.files.push(arg.to_owned())
         } else if req.command is .Fonts && req.action.is_none() {
             req.action = .Some(match arg {
                 "list" => .List, "inspect" => .Inspect, "preview" => .Preview,

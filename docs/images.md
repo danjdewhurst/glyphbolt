@@ -2,7 +2,7 @@
 
 [Build Glyphbolt](../README.md#get-started) first. Run the examples from the repository root.
 
-Run `gbolt image FILE` or pipe an image to `gbolt image`. Try the original [Ridge landscape](../examples/ridge.png), distributed under the [MIT licence](../LICENSE).
+Run `gbolt image FILE`, pipe an image to `gbolt image` or [arrange several images](#image-batches-and-layout). Try the original [Ridge landscape](../examples/ridge.png), distributed under the [MIT licence](../LICENSE).
 
 ```sh
 ./gbolt image --formats
@@ -25,11 +25,39 @@ cmp "$tmp/ridge.txt" benchmarks/image.txt
 
 - **Formats.** Read BMP, DDS, OpenEXR, Farbfeld, GIF, Radiance HDR, ICO, JPEG, PGM, PNG, PPM, QOI, static SVG, TGA, TIFF, WebP and XWD. The decoder uses file signatures. Footerless TGA 1.0 requires a `.tga` filename. Take the first frame of a GIF or WebP and the first page of a TIFF. Later frames and pages are not decoded.
 - **Orientation.** JPEG input uses the primary EXIF orientation before sizing or flipping. Use `--no-orient` for the stored pixels. Missing or malformed orientation metadata leaves the pixels unchanged. Colour profiles are ignored.
-- **Size.** Without dimensions, fit the output terminal and leave a row for the prompt. Redirected, saved and `--ignore-terminal` output defaults to 80 columns. Set `--width` or `--height` to derive the other dimension. Set both to fit inside a box. Add `--stretch` to fill it exactly. `--cell-aspect 1:2` means a cell twice as tall as it is wide. Trailing blanks are omitted.
+- **Size.** Without dimensions, fit the output terminal and leave a row for the prompt. Multi-row grids use the terminal width and can scroll. Redirected, saved and `--ignore-terminal` output defaults to 80 columns. Set `--width` or `--height` to derive the other dimension. Set both to fit inside a box. Add `--stretch` to fill it exactly. `--cell-aspect 1:2` means a cell twice as tall as it is wide. Trailing blanks are omitted.
 - **Symbols.** Plain output defaults to the `ascii` ramp. Use `--symbols dense` for more levels, `blocks` for shades, `half` for two samples per row or `braille` for eight dots per cell. `--threshold` sets the inclusive dot or monochrome half-block threshold (0–255, default 128). A custom `--ramp` has 2–64 printable single-column glyphs from least to most ink. Each can contain up to 16 bytes, including combining accents. `--ascii` rejects non-ASCII symbol choices.
 - **Colour.** With sampled colour enabled, the default `half` uses two colours per cell. `blocks` uses a solid block per sample. Force `--colour rgb`, `--colour 256` or `--colour 16` to save ANSI. `--invert` reverses brightness for character and dot selection. It preserves RGB colours. Use `--flip-x` and `--flip-y` to mirror the image.
 - **Sampling.** By default, each sample averages its source area with alpha weighting, using the encoded channel values. Fully transparent pixels contribute no colour. `--alpha-threshold` skips samples below a specified opacity (0–255, default 1). Zero opacity always stays blank. `--matte '#RRGGBB'` sets the background for partial opacity. It defaults to black or white with `--invert`. Set `--contrast` from 0 to 400 percent around mid-grey (default 100), then add `--brightness` from −255 to 255 (default 0).
-- **Limits.** Read up to 16 MiB of encoded data. Allow 16,384 pixels per side and 16,777,216 pixels in total. Off-spec, truncated and excessively complex files can fail. The [grid limits](cli.md) apply to the output. Use a smaller bounding box for an extreme aspect ratio. Run `gbolt image --help` for the full command.
+- **Limits.** Each image can contain up to 16 MiB of encoded data, 16,384 pixels per side and 16,777,216 pixels in total. Off-spec, truncated and excessively complex files can fail. The [grid limits](cli.md) apply to the output. Use a smaller bounding box for an extreme aspect ratio. Run `gbolt image --help` for the full command.
+
+## Image batches and layout
+
+Supply local files in display order. Glyphbolt separates images with one blank row. Add `--grid N` to arrange them in up to N columns, running left to right and then down.
+
+```sh
+./gbolt image examples/ridge.png tests/images/f.bmp --width 40 --ascii
+./gbolt image examples/ridge.png tests/images/f.bmp --grid 2 --width 80 --frame --labels --centre-x
+printf '%s\n' examples/ridge.png tests/images/f.bmp | ./glyphbolt image --files-from - --grid 2
+printf '%s\0' examples/ridge.png tests/images/f.bmp | ./gbolt image --files-from - --null --labels
+```
+
+### Input and output
+
+- Use `--` before paths that start with a dash. A single `-` reads an image from stdin. Use `./-` for a file named `-`. Use `--input FILE` for one image only.
+- Use `--files-from LIST` instead of image arguments. Supply a regular file or use `--files-from -` to read the list from stdin. Each UTF-8 line names one local file. LF and CRLF work. Use `--null` for NUL separators if names can contain newlines. The final separator is optional.
+- List entries are literal paths relative to the working directory or absolute paths. Spaces and leading dashes are part of the name. Empty entries, a bare `-` and embedded NUL bytes in a newline list are errors.
+- Use `--output FILE` to save the whole batch in one file. Glyphbolt renders every input before writing. A failed conversion leaves stdout empty and the destination unchanged. [File protection](cli.md#cli-behaviour) covers every image, the input list and the font, including aliases.
+- Use `--json-errors` for [structured errors](cli.md#cli-behaviour). If one image in a batch fails, the extra `image` field gives its position in the input order, starting at 1. Paths stay out of diagnostics.
+- Supply 1–64 images. Limit each path to 4,096 UTF-8 bytes and the list to 256 KiB. The encoded images together can use up to 64 MiB and decode to 67,108,864 pixels. A batch of SVGs can use four times the per-image [drawing budgets](#static-svg) for expanded elements, tag bytes, shapes, paths and layers. Glyphbolt decodes one image at a time and keeps its sampled character grid. The complete result, including blank space, must fit 4,096 columns, 16,384 rows and 1,048,576 cells.
+
+### Arranging the images
+
+- Without a grid, each image has its own `--width`, `--height` and margins. With `--grid 1` through `--grid 64`, the dimensions and margins apply to the whole sheet. Adjacent tiles have one blank column or row between them. Glyphbolt divides the available space equally, rounding tile limits down to whole cells. The last row can be incomplete. To fit all rows on one screen, set both dimensions. For an 80 × 24 terminal, use `--width 80 --height 23` to leave a prompt row.
+- Use `--margin 2` to reserve two cells on every side or `--margin 2:1` for two columns left and right and one row above and below. The default is zero. Use `--frame` for a one-cell border around each fitted image. Frames, labels, margins and gaps count towards the dimensions. Right margins stay blank without adding trailing spaces.
+- Images start at the top left of each tile. Use `--centre-x` and `--centre-y` separately or together. With a height limit, vertical centring reserves the available rows. Without one, the tallest image sets the row height. With only a height limit, the widest image sets the column width.
+- Use `--labels` to print the filename directly below each image. A piped image gets the label `stdin`. Glyphbolt escapes control characters, keeps combining accents with their base and clips long names at a display-column boundary. `--centre-x` centres each label. `--centre-y` centres the image and label together. `--ascii` selects ASCII borders and replaces non-ASCII label characters with `?`.
+- Add `--links` to `--labels` for terminal hyperlinks. Glyphbolt uses OSC 8 with a percent-encoded, resolved local `file://` path. It omits links for stdin, paths it cannot resolve, plain output, pipes and saved files. Even forced ANSI output to a file contains no links.
 
 ## Choosing colours
 
@@ -89,4 +117,4 @@ Try the original [Beacon at dusk](../examples/beacon.svg) illustration, distribu
 
 Use presentation attributes or inline styles. A `use` element can reference a local ID with `href="#name"` or `xlink:href`. The target must exist and cannot itself contain a `use`. A DOCTYPE can precede the root without an internal subset. Glyphbolt never fetches resources or runs code. Convert text to paths. Export to PNG for external assets, embedded images, stylesheets, filters, masking, clipping paths, markers, dashed strokes or radial gradients. Unsupported elements can fail with `unsupported_image`. The renderer can ignore unrecognised properties.
 
-Limit SVG to 2 MiB, 2,097,152 pixels, 8,192 elements and 64 nesting levels. Allow up to 256 attributes per element and 32,768 in total. Each reference also counts the work of its target. The pixel count times the number of shapes must fit within 536,870,912. At 1920×1080 this allows 258 shapes and up to 64 opacity layers, including at most eight at once. Long paths or repeated references can also cause `image_limit`. Simplify the source or reduce the document dimensions before retrying.
+Limit SVG to 2 MiB, 2,097,152 pixels, 8,192 elements and 64 nesting levels. Allow up to 256 attributes per element and 32,768 in total. Each reference also counts the work of its target. After expansion, allow 32,768 elements and 4 MiB of opening tags per image, or 131,072 elements and 16 MiB of opening tags across a batch. The pixel count times the number of shapes must fit within 536,870,912. At 1920×1080 this allows 258 shapes and up to 64 opacity layers, including at most eight at once. Long paths or repeated references can also cause `image_limit`. Simplify the source or reduce the document dimensions before retrying.

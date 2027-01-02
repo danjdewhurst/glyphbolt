@@ -128,14 +128,14 @@ priv fn dds_blocks(data: [u8], width: u64, height: u64, format: DdsFormat) -> Pi
 
 // Check every declared mip level, then decode only the full-size surface.
 // Legacy uncompressed scanlines can be tightly packed or DWORD-aligned.
-priv fn decode_dds(data: [u8]) -> PixelImage fails { ImageError } {
+priv fn decode_dds(data: [u8], max_pixels: u64) -> PixelImage fails { ImageError } {
     if data.len() < 128 || std.bytes.load_u32_le(data, 4) != 124 ||
        std.bytes.load_u32_le(data, 76) != 32 { fail .Invalid }
     if std.bytes.load_u32_le(data, 112) & 0x0020fe00 != 0 ||
        std.bytes.load_u32_le(data, 24) > 1 { fail .Unsupported }
     let width = std.bytes.load_u32_le(data, 16).to_u64()
     let height = std.bytes.load_u32_le(data, 12).to_u64()
-    check_image_size(width, height)?
+    check_image_size(width, height, max_pixels)?
     let format = dds_format(data)?
     let levels = std.num.max<u32>(1, std.bytes.load_u32_le(data, 28))
     if levels > 15 { fail .Invalid }

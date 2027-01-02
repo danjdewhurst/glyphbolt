@@ -116,3 +116,26 @@ test "image validation checks caller-supplied dimensions before multiplication" 
     bad.rgba = [4, 3, 2, 1]
     bad.validate()?
 }
+
+test "image decoding checks a smaller remaining pixel budget before expanding any raster" {
+    let ppm = b"P6\n2 1\n255\n\x00\x00\x00\xff\xff\xff"
+    assert decode_image(ppm, true, 0, 2)?.width == 2
+    assert (try decode_image(ppm, true, 0, 1)) is .Err(.Limit)
+    assert (try decode_image(ppm, true, 0, 0)) is .Err(.Limit)
+    assert (try decode_image("P2\n4097 4096\n1\n", true, 0, std.u64.MAX)) is .Err(.Limit)
+    let icon = "<svg width='2' height='1'><rect width='2' height='1'/></svg>"
+    assert (try decode_image(icon, true, 10, 1)) is .Err(.Limit)
+    assert decode_image(icon, true, 10, 2)?.width == 2
+    assert decode_image(icon, true, 10, 50)?.width == 10
+    // Each partial file declares more than one pixel. Reject its size
+    // before attempting to read the missing image data.
+    assert (try decode_image("P2\n2 1\n", true, 0, 1)) is .Err(.Limit)
+    assert (try decode_image(b"farbfeld\x00\x00\x00\x02\x00\x00\x00\x01", true, 0, 1)) is .Err(.Limit)
+    assert (try decode_image("#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n", true, 0, 1)) is .Err(.Limit)
+    assert (try decode_image(exr_test_header(2, 1, [("Y", 1u32)]), true, 0, 1)) is .Err(.Limit)
+    assert (try decode_image(xwd_header(24, 32, 0, 8), true, 0, 1)) is .Err(.Limit)
+    assert (try decode_image(dds_header(2, 1, b"DXT1"), true, 0, 1)) is .Err(.Limit)
+    assert (try decode_image(icon_bitmap(32, 0), true, 0, 1)) is .Err(.Limit)
+    let encoded = image.tga_encode(image.Image { w: 2, h: 1, pixels: Vec.filled<u8>(8, 255) })?
+    assert (try decode_tga(encoded[..encoded.len() - 26], 1)) is .Err(.Limit)
+}

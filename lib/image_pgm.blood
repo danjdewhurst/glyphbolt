@@ -41,12 +41,12 @@ priv fn pgm_scale(value: u64, maximum: u64) -> u8 {
     if twice > maximum || (twice == maximum && q & 1 == 1) { (q + 1).to_u8() } else { q.to_u8() }
 }
 
-priv fn decode_pgm(data: [u8]) -> PixelImage fails { ImageError } {
+priv fn decode_pgm(data: [u8], max_pixels: u64) -> PixelImage fails { ImageError } {
     if data.len() < 3 || (!pgm_space(data[2]) && data[2] != '#') { fail .Invalid }
     let pos = PgmCursor {}
     let width = pgm_number(data, mut pos)?
     let height = pgm_number(data, mut pos)?
-    check_image_size(width, height)?
+    check_image_size(width, height, max_pixels)?
     let maximum = pgm_number(data, mut pos)?
     if maximum == 0 || maximum > 65535 { fail .Invalid }
     let count = width * height

@@ -4,12 +4,14 @@ priv fn startup_message() -> str {
     "${glyphbolt.NAME} (development build)\n"
 }
 
-priv fn report(json: bool, code: str, message: str) needs { std.sys.Stdio } {
+priv fn report(json: bool, code: str, message: str, image: u64 = 0) needs { std.sys.Stdio } {
     // Only fixed, JSON-safe diagnostics reach this function.
     let line = if json {
-        "{\"code\":\"${code}\",\"message\":\"${message}\"}\n"
+        let field = if image == 0 { "" } else { ",\"image\":$image" }
+        "{\"code\":\"${code}\",\"message\":\"${message}\"${field}}\n"
     } else {
-        "glyphbolt: ${message}\n"
+        let prefix = if image == 0 { "" } else { "Image $image. " }
+        "glyphbolt: $prefix$message\n"
     }
     diagnostic(line)
 }
@@ -234,11 +236,16 @@ priv fn render_request(req: Request, json: bool) -> u8
     publish(req, grid.to_text(opts.colour), json)
 }
 
-priv fn publish(req: Request, output: str, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+priv fn publish(req: Request, output: str, json: bool, images: [str] = []) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
     if req.output.is_empty() { return stdout(output, json) }
     try {
-        if req.overwrite && !req.font.is_empty() { let _ = can_replace(req.output, req.font)? }
-        if req.overwrite && !req.control.is_empty() { let _ = can_replace(req.output, req.control)? }
+        if req.overwrite {
+            if !req.font.is_empty() { let _ = can_replace(req.output, req.font)? }
+            if !req.control.is_empty() { let _ = can_replace(req.output, req.control)? }
+            for path in images {
+                if path != req.input { let _ = can_replace(req.output, path)? }
+            }
+        }
         save_file(req.output, output, req.overwrite, req.input)?
     } catch {
         std.sys.IoError { kind: .Exists, .. } => {

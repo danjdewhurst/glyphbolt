@@ -1,0 +1,82 @@
+namespace cli
+
+priv const MAX_LIST_BYTES: u64 = 262_144
+priv const MAX_BATCH_BYTES: u64 = 4 * glyphbolt.MAX_IMAGE_BYTES
+
+priv struct ImageBatch {
+    files: Vec<str> = []
+    from_list: bool = false
+    nul: bool = false
+    links: bool = false
+    layout: glyphbolt.ImageLayout = glyphbolt.ImageLayout {}
+}
+
+priv fn check_image_inputs(mut req: Request, input_option: bool) fails { Usage } {
+    if (input_option && req.batch.from_list) || (!req.input.is_empty() && !req.batch.files.is_empty()) {
+        fail Usage { message: "Choose image paths, --input FILE or --files-from LIST." }
+    }
+    if req.input.len() > glyphbolt.MAX_IMAGE_PATH {
+        fail Usage { message: "Supply a path of at most 4096 UTF-8 bytes." }
+    }
+    if req.batch.nul && !req.batch.from_list { fail Usage { message: "Use --null with --files-from LIST." } }
+    if req.batch.links && !req.batch.layout.labels {
+        fail Usage { message: "Use --links with --labels to link the filenames." }
+    }
+    req.batch.layout.ascii = req.options.ascii
+    if req.input == "-" { req.input = "" }
+    if req.batch.from_list { return }
+    if req.batch.files.is_empty() {
+        req.batch.files.push(req.input.clone())
+    } else {
+        if req.batch.files.len() > 1 && req.batch.files.contains("-") {
+            fail Usage { message: "Use - only for a single piped image. Use ./- for a file named -." }
+        }
+        if req.batch.files[0] == "-" { req.batch.files[0] = "" }
+        // The shared writer protects the primary input or redirected stdin.
+        req.input = req.batch.files[0].clone()
+    }
+}
+
+// Scan records one at a time. A list of separators must not allocate a
+// vector proportional to its byte length. List entries are never options.
+priv fn image_paths(data: [u8], nul: bool) -> Vec<str> fails { std.Malformed } {
+    let paths: Vec<str> = []
+    let at = 0u64
+    let separator = if nul { 0u8 } else { '\n' }
+    if data.is_empty() || data.len() > MAX_LIST_BYTES { fail std.Malformed { at } }
+    while at < data.len() {
+        if paths.len() == glyphbolt.MAX_SHEET_IMAGES { fail std.Malformed { at } }
+        let start = at
+        let end = std.bytes.find_byte(data, at, data.len(), separator)
+        at = end + 1
+        // Only strip CR as part of CRLF. A final, unterminated record
+        // may name a different file whose last byte really is CR.
+        if !nul && end < data.len() && end > start && data[end - 1] == '\r' { end -= 1 }
+        if end == start || end - start > glyphbolt.MAX_IMAGE_PATH { fail std.Malformed { at: start } }
+        let path = std.text.from_utf8_slice(data[start..end])?
+        if path == "-" || path.contains("\x00") { fail std.Malformed { at: start } }
+        paths.push(move path)
+    }
+    move paths
+}
+
+priv fn read_image_list(path: str, nul: bool) -> Vec<str> needs { std.sys.Fs, std.sys.Stdio }
+    fails { Usage, std.sys.IoError, std.Malformed } {
+    let data = if !path.is_empty() {
+        std.sys.Fs.read_regular_bounded(path, MAX_LIST_BYTES)?
+    } else if std.sys.Stdio.is_tty(0) {
+        fail Usage { message: "Pipe a path list to --files-from - or supply a list file." }
+    } else {
+        std.sys.Stdio.read_all_bytes(MAX_LIST_BYTES)?
+    }
+    image_paths(data.view_of(), nul)?
+}
+
+// A link is optional even on a terminal. Resolve symlinks before folding
+// parent components, and keep the visible label if resolution is unavailable.
+priv fn image_link(path: str) -> str needs { std.sys.Fs } {
+    if path.is_empty() { return "" }
+    let target = std.path.resolve(path) ?? return ""
+    if target.len() > glyphbolt.MAX_IMAGE_PATH { return "" }
+    move target
+}

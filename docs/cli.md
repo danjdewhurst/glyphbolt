@@ -24,7 +24,7 @@ Use [diagram](diagrams.md) to render local Mermaid flowcharts, sequences and ent
 
 For [text animation](animation.md), use `gbolt animate --help`. Pipes get a finite stream of frames. Use `--snapshot` for one frame and `--output` to save it. Continuous playback, alternate screen and timed holds require an ANSI terminal.
 
-Errors go to stderr. Add `--json-errors` for one object with a stable `code` and a human-readable `message`. For example, `./gbolt --json-errors --unknown` leaves stdout empty and exits with 2.
+Errors go to stderr. Add `--json-errors` for one object with a stable `code` and a human-readable `message`. Errors for one member of an [image batch](images.md#image-batches-and-layout) also include its one-based `image` number. For example, `./gbolt --json-errors --unknown` leaves stdout empty and exits with 2.
 
 | Exit | Meaning | JSON codes |
 | ---: | --- | --- |

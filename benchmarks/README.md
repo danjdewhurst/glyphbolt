@@ -29,6 +29,14 @@ python3 benchmarks/compare.py ./glyphbolt --base /path/to/base/glyphbolt
 
 Omit `--base` for a standalone measurement. The command overwrites `performance.json`. Keep it outside version control. For a regression, reproduce with the same builds and inspect individual rounds before changing code. The gate covers startup only. Measure builds, rendering, sustained memory use and throughput separately when relevant. When the CLI contract changes, update the candidate fixture, keep the base fixture unchanged and version any incompatible series.
 
+## Sheet v1
+
+`glyphbolt image examples/ridge.png examples/beacon.svg --grid 2 --width 79 --frame --labels --centre-x --ascii --no-colour`
+decodes the PNG and SVG, samples each at its tile size and lays out one
+labelled row. Each run must reproduce [sheet.txt](sheet.txt). Compare builds
+only when both ship the same images and expected output. The first result
+is a standalone baseline.
+
 ## Banner v1
 
 Run `glyphbolt banner --width 80 --no-colour Glyphbolt` with the same launch,
@@ -136,6 +144,11 @@ changes only the sampling method. `bench_image_din99d` changes only the
 distance metric for indexed output. `bench_image_ansi_amber` applies an
 amber tint and uses 16-colour ANSI. Compare both time and encoded bytes
 as the number and length of colour changes can differ.
+
+Run `blood bench -k bench_image_sheet --samples 31` to fit four copies of
+the gradient into an 80×30 box. This includes sampling half blocks, centring
+the images in two columns, drawing frames, measuring Unicode labels and
+encoding 256-colour ANSI. It excludes decoding, file access and terminal I/O.
 
 Run `blood bench -k bench_exif --samples 31` for the [JPEG decoder](../lib/image_decode_bench.blood).
 The stored and rotated cases decode the same 1280×720 JPEG with an EXIF

@@ -2,20 +2,25 @@ namespace cli
 
 // The version-one TGA header has no signature. Try it only when the
 // filename identifies a TGA and no other format matched the data.
-priv fn read_image(path: str, auto_orient: bool, svg_min_side: u64) -> glyphbolt.PixelImage needs { std.sys.Fs, std.sys.Stdio }
+priv fn read_image(path: str, auto_orient: bool, mut bytes_left: u64, mut sheet: glyphbolt.ImageSheet)
+    -> glyphbolt.PixelImage needs { std.sys.Fs, std.sys.Stdio }
     fails { Usage, std.sys.IoError, glyphbolt.ImageError } {
+    if sheet.pixels_left() == 0 { fail glyphbolt.ImageError.Limit }
+    if bytes_left == 0 { fail std.sys.io(.Invalid, path) }
+    let limit = std.num.min(glyphbolt.MAX_IMAGE_BYTES, bytes_left)
     let data = if !path.is_empty() {
-        std.sys.Fs.read_regular_bounded(path, glyphbolt.MAX_IMAGE_BYTES)?
+        std.sys.Fs.read_regular_bounded(path, limit)?
     } else if std.sys.Stdio.is_tty(0) {
         fail Usage { message: "Supply an image path or pipe an image to glyphbolt image." }
     } else {
-        std.sys.Stdio.read_all_bytes(glyphbolt.MAX_IMAGE_BYTES)?
+        std.sys.Stdio.read_all_bytes(limit)?
     }
     if data.is_empty() { fail Usage { message: "Expected a non-empty image file or pipe." } }
-    glyphbolt.decode_image(data.view_of(), auto_orient, svg_min_side) catch {
+    bytes_left -= data.len()
+    sheet.decode(data.view_of(), auto_orient) catch {
         glyphbolt.ImageError.Unsupported => {
             if std.text.ascii_lower_str(path).ends_with(".tga") {
-                return glyphbolt.decode_tga(data.view_of())?
+                return glyphbolt.decode_tga(data.view_of(), sheet.pixels_left())?
             }
             fail glyphbolt.ImageError.Unsupported
         },
@@ -31,11 +36,6 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
     let options = req.image.clone()
     options.width = req.options.width
     options.height = req.options.height
-    if options.width == 0 && options.height == 0 {
-        options.width = opts.width
-        // Leave a line for the shell prompt on an automatically sized TTY.
-        if opts.viewport_height > 0 { options.height = std.num.max(1, opts.viewport_height - 1) }
-    }
     if opts.colour is .Plain { options.palette = .Plain }
     else if req.auto_symbols { options.symbols = .Half }
     if !req.font.is_empty() {
@@ -43,42 +43,95 @@ priv fn image_command(req: Request, opts: glyphbolt.Options, json: bool) -> u8
         if !req.shapes.fill.is_empty() { set.fill = req.shapes.fill.clone() }
         options.symbols = .Match(move set)
     }
-    let svg_min_side = std.num.max(options.width * 2, options.height * 4)
-    let src = try { read_image(req.input, req.auto_orient, svg_min_side)? } catch {
-        std.sys.IoError { kind: .Invalid, .. } => {
-            report(json, "invalid_input", "Use a regular image file or pipe up to 16 MiB.")
-            return 2
-        },
-        std.sys.IoError { .. } => {
-            report(json, "input_error", "Cannot read image. Check the path, permissions or stdin.")
-            return 1
-        },
-        glyphbolt.ImageError.Unsupported => {
-            report(json, "unsupported_image", "Unsupported image format or encoding. See glyphbolt image --formats.")
-            return 2
-        },
-        glyphbolt.ImageError.Invalid => {
-            report(json, "invalid_image", glyphbolt.ImageError.Invalid.message())
-            return 2
-        },
-        glyphbolt.ImageError.Limit => {
-            report(json, "image_limit", glyphbolt.ImageError.Limit.message())
-            return 2
-        },
-        _ => ?
+    let listed = if req.batch.from_list {
+        try { read_image_list(req.input, req.batch.nul)? } catch {
+            std.sys.IoError { kind: .Invalid, .. } => {
+                report(json, "invalid_input", "Use a regular list file or pipe up to 256 KiB.")
+                return 2
+            },
+            std.sys.IoError { .. } => {
+                report(json, "input_error", "Cannot read the image list. Check the path, permissions or stdin.")
+                return 1
+            },
+            std.Malformed { .. } => {
+                report(json, "invalid_input", "List 1 to 64 non-empty UTF-8 paths up to 4096 bytes each. Use ./- for a file named -.")
+                return 2
+            },
+            _ => ?
+        }
+    } else { [] }
+    let paths = if req.batch.from_list { listed.view_of() } else { req.batch.files.view_of() }
+    if options.width == 0 && options.height == 0 {
+        options.width = opts.width
+        // A multi-row sheet can scroll. Shrinking every row onto a single
+        // screen may leave too little space even for the frames and labels.
+        let columns = req.batch.layout.columns
+        if opts.viewport_height > 0 && (columns == 0 || paths.len() <= columns) {
+            options.height = std.num.max(1, opts.viewport_height - 1)
+        }
     }
-    let grid = src.to_grid(options) catch { e => {
+    let sheet = glyphbolt.ImageSheet.new(paths.len(), options, req.batch.layout) catch { e => {
         report(json, "image_layout", e.message())
         return 2
     } }
-    publish(req, grid.to_text(opts.colour, req.quantisation), json)
+    let links = req.batch.links && !(opts.colour is .Plain) && req.output.is_empty() && std.sys.Stdio.is_tty(1)
+    let bytes_left = MAX_BATCH_BYTES
+    for i in 0..paths.len() {
+        let path = paths[i].clone()
+        let index = if paths.len() > 1 { i + 1 } else { 0u64 }
+        let src = try { read_image(path, req.auto_orient, mut bytes_left, mut sheet)? } catch {
+            Usage { message } => {
+                if index == 0 { fail Usage { message } }
+                report(json, "invalid_input", message, index)
+                return 2
+            },
+            std.sys.IoError { kind: .Invalid, .. } => {
+                let message = if index == 0 { "Use a regular image file or pipe up to 16 MiB." }
+                    else { "Use regular files up to 16 MiB per image and 64 MiB total." }
+                report(json, "invalid_input", message, index)
+                return 2
+            },
+            std.sys.IoError { .. } => {
+                report(json, "input_error", "Cannot read image. Check the path, permissions or stdin.", index)
+                return 1
+            },
+            glyphbolt.ImageError.Unsupported => {
+                report(json, "unsupported_image", "Unsupported image format or encoding. See glyphbolt image --formats.", index)
+                return 2
+            },
+            glyphbolt.ImageError.Invalid => {
+                report(json, "invalid_image", glyphbolt.ImageError.Invalid.message(), index)
+                return 2
+            },
+            glyphbolt.ImageError.Limit => {
+                let detail = glyphbolt.ImageError.Limit.message()
+                if index > 0 { detail.push(" Limit the batch to 67108864 pixels and split complex SVGs across batches.") }
+                report(json, "image_limit", detail, index)
+                return 2
+            },
+        }
+        let label = if req.batch.layout.labels { std.path.file_name(path) ?? "stdin" } else { "" }
+        let link = if links { image_link(path) } else { "" }
+        sheet.add(src, label, link) catch { e => {
+            report(json, "image_layout", e.message(), index)
+            return 2
+        } }
+    }
+    let output = sheet.to_text(opts.colour, req.quantisation) catch { e => {
+        report(json, "image_layout", e.message())
+        return 2
+    } }
+    publish(req, output, json, paths)
 }
 
 priv fn image_help() -> str {
-    "Usage: glyphbolt image [OPTIONS] [--] [FILE]
+    "Usage: glyphbolt image [OPTIONS] [--] [FILE ...]
+       gbolt image --files-from LIST [--null] [OPTIONS]
        gbolt image --formats
 
-Convert a still image. Supply a file, --input FILE or a pipe (also -).
+Convert local still images in order. Separate them with one blank row.
+Supply paths, --input FILE or a list. No path or a single - reads one
+image from stdin. Use -- before paths starting with a dash.
 Read BMP, DDS, OpenEXR, Farbfeld, GIF, Radiance HDR, ICO, JPEG, PGM, PNG,
 PPM, QOI, SVG, TGA, TIFF, WebP and XWD. Use .tga for footerless TGA.
 Take the first frame or page, the largest icon or the top mip level.
@@ -88,13 +141,31 @@ filters. Up to 2 MiB, 2097152 pixels and 8192 elements. Large canvases
 allow fewer shapes, shorter paths and fewer opacity layers.
 
   --formats           List input formats built into this version, one per line.
+  --files-from LIST   Read UTF-8 paths, one per line. Use - for a piped list.
+                      Use paths relative to the working directory or absolute
+                      paths. No empty entries. Write ./- for a file named -.
+  --null              With --files-from, separate paths with NUL instead.
   --no-orient         Ignore JPEG EXIF orientation (applied by default).
   --width N           Set columns (1-4096). Derive height if omitted.
   --height N          Set rows (1-16384). Derive width if omitted.
   --stretch           Fill both dimensions. Otherwise fit within the box.
   --cell-aspect W:H   Cell width to height, 1-1024 each (default 1:2).
   --ignore-terminal   Use 80 columns unless dimensions are set.
-                      Without dimensions, fit the terminal or use 80 columns.
+                      By default fit the terminal or use 80 columns.
+                      Multi-row grids can scroll. Set --height to cap them.
+  --grid N            Fit one sheet with up to N columns (1-64) and one-cell
+                      gaps. Without a grid, dimensions apply to each image.
+  --margin N|X:Y      Reserve N cells per side or X columns and Y rows per
+                      side (default 0). Margins, frames and labels fit inside
+                      the requested dimensions.
+  --centre-x          Centre images and labels horizontally (default left).
+  --centre-y          Centre images vertically in the available rows
+                      (default top). Set --height to reserve a fixed space.
+  --frame             Add a one-cell border. Use --ascii for + - |.
+  --labels            Show escaped filenames below images. Clip at whole
+                      characters. The label for a piped image is stdin.
+  --links             With --labels, link local files on colour terminals.
+                      Redirected and saved output never includes links.
 
   --symbols NAME      ascii, dense, blocks, half, braille, sextants, octants
                       or match. Default: half with colour and ascii without.
@@ -150,17 +221,23 @@ Shape matching (these options select --symbols match):
   --intensity N       Dither strength (0-100%, default 100). Zero disables it.
   --seed N            Unsigned 64-bit seed for --dither noise (default 0).
 
-  --output FILE       Save plain text or forced ANSI instead of printing.
+  --output FILE       Save all images as one plain text or forced ANSI file.
   --overwrite         Allow replacing a different regular file.
-  --json-errors       Write code and message to stderr as JSON.
+  --json-errors       Write code and message to stderr as JSON. An error on
+                      a batch member includes image (starting at 1).
   -h, --help          Print this help.
 
-Limits: 16 MiB input, 16384 pixels per side, 16777216 pixels, 1048576 cells.
+Limits: 64 paths of up to 4096 bytes each. Lists up to 256 KiB.
+Each image: 16 MiB, 16384 pixels per side and 16777216 pixels total.
+Whole batch: 64 MiB, 67108864 pixels, 4096 columns, 16384 rows, 1048576 cells.
+SVG drawing work across all files: four times the single-image limit.
 Exit: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout error.
 
 Examples:
   gbolt image examples/ridge.png --width 40 --ascii --no-colour
   gbolt image examples/beacon.svg --width 72 --symbols half --colour rgb
+  gbolt image examples/ridge.png tests/images/f.bmp --grid 2 --frame --labels
+  printf '%s\\0' examples/ridge.png tests/images/f.bmp | gbolt image --files-from - --null
   glyphbolt image --width 80 --symbols half --colour rgb < examples/ridge.png
   gbolt image examples/ridge.png --symbols braille --threshold 96
   gbolt image examples/ridge.png --symbols braille --outline 12:32

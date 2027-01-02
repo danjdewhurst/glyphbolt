@@ -24,9 +24,9 @@ pub struct PixelImage {
     pub rgba: Vec<u8>
 }
 
-priv fn check_image_size(width: u64, height: u64) fails { ImageError } {
+priv fn check_image_size(width: u64, height: u64, max_pixels: u64 = MAX_IMAGE_PIXELS) fails { ImageError } {
     if width == 0 || height == 0 { fail .Invalid }
-    if width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE || width * height > MAX_IMAGE_PIXELS {
+    if width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE || width * height > max_pixels {
         fail .Limit
     }
 }
@@ -81,16 +81,17 @@ priv fn check_image_input(data: [u8]) fails { ImageError } {
     if data.len() > MAX_IMAGE_BYTES { fail .Limit }
 }
 
-priv fn decode_pixels(data: [u8], tga: bool, auto_orient: bool) -> PixelImage fails { ImageError } {
+priv fn decode_pixels(data: [u8], tga: bool, auto_orient: bool, max_pixels: u64)
+    -> PixelImage fails { ImageError } {
     // Bound the header and the full decode independently. Header inspection
     // alone cannot establish that the compressed raster is complete.
-    let caps = image.Caps { max_pixels: MAX_IMAGE_PIXELS, max_chunks: MAX_IMAGE_CHUNKS }
+    let caps = image.Caps { max_pixels, max_chunks: MAX_IMAGE_CHUNKS }
     let header = if tga {
         image.tga_inspect(data, caps) catch { e => fail image_error(e) }
     } else {
         image.inspect(data, caps) catch { e => fail image_error(e) }
     }
-    check_image_size(header.w.to_u64(), header.h.to_u64())?
+    check_image_size(header.w.to_u64(), header.h.to_u64(), max_pixels)?
     if header.format is .Gif { check_gif_blocks(data, caps.max_chunks)? }
     // A TGA 1.0 raster must consume the final byte. Otherwise a damaged
     // TGA 2.0 footer could be mistaken for an older, footerless file.
@@ -120,18 +121,30 @@ priv fn decode_pixels(data: [u8], tga: bool, auto_orient: bool) -> PixelImage fa
 /// For small SVGs, svg_min_side requests a longer side of up to 256 pixels
 /// rounded up to a whole multiple of the original, within the work limits.
 /// Apply JPEG EXIF orientation by default. Colour profiles are ignored.
-pub fn decode_image(data: [u8], auto_orient: bool = true, svg_min_side: u64 = 0) -> PixelImage fails { ImageError } {
+/// Supply the remaining pixel budget to tighten the per-image limit before
+/// any decoder allocates a raster. A larger value never raises the limit.
+pub fn decode_image(data: [u8], auto_orient: bool = true, svg_min_side: u64 = 0,
+                    max_pixels: u64 = MAX_IMAGE_PIXELS)
+    -> PixelImage fails { ImageError } {
+    let budget = svg_budget()
+    decode_bounded_image(data, auto_orient, svg_min_side, max_pixels, mut budget)?
+}
+
+priv fn decode_bounded_image(data: [u8], auto_orient: bool, svg_min_side: u64, max_pixels: u64,
+                             mut svg_budget: SvgBudget) -> PixelImage fails { ImageError } {
     check_image_input(data)?
-    if data.starts_with(b"P2") || data.starts_with(b"P5") { return decode_pgm(data)? }
-    if data.starts_with(b"farbfeld") { return decode_farbfeld(data)? }
-    if data.starts_with(b"#?RADIANCE") || data.starts_with(b"#?RGBE") { return decode_hdr(data)? }
+    let limit = std.num.min(max_pixels, MAX_IMAGE_PIXELS)
+    if limit == 0 { fail .Limit }
+    if data.starts_with(b"P2") || data.starts_with(b"P5") { return decode_pgm(data, limit)? }
+    if data.starts_with(b"farbfeld") { return decode_farbfeld(data, limit)? }
+    if data.starts_with(b"#?RADIANCE") || data.starts_with(b"#?RGBE") { return decode_hdr(data, limit)? }
     // XWD version 7 can occur in the unused colour map fields of a TGA.
     // The high bytes of XWD depth overlap the nonzero TGA width.
     if data.len() >= 16 && data[0] == 0 && std.bytes.load_u32_be(data, 4) == 7 &&
-       std.bytes.load_u16_be(data, 12) == 0 { return decode_xwd(data)? }
-    if data.starts_with(b"\x00\x00\x01\x00") { return decode_ico(data)? }
-    if data.starts_with(b"\x76\x2f\x31\x01") { return decode_exr(data)? }
-    if data.starts_with(b"DDS ") { return decode_dds(data)? }
+       std.bytes.load_u16_be(data, 12) == 0 { return decode_xwd(data, limit)? }
+    if data.starts_with(b"\x00\x00\x01\x00") { return decode_ico(data, limit)? }
+    if data.starts_with(b"\x76\x2f\x31\x01") { return decode_exr(data, limit)? }
+    if data.starts_with(b"DDS ") { return decode_dds(data, limit)? }
     // XML starts after an optional UTF-8 BOM and whitespace. A TGA
     // image ID length can also be '<', followed by map type 0 or 1.
     let start = if data.starts_with(b"\xef\xbb\xbf") { 3u64 } else { 0u64 }
@@ -139,14 +152,15 @@ pub fn decode_image(data: [u8], auto_orient: bool = true, svg_min_side: u64 = 0)
     if start + 1 < data.len() && data[start] == '<' && data[start + 1] > 1 &&
        !data.ends_with(b"TRUEVISION-XFILE.\x00") {
         if data.len() > 2_097_152 { fail .Limit }
-        return decode_svg(data[start..], svg_min_side)?
+        return decode_svg(data[start..], svg_min_side, limit, mut svg_budget)?
     }
-    decode_pixels(data, false, auto_orient)?
+    decode_pixels(data, false, auto_orient, limit)?
 }
 
 /// Also accept footerless TGA 1.0 when the caller knows the input format.
 /// Its header has no magic number, so automatic detection requires TGA 2.0.
-pub fn decode_tga(data: [u8]) -> PixelImage fails { ImageError } {
+pub fn decode_tga(data: [u8], max_pixels: u64 = MAX_IMAGE_PIXELS) -> PixelImage fails { ImageError } {
     check_image_input(data)?
-    decode_pixels(data, true, false)?
+    if max_pixels == 0 { fail .Limit }
+    decode_pixels(data, true, false, std.num.min(max_pixels, MAX_IMAGE_PIXELS))?
 }

@@ -1,0 +1,215 @@
+namespace glyphbolt
+
+pub const MAX_SHEET_IMAGES: u64 = 64
+pub const MAX_SHEET_PIXELS: u64 = 4 * MAX_IMAGE_PIXELS
+pub const MAX_IMAGE_PATH: u64 = 4096
+
+/// Zero columns stacks independent renders with a blank line between them.
+/// A positive count shares one bounding box between up to that many columns.
+/// Dimensions include margins, one-cell gaps, frames and one row of labels.
+@derive(Copy)
+pub struct ImageLayout {
+    pub columns: u64 = 0
+    pub margin_x: u64 = 0
+    pub margin_y: u64 = 0
+    pub centre_x: bool = false
+    pub centre_y: bool = false
+    pub frame: bool = false
+    pub labels: bool = false
+    pub ascii: bool = false
+}
+
+priv struct ImageTile { grid: Grid, label: str, link: str }
+
+/// Stores the sampled grids, never the encoded files or decoded pixels.
+pub struct ImageSheet {
+    priv options: ImageOptions
+    priv ramp: Vec<str>
+    priv svg: SvgBudget = svg_budget()
+    priv layout: ImageLayout
+    priv count: u64
+    priv columns: u64
+    priv width: u64
+    priv height: u64
+    priv heights: Vec<u64>
+    priv pixels: u64 = MAX_SHEET_PIXELS
+    priv tiles: Vec<ImageTile> = []
+}
+
+// Zero still means derive this axis from the other one. Reserve at least
+// one cell per image before subtracting the gaps and decorations.
+priv fn tile_size(size: u64, margin: u64, slots: u64, trim: u64) -> u64 fails { ImageRenderError } {
+    if size == 0 { return 0 }
+    let used = 2 * margin + slots - 1
+    if size < used + slots * (trim + 1) { fail .InvalidLayout }
+    (size - used) / slots - trim
+}
+
+priv fn check_sheet_size(columns: u64, margin: u64, tile_width: u64, height: u64) fails { ImageRenderError } {
+    let width = 2 * margin + columns * tile_width + columns - 1
+    if width > MAX_WIDTH || height > MAX_HEIGHT || width * height > MAX_CELLS { fail .Limit }
+}
+
+pub fn ImageSheet.new(count: u64, move options: ImageOptions, layout: ImageLayout = ImageLayout {})
+    -> ImageSheet fails { ImageRenderError } {
+    if count == 0 || count > MAX_SHEET_IMAGES || layout.columns > MAX_SHEET_IMAGES ||
+       options.width > MAX_WIDTH || options.height > MAX_HEIGHT ||
+       layout.margin_x > MAX_WIDTH || layout.margin_y > MAX_HEIGHT { fail .Limit }
+    if options.stretch && (options.width == 0 || options.height == 0) { fail .InvalidSize }
+    if options.width == 0 && options.height == 0 { options.width = 80 }
+    let columns = std.num.max(1, std.num.min(count, layout.columns))
+    let rows = (count + columns - 1) / columns
+    let stack = layout.columns == 0
+    let border = if layout.frame { 2u64 } else { 0u64 }
+    let label = if layout.labels { 1u64 } else { 0u64 }
+    options.width = tile_size(options.width, layout.margin_x, columns, border)?
+    options.height = tile_size(options.height, layout.margin_y, if stack { 1 } else { rows }, border + label)?
+
+    // Charge fixed space now. Grow automatic dimensions before sampling
+    // each image. A plain single image still only pays for its fitted size.
+    let fixed_width = columns > 1 || options.stretch || layout.centre_x || layout.labels
+    let width = border + if fixed_width { std.num.max(1, options.width) } else { 1 }
+    let fixed_height = options.stretch || layout.centre_y
+    let row = border + if fixed_height { std.num.max(1, options.height) } else { 1 }
+    let margins = 2 * layout.margin_y * (if stack { rows } else { 1 })
+    let height = margins + rows * (row + label) + rows - 1
+    check_sheet_size(columns, layout.margin_x, width, height)?
+    check_effects(options)?
+    let ramp = image_ramp(options.symbols)?
+    ImageSheet { options, ramp, layout, count, columns, width, height, heights: Vec.filled<u64>(rows, row) }
+}
+
+/// Pass this limit to decode_image or decode_tga before adding the next tile.
+pub fn ImageSheet.pixels_left(sheet: ImageSheet) -> u64 { sheet.pixels }
+
+/// Decode with the remaining pixel and SVG budgets. Add the result to
+/// account for the pixels. SVG work is charged at decode time.
+pub fn ImageSheet.decode(mut sheet: ImageSheet, data: [u8], auto_orient: bool = true)
+    -> PixelImage fails { ImageError } {
+    if sheet.tiles.len() >= sheet.count { fail .Limit }
+    let side = std.num.max(sheet.options.width * 2, sheet.options.height * 4)
+    decode_bounded_image(data, auto_orient, side, sheet.pixels, mut sheet.svg)?
+}
+
+/// Add the next image in row order. Labels are plain, untrusted text.
+/// A nonempty absolute local path explicitly requests a link for this label.
+/// Paths and labels are limited to 4096 bytes each. No path is opened here.
+pub fn ImageSheet.add(mut sheet: ImageSheet, src: view PixelImage, label: str = "", link_path: str = "")
+    fails { ImageRenderError } {
+    if sheet.tiles.len() >= sheet.count || label.len() > MAX_IMAGE_PATH || link_path.len() > MAX_IMAGE_PATH {
+        fail .Limit
+    }
+    let shape = image_shape(src, sheet.options)?
+    let pixels = src.width * src.height
+    if pixels > sheet.pixels { fail .Limit }
+    let border = if sheet.layout.frame { 2u64 } else { 0u64 }
+    let index = sheet.tiles.len() / sheet.columns
+    let width = std.num.max(sheet.width, shape.columns + border)
+    let row = std.num.max(sheet.heights[index], shape.rows + border)
+    let height = sheet.height + row - sheet.heights[index]
+    check_sheet_size(sheet.columns, sheet.layout.margin_x, width, height)?
+    let grid = render_image_grid(src, sheet.options, shape, sheet.ramp.view_of())
+    if sheet.layout.frame {
+        grid = grid.filtered([.Border(sheet.layout.ascii)]) ?? fail .Limit
+    }
+    sheet.tiles.push(ImageTile { grid, label: label.clone(), link: link_path.clone() })
+    sheet.pixels -= pixels
+    sheet.heights[index] = row
+    sheet.width = width
+    sheet.height = height
+}
+
+// Escape line breaks, C0/C1 and bidi controls before measuring the label.
+// Keep whole graphemes and leave a visible mark when a name is shortened.
+priv fn tile_label(name: str, width: u64, ascii: bool) -> str {
+    let safe = std.text.escape_term_hazards(name)
+    let out = ""
+    let used = 0u64
+    let keep = 0u64
+    let at = 0u64
+    while at < safe.len() {
+        let end = std.text.next_grapheme(safe, at)
+        let glyph = safe[at..end]
+        let cells = std.text.grapheme_width(glyph)
+        let replace = cells == 0 || (ascii && glyph.len() != 1)
+        if replace { cells = 1 }
+        if used + cells > width {
+            out = out[..keep].clone()
+            out.push(if ascii { "~" } else { "…" })
+            break
+        }
+        if replace { out.push("?") } else { out.push(glyph) }
+        used += cells
+        if used < width { keep = out.len() }
+        at = end
+    }
+    let text = out.trim_end()
+    if text.is_empty() { "?" } else { move text }
+}
+
+priv fn write_label(mut out: str, tile: ImageTile, width: u64, layout: ImageLayout, mode: ColourMode) -> u64 {
+    let name = tile_label(tile.label, width, layout.ascii)
+    let cells = std.text.str_width(name)
+    let left = if layout.centre_x { (width - cells) / 2 } else { 0u64 }
+    std.text.push_pad_start(mut out, "", left, std.text.Char(32))
+    // Only the unreserved URI alphabet and path separators can enter
+    // OSC 8. Never accept an authority, scheme or raw terminal sequence.
+    let link = !(mode is .Plain) && tile.link.starts_with("/") && !tile.link.starts_with("//")
+    if link {
+        let path = std.enc.percent_encode(tile.link, .Component).replace("%2F", "/")
+        out.push("\x1b]8;;file://$path\x1b\\")
+    }
+    out.push(name)
+    if link { out.push("\x1b]8;;\x1b\\") }
+    left + cells
+}
+
+priv fn sheet_row(mut out: str, tiles: [ImageTile], width: u64, height: u64,
+                  layout: ImageLayout, mode: ColourMode, quantisation: Quantisation) {
+    let rows = height + if layout.labels { 1 } else { 0 }
+    for y in 0..rows {
+        let used = 0u64
+        for i in 0..tiles.len() {
+            let grid: view Grid = tiles[i].grid
+            let top = if layout.centre_y { (height - grid.lines) / 2 } else { 0u64 }
+            let x = layout.margin_x + i * (width + 1)
+            // Keep the caption attached to its image even when there is
+            // spare vertical space or neighbouring images are taller.
+            if layout.labels && y == top + grid.lines {
+                std.text.push_pad_start(mut out, "", x - used, std.text.Char(32))
+                used = x + write_label(mut out, tiles[i], width, layout, mode)
+                continue
+            }
+            if y < top || y - top >= grid.lines { continue }
+            let row: view Row = grid.rows[y - top]
+            if row.runs.is_empty() { continue }
+            if layout.centre_x { x += (width - grid.columns) / 2 }
+            write_row(mut out, row, x - used, mode, quantisation)
+            // Image rows omit trailing transparency. Count the unstyled
+            // runs only when another tile needs the current column.
+            if i + 1 < tiles.len() {
+                used = x + row.left
+                for run in row.runs { used += std.text.str_width(run.text) }
+            }
+        }
+        out.push("\n")
+    }
+}
+
+/// Encode a complete sheet. Plain output always omits hyperlinks and SGR.
+pub fn ImageSheet.to_text(sheet: ImageSheet, mode: ColourMode, quantisation: Quantisation = .Rgb)
+    -> str fails { ImageRenderError } {
+    if sheet.tiles.len() != sheet.count { fail .InvalidLayout }
+    let layout = sheet.layout
+    let out = ""
+    let margin = std.text.repeat("\n", layout.margin_y)
+    for index in 0..sheet.heights.len() {
+        if index > 0 { out.push("\n") }
+        if index == 0 || layout.columns == 0 { out.push(margin) }
+        let start = index * sheet.columns
+        let end = std.num.min(start + sheet.columns, sheet.count)
+        sheet_row(mut out, sheet.tiles[start..end], sheet.width, sheet.heights[index], layout, mode, quantisation)
+        if end == sheet.count || layout.columns == 0 { out.push(margin) }
+    }
+    move out
+}

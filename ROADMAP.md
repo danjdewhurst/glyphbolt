@@ -63,7 +63,8 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 
 - [x] Publish a still image-to-ASCII library API and convert local PNG and JPEG files. Bound input bytes, pixel counts and decoded dimensions. [54–55, 59]
 - [x] Apply JPEG EXIF orientation before sizing, with an option to keep the stored orientation. [70]
-- [ ] Add batch input, newline and NUL lists, explicit HTTP(S) input and file watching. Limit download size and redirects. [56–58, 71]
+- [x] Convert multiple local files and read newline or NUL lists from a file or pipe. [56, 58]
+- [ ] Add explicit HTTP(S) input and file watching. Limit download size and redirects. [57, 71]
 - [x] Decode still GIF, WebP, TIFF, BMP, QOI, PPM and both TGA variants. Report available codecs with `image --formats`. [60–64, 72]
 - [x] Decode 16-bit PGM, XWD and Farbfeld. [65, 69, 74]
 - [ ] Extend [OpenEXR and DDS coverage](docs/images.md#supported-image-profiles). Radiance HDR, common OpenEXR scanlines, single DDS textures through BC3 and ICO already work. [73, 75]
@@ -77,7 +78,7 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 - [x] Support indexed and RGB output, sampled cell backgrounds, plain text, greyscale and adjustable transparency. [97, 99, 101–102, 106]
 - [x] Add 16-colour ANSI, fixed foregrounds, green, amber and sepia palettes, median sampling and RGB or DIN99d quantisation. [98, 100, 103–105]
 - [x] Size by width, height or both. Support stretching and cell aspect ratios. [107–111]
-- [ ] Add centring, grids, linked labels, margins and frames. [112–116]
+- [x] Add centring, grids, linked labels, margins and frames. [112–116]
 - [x] Reuse the banner file writer to save converted images directly as plain text or ANSI. [125–126]
 
 **Exit check.** Compare both saved formats with the corresponding output streams. Verify a watched file refreshes after replacement. Test a valid and a truncated sample per codec on a supported build and a clear error when that codec is unavailable. Keep a format open until a supported build passes. Compare library and CLI output for a gradient, a transparent logo and a rotated photograph. Inspect edges and proportions at 40, 80 and 160 columns. Measure conversion time and peak memory at equal output dimensions.
