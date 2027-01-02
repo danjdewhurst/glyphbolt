@@ -112,11 +112,15 @@ priv fn write_graphics(wire: [u8], reserve: [u8], cancel: str) -> bool
     let total = reserve.len() + wire.len()
     let at = 0u64
     let idle = std.time.Timer.start()
-    while at < total {
+    loop {
+        // Read the clock first. A stop during an owned write can outlast
+        // the entire idle budget. A resumed transfer gets a fresh budget.
+        let stalled = idle.elapsed_ns() >= FRAME_WRITE_MS * 1_000_000
         if std.os.term_exit_take_resumed() != 0 {
             at = 0
             idle = std.time.Timer.start()
-        }
+        } else if at == total { return std.os.ExitCleanup.clear() == 0 }
+        else if stalled { break }
         let pending = if at < reserve.len() { reserve[at..] } else { wire[at - reserve.len()..] }
         let (n, owned) = std.os.term_exit_write_owned_once(1, pending)
         if owned == 0 { break }
@@ -127,11 +131,9 @@ priv fn write_graphics(wire: [u8], reserve: [u8], cancel: str) -> bool
             continue
         }
         if n != -std.os.EINTR.to_i64() && n != -std.os.EAGAIN.to_i64() { break }
-        if idle.elapsed_ns() >= FRAME_WRITE_MS * 1_000_000 { break }
         let ready = std.os.term_poll(1, std.os.POLLOUT, 100)
         if ready < 0 && ready != -std.os.EINTR { break }
     }
-    if at == total { return std.os.ExitCleanup.clear() == 0 }
     let _ = std.os.ExitCleanup.finish()
     false
 }
