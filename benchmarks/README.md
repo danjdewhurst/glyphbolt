@@ -310,6 +310,15 @@ and disposal. All three exclude file I/O, grid conversion and display time.
 
 ## Animated exports
 
+The CLI comparison verifies the complete [radio GIF](gif-export.gif)
+and [Flight WebP](webp-export.webp) bytes on each launch. The first run
+of each workload is a standalone baseline.
+
+```sh
+./gbolt draw --play --input examples/radio.draw --format gif --plays 3 | cmp - benchmarks/gif-export.gif
+./gbolt image examples/flight.png --play --width 8 --frames 2 --format webp | cmp - benchmarks/webp-export.webp
+```
+
 Run `blood bench -k bench_animation_encode --samples 31` for the four
 [encoder workloads](../lib/animation_encode_bench.blood). Each writes
 24 complete 320 × 180 frames. Compare GIF and WebP separately for the

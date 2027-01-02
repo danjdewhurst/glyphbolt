@@ -23,6 +23,7 @@ pub struct DrawOptions {
 priv struct DrawPicture {
     area: Rect
     line: u64
+    work: u64
     time_us: u64
     duration_us: u64
     text: str
@@ -96,7 +97,8 @@ priv fn record_picture(mut seq: DrawingSequence, drawing: Drawing, opts: DrawOpt
     if text.len() > MAX_DRAW_OUTPUT_BYTES - bytes { fail limit }
     bytes += text.len()
     let duration_us = delay_ms * 1000
-    seq.pictures.push(DrawPicture { area, line, time_us: seq.pass_us, duration_us, text: move text })
+    seq.pictures.push(DrawPicture { area, line, work: drawing.canvas.work,
+                                    time_us: seq.pass_us, duration_us, text: move text })
     seq.pass_us += duration_us
 }
 
@@ -163,13 +165,30 @@ pub struct DrawingFrames {
     priv index: u64 = 0
 }
 
-pub fn DrawingFrames.new(input: view str, opts: DrawOptions, inspect: |view str| -> ())
+priv fn drawing_grids(input: view str, opts: DrawOptions, inspect: |view str| -> (), all_frames: bool)
     -> DrawingFrames from { input } fails { DrawError } {
     let sequence = animate_drawing(input, opts, inspect)?
+    // Terminal playback reuses encoded frames. Grid playback must draw
+    // them again. Check this before encoding even the first frame. Charge
+    // only the drawing operations reached on a partial final pass.
+    if all_frames {
+        let length = sequence.pictures.len()
+        let last = (sequence.count - 1) % length
+        let passes = (sequence.count - 1) / length
+        let work = passes * sequence.pictures[length - 1].work + sequence.pictures[last].work
+        if work > MAX_CANVAS_WORK || (passes + 1) * input.len() > MAX_DRAW_OUTPUT_BYTES {
+            fail DrawError { line: sequence.pictures[last].line, kind: .Limit }
+        }
+    }
     // Only timing and source lines are needed after validation. Release
     // the terminal bytes before callers start allocating pixel buffers.
     for picture in mut sequence.pictures { picture.text = "" }
     DrawingFrames { input, sequence: move sequence, ascii: opts.ascii }
+}
+
+pub fn DrawingFrames.new(input: view str, opts: DrawOptions, inspect: |view str| -> ())
+    -> DrawingFrames from { input } fails { DrawError } {
+    drawing_grids(input, opts, inspect, true)?
 }
 
 pub fn DrawingFrames.frame_count(reader: DrawingFrames) -> u64 { reader.sequence.count }
@@ -201,13 +220,7 @@ pub fn DrawingFrames.next(mut reader: DrawingFrames) -> Option<AnimationFrame> f
     let line = reader.sequence.pictures[picture].line
     reader.index = reader.sequence.count
     if picture == 0 && index != 0 {
-        // A repeated pass re-executes the script. Never reset the total
-        // work counter or allow unlimited parsing of long comments.
-        if (index / length + 1) * reader.input.len() > MAX_DRAW_OUTPUT_BYTES {
-            fail DrawError { line, kind: .Limit }
-        }
-        let work = reader.drawing.canvas.work
-        reader.drawing = Drawing { canvas: Canvas { work } }
+        reader.drawing = Drawing.new()
         reader.offset = 0
     }
     let time_us = index / length * reader.sequence.pass_us + reader.sequence.pictures[picture].time_us
@@ -222,7 +235,7 @@ pub fn DrawingFrames.next(mut reader: DrawingFrames) -> Option<AnimationFrame> f
 /// Replay only the selected prefix, without keeping a grid for each frame.
 pub fn snapshot_drawing(input: str, opts: DrawOptions, index: u64, inspect: |view str| -> ())
     -> Option<Grid> fails { DrawError } {
-    let reader = DrawingFrames.new(input, opts, inspect)?
+    let reader = drawing_grids(input, opts, inspect, false)?
     if index >= reader.frame_count() { return .None }
     let line = reader.sequence.pictures[index % reader.sequence.pictures.len()].line
     .Some(draw_frame(mut reader, line)?)

@@ -38,9 +38,10 @@ priv fn check_draw_options(mut req: Request, seen: Set<str>) fails { Usage } {
     if req.playback.loops == 0 { req.playback.loops = 1 }
 }
 
-priv fn drawing_error(json: bool, error: glyphbolt.DrawError) needs { std.sys.Stdio } {
+priv fn drawing_error(json: bool, error: glyphbolt.DrawError, repeat: bool = false) needs { std.sys.Stdio } {
     let n = error.line
     let message = error.message()
+    if repeat && error.kind is .Limit { message.push(" Use --plays instead of --loops to repeat the saved file.") }
     if json {
         std.sys.Stdio.eprintln("{\"code\":\"invalid_drawing\",\"line\":$n,\"message\":\"$message\"}")
     } else {
@@ -70,7 +71,10 @@ priv fn draw_playback(req: Request, input: str, opts: glyphbolt.Options, timing:
         timing, ascii: opts.ascii, colour: opts.colour, loops: play.loops, frames: play.frames,
     }
     if req.animation_format.is_some() {
-        let reader = glyphbolt.DrawingFrames.new(input, options) { info => diagnostic("$info\n") }?
+        let reader = glyphbolt.DrawingFrames.new(input, options) { info => diagnostic("$info\n") } catch { e => {
+            drawing_error(json, e, play.loops > 1)
+            return 2
+        } }
         let count = reader.frame_count()
         return publish_movie(req, count, opts.colour, raster, json, []) { _ =>
             match try reader.next() {

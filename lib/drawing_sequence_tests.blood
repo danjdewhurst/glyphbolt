@@ -142,10 +142,15 @@ test "drawing snapshots preserve grid bounds, style and report inspections only 
     assert snapshot_drawing(src, opts, 6) { _ => }? is .None
 }
 
-test "drawing grids charge work across passes even for a small final canvas" {
-    let reader = DrawingFrames.new("text 0 0 e X", loops: 2) { _ => }?
-    assert reader.next()? is .Some(_)
-    reader.drawing.canvas.work = MAX_CANVAS_WORK
-    assert (try reader.next()) is .Err(e) && e.line == 1 && e.kind == .Limit
-    assert reader.next()? is .None
+test "drawing grids check repeated work before encoding without charging a snapshot for prior passes" {
+    let script = "grow 0 0 16 32\nrefresh\nfill 0 0 A\nfill 0 0 B\nfill 0 0 C\nfill 0 0 D\nrefresh"
+    // Each pass charges 1 for grow, then 4 × (512 cells + 2 pattern units).
+    let passes = MAX_CANVAS_WORK / (1 + 4 * (512 + 2)) + 1
+    let opts = DrawOptions { loops: passes }
+    assert draw_movie(script, opts)?.frame_count() == passes * 2
+    assert (try DrawingFrames.new(script, opts) { _ => }) is .Err(e) && e.kind == .Limit && e.line == 7
+    let shorter = passes * 2 - 1
+    assert snapshot_drawing(script, opts, shorter) { _ => }? is .Some(_)
+    let short = DrawingFrames.new(script, loops: passes, frames: shorter) { _ => }?
+    assert short.frame_count() == shorter
 }

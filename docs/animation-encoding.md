@@ -46,7 +46,9 @@ tmp=$(mktemp -d)
 - **Bound the work.** Use up to 32,768 cells (4,194,304 pixels) per frame,
   16,384 pixels per side, 2,046 frames and 536,870,912 pixels in total.
   The encoded file must fit in 16 MiB. Reduce the frame count or dimensions
-  on `export_limit`.
+  on `export_limit`. Timed drawings have a [replay budget](drawing.md#timed-drawing)
+  of 8,388,608 work units and 64 MiB of source input across passes.
+  Prefer `--plays N` for repetition without redrawing.
 - **Save safely.** Use a fresh `--output FILE` or redirect stdout. Binary
   output to a terminal is refused. The CLI encodes all frames before
   writing. If a later frame fails, no partial file reaches stdout or

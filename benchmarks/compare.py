@@ -156,6 +156,11 @@ def main():
                      "--seed", "7", "--no-colour")),
         "svg-export": ("PNG to SVG (8 × 2)", ("examples/ridge.png",),
                        ("image", "examples/ridge.png", "--width", "8", "--format", "svg")),
+        "gif-export": ("Timed drawing to GIF (4 frames)", ("examples/radio.draw",),
+                       ("draw", "--play", "--input", "examples/radio.draw", "--format", "gif", "--plays", "3")),
+        "webp-export": ("APNG to WebP (8 columns, 2 frames)", ("examples/flight.png",),
+                        ("image", "examples/flight.png", "--play", "--width", "8", "--frames", "2",
+                         "--format", "webp")),
         "fire": ("Seeded fire (40 × 12, frame 15)", (),
                  ("simulate", "fire", "--width", "40", "--height", "12", "--seed", "7",
                   "--intensity", "70", "--snapshot", "15", "--ascii", "--no-colour")),
@@ -180,7 +185,8 @@ def main():
                 ("image", "examples/beacon.svg", "--width", "72", "--ascii", "--no-colour")),
     }
     for name, (_, sources, arguments) in workloads.items():
-        fixture = f"{name}.txt"
+        extension = {"gif-export": "gif", "webp-export": "webp"}.get(name, "txt")
+        fixture = f"{name}.{extension}"
         builds = comparable_builds(paths, fixture, *sources)
         if "candidate" in builds:
             flags = tuple(str(paths["candidate"].parent / arg) if arg in sources else arg

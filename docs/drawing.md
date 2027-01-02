@@ -65,4 +65,6 @@ Glyphbolt validates the whole script, including instructions past the frame cap.
 
 The shared rectangle must fit the grid limits. The requested run, including repetitions, permits at most 1,000,000 frames, 8,388,608 cells and 64 MiB of encoded artwork. Each frame counts the entire rectangle. These limits also apply when selecting a snapshot. Reduce the drawing or set a smaller `--frames` cap.
 
+GIF and WebP exports redraw the script for each pass. Before encoding, Glyphbolt checks the total of 8,388,608 drawing work units and 64 MiB of source input. Each pass started counts the whole input size. A partial pass counts only the operations needed for its frames. Use `--plays 3` instead of `--loops 3` to repeat the file without drawing it three times.
+
 A terminal too small for the rectangle gives `layout_error` before playback. If it shrinks below that size, playback stops before the next redraw. Ctrl+C restores the cursor, colours and any alternate screen. A closed output pipe ends quietly with status 0. See [exit codes](cli.md) and the [Blood API](library.md#timed-drawings).

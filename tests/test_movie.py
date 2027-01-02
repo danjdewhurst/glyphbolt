@@ -140,6 +140,22 @@ class MovieTests(unittest.TestCase):
                                 "--width", "40", "--height", "7", "--frame", "--labels", "--centre-x", "--centre-y")
             self.assertEqual(info(slides), (320, 112, 1, [170] * 2))
 
+    def test_repeated_drawing_budget_and_play_metadata(self):
+        # A full pass fits. Repainting these fills 1,800 times would exceed
+        # the drawing work budget despite a small output canvas.
+        script = b"grow 0 0 16 32\n" + (b"fill 0 0 A\nfill 0 0 B\n" * 5) + b"refresh\n"
+        for fmt, info in FORMATS.items():
+            result = run("./gbolt", "draw", "--play", "--loops", "1800", "--format", fmt,
+                         "--json-errors", data=script)
+            self.assertEqual((result.returncode, result.stdout), (2, b""))
+            problem = json.loads(result.stderr)
+            self.assertEqual((problem["code"], problem["line"]), ("invalid_drawing", 12))
+            self.assertIn("--plays", problem["message"])
+            data = self.movie(fmt, "draw", "--play", "--plays", "1800", data=script)
+            self.assertEqual(info(data), (128, 512, 1800, [100]))
+        long_script = b"#" + b"x" * 1_040_000 + b"\ntext 0 0 e A\n"
+        self.error("invalid_drawing", "draw", "--play", "--loops", "65", "--format", "gif", data=long_script)
+
     def test_reject_conflicts_before_reading_and_deny_binary_terminal(self):
         master, slave = pty.openpty()
         try:

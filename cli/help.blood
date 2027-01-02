@@ -73,6 +73,8 @@ require an ANSI terminal and cannot be used with --snapshot.
 Limits: 1 MiB, 65536 lines, 4096 columns, 16384 rows and 1048576 cells.
 Drawing allows 8388608 work units. Limit playback to 1000000 frames.
 REPL and playback each allow 8388608 cells and 64 MiB across all frames.
+GIF and WebP replay up to 8388608 work units and 64 MiB of source across
+passes. Use --plays instead of --loops to repeat the file without redrawing.
 Exit: 0 success or closed pipe, 1 I/O error, 2 usage, input or drawing error.
 
 Examples:
