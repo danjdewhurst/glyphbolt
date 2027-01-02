@@ -125,7 +125,7 @@ priv fn check_image_options(mut req: Request, seen: Set<str>) fails { Usage } {
                    "--classes" | "--exclude" | "--fill" | "--font" | "--font-entry" | "--glyphs" |
                    "--palette" | "--fg" | "--cell-colour" | "--quantise" | "--threshold" | "--alpha-threshold" | "--brightness" |
                    "--dither" | "--grain" | "--intensity" | "--seed" | "--outline" | "--auto-contrast" |
-                   "--preprocess" | "--effort" | "--contrast" | "--matte" | "--cell-aspect" { continue }
+                   "--threads" | "--preprocess" | "--effort" | "--contrast" | "--matte" | "--cell-aspect" { continue }
         fail Usage { message: "Unsupported image option. See glyphbolt image --help." }
     }
     check_image_inputs(mut req, seen.contains("--input"))?

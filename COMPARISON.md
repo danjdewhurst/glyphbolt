@@ -249,7 +249,7 @@ Glyphbolt supports [TrueType fonts and background alpha](docs/exports.md#raster-
 | Graphics passthrough for tmux and screen | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Probe terminal capabilities interactively | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Control escape sequence compression | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Set CPU thread limit | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Set CPU thread limit | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Set conversion effort or quality budget | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Use relative cursor positioning | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Limit disruptive escape sequences in polite mode | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
@@ -259,6 +259,8 @@ Glyphbolt supports [TrueType fonts and background alpha](docs/exports.md#raster-
 | Provide shell completion scripts | ✓ | ✓ | ✗ | ✓ | ✗ | ✗ |
 
 Glyphbolt can [align rows at the cursor, clear the screen or stream finite frames quietly](docs/images.md#screen-controls). Cursor and screen changes require a terminal and character output.
+
+Glyphbolt can [limit image conversion](docs/images.md#image-threads) to 1–8 concurrent row workers. Decoding and output stay serial.
 
 Glyphbolt uses exact area sampling by default. [Preview quality](docs/images.md#preview-quality) limits samples per point and can stretch tones and boost saturation.
 

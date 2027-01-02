@@ -111,6 +111,11 @@ class ImagePlayback(ImageCommands, unittest.TestCase):
         self.assertEqual(self.render("--snapshot", "1", "--no-newline", *PLAIN, data=WEBP.read_bytes()), b"...")
         self.error("invalid_image", "--play", data=WEBP.read_bytes()[:-8])
 
+    def test_thread_cap_applies_to_playback_and_snapshot(self):
+        args = (FLIGHT, "--colour", "256", "--symbols", "sextants", "--width", "63")
+        for flags in (("--play", "--frames", "2"), ("--snapshot", "2")):
+            self.assertEqual(self.render(*args, *flags), self.render(*args, *flags, "--threads", "4"))
+
     def test_sampled_frames_match_full_stream(self):
         for options in (("--symbols", "half", "--colour", "rgb"), ("--ramp", ".@",
                          "--dither", "noise", "--seed", "9", "--colour", "16", "--quantise", "din99d"),

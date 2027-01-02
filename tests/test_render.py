@@ -377,6 +377,7 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions image --polite) == *" off "* ]] || exit 53
             [[ $(suggestions image --preprocess) == *" off "* ]] || exit 55
             [[ $(suggestions image --effort) == *" balanced "* ]] || exit 56
+            [[ $(suggestions image --threads) == *" 8 "* ]] || exit 57
             [[ $(suggestions image --duration-ms) != *"--"* ]] || exit 54
             [[ $(suggestions diagram) == *" --coordinates "* ]] || exit 23
             [[ $(suggestions animate) == *" --snapshot "* && $(suggestions animate) == *" --plugin "* ]] || exit 27
@@ -447,6 +448,7 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions image --polite) == *" off "* ]] || exit 53
                 [[ $(suggestions image --preprocess) == *" off "* ]] || exit 55
                 [[ $(suggestions image --effort) == *" balanced "* ]] || exit 56
+                [[ $(suggestions image --threads) == *" 8 "* ]] || exit 57
                 [[ $(suggestions image --duration-ms) != *"--"* ]] || exit 54
                 [[ $(suggestions diagram) == *" --coordinates "* ]] || exit 21
                 [[ $(suggestions animate) == *" --snapshot "* && $(suggestions animate) == *" --plugin "* ]] || exit 27

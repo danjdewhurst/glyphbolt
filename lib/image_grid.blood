@@ -279,7 +279,6 @@ priv fn render_image_grid(src: PixelView, opts: ImageOptions, shape: ImageShape,
 
 priv fn image_grid(src: PixelView, opts: ImageOptions, palette: ImagePalette, shape: ImageShape,
                    ramp: [str]) -> Grid {
-    let grid = Grid { columns: shape.columns, lines: shape.rows }
     let sampling = shape
     if !(opts.outline is .None) {
         sampling.across = 2
@@ -287,16 +286,24 @@ priv fn image_grid(src: PixelView, opts: ImageOptions, palette: ImagePalette, sh
         sampling.down = if shape.down == 3 { 3 } else { 4 }
     }
     let plan = image_sampler(src, sampling, opts)
-    let width = shape.columns * shape.across
     let tones = if opts.auto_contrast || opts.preprocess { image_tones(src, opts, mut plan) } else { [] }
     let edges = outline_mask(src, opts, mut plan, tones)
+    let rows = image_rows(src, opts, shape, palette, ramp, tones, edges, mut plan, 0, shape.rows)
+    Grid { columns: shape.columns, lines: shape.rows, rows: move rows }
+}
+
+priv fn image_rows(src: PixelView, opts: ImageOptions, shape: ImageShape, palette: ImagePalette,
+                   ramp: [str], tones: [u8], edges: [u8], mut plan: ImageSampler,
+                   first: u64, end_row: u64) -> Vec<Row> {
+    let width = shape.columns * shape.across
+    let rows = Vec.with_capacity<Row>(end_row - first)
     let dither = use_dither(opts)
     let levels = if opts.symbols is .Repeat(_) { 0u64 } else { ramp.len() }
     let errors = if dither && opts.dither is .Diffusion {
         Vec.filled<i32>(2 * opts.grain.to_u64() * width, 0)
     } else { [] }
     let band = Vec.filled<ImageSample>(width * shape.down, .{})
-    for y in 0..shape.rows {
+    for y in first..end_row {
         for i in 0..shape.down {
             let sample_y = y * shape.down + i
             let offset = i * width
@@ -317,7 +324,7 @@ priv fn image_grid(src: PixelView, opts: ImageOptions, palette: ImagePalette, sh
             append_run(mut row, mark.text, image_style(mark.style, palette))
             end = x + 1
         }
-        grid.rows.push(move row)
+        rows.push(move row)
     }
-    move grid
+    move rows
 }

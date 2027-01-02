@@ -1,0 +1,55 @@
+namespace glyphbolt
+
+// Keep error diffusion in scan order. Do not multiply the cost of a very
+// wide, short input by assigning a single source row to many workers.
+priv fn image_workers(src: PixelView, shape: ImageShape, opts: ImageOptions, limit: u64) -> u64 {
+    if limit <= 1 || (use_dither(opts) && opts.dither is .Diffusion) || !(opts.outline is .None) { return 1 }
+    let samples = shape.columns * shape.rows * shape.across * shape.down
+    let pixels = src.width * src.height
+    let work = match opts.effort {
+        .Exact => pixels,
+        .Balanced => std.num.min(pixels, samples * 16),
+        .Fast => std.num.min(pixels, samples),
+    }
+    let blocks = std.num.max(work, samples) / 131_072
+    std.num.max(1, std.num.min(std.num.min(shape.rows, src.height), std.num.min(limit, blocks)))
+}
+
+/// Saturate the requested CPU budget at eight row workers to bound per-worker
+/// sampling storage. Zero or one always runs on the calling thread.
+pub fn ImageRenderer.render_parallel(renderer: ImageRenderer, src: PixelView, threads: u64)
+    -> Grid needs { std.tasks.Tasks } fails { ImageRenderError } {
+    let shape = image_shape(src, renderer.options)?
+    let (left, above) = image_offset(renderer.options, shape.columns, shape.rows)?
+    let grid = parallel_image(src, renderer.options, shape, renderer.ramp, threads)
+    grid.left = left
+    grid.above = above
+    move grid
+}
+
+priv fn parallel_image(src: PixelView, base: ImageOptions, shape: ImageShape, ramp: [str], limit: u64)
+    -> Grid needs { std.tasks.Tasks } {
+    let workers = image_workers(src, shape, base, std.num.min(limit, 8))
+    if workers <= 1 { return render_image_grid(src, base, shape, ramp) }
+    let n = std.num.min(workers, std.tasks.Tasks.width())
+    if n <= 1 { return render_image_grid(src, base, shape, ramp) }
+    let opts = base.clone()
+    let palette = base.palette
+    if !(palette is .Plain | .Rgb | .Greyscale) {
+        opts.palette = if palette is .Fixed(_) { .Plain } else { .Greyscale }
+    }
+    let tones = if opts.auto_contrast || opts.preprocess {
+        let plan = image_sampler(src, shape, opts)
+        image_tones(src, opts, mut plan)
+    } else { [] }
+    let bands = std.tasks.for_n_bounded(n, n) { i =>
+        let plan = image_sampler(src, shape, opts)
+        image_rows(src, opts, shape, palette, ramp, tones, [], mut plan,
+                   i * shape.rows / n, (i + 1) * shape.rows / n)
+    }
+    let rows = Vec.with_capacity<Row>(shape.rows)
+    for band in move bands {
+        for row in move band { rows.push(move row) }
+    }
+    Grid { columns: shape.columns, lines: shape.rows, rows: move rows }
+}

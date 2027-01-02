@@ -344,6 +344,22 @@ class ImageCLI(ImageCommands, unittest.TestCase):
                 self.assertEqual(self.render("--quantise", metric, *args, data=pair),
                                  f"\x1b[{code}m▀\x1b[0m\n".encode())
 
+    def test_thread_limits_and_parallel_sampling(self):
+        data = b"P6\n769 512\n255\n" + bytes(range(256)) * (769 * 6)
+        opts = ("--width", "63", "--height", "21", "--stretch", "--colour", "rgb")
+        for flags in (("--symbols", "half", "--cell-colour", "median", "--preprocess", "on"),
+                      ("--symbols", "braille", "--dither", "noise", "--seed", "11"),
+                      ("--ramp", ".#", "--dither", "diffusion"),
+                      ("--symbols", "match", "--flip-x", "--flip-y"),
+                      ("--palette", "amber", "--symbols", "octants", "--auto-contrast")):
+            expected = self.render(*opts, *flags, data=data)
+            self.assertEqual(self.render("--threads", "8", *opts, *flags, data=data), expected)
+        for args in (("--threads", "0"), ("--threads", "9"), ("--threads", "auto"),
+                     ("--threads", "2", "--threads", "1"), ("--threads", "2", "--graphics", "kitty")):
+            self.error("invalid_arguments", *args, "missing.png")
+        self.assertEqual(self.render("--threads", "1", "--graphics", "kitty", data=WHITE),
+                         self.render("--graphics", "kitty", data=WHITE))
+
     def test_effort_and_preprocessing(self):
         stripe = b"P5\n9 1\n255\n" + bytes([0, 40, 0, 40, 255, 40, 0, 200, 0])
         args = ("--width", "1", "--colour", "rgb", "--ramp", "0123456789")

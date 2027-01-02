@@ -19,6 +19,7 @@ priv struct Request {
     graphics: GraphicsMode = .Characters
     graphics_options: glyphbolt.GraphicsOptions = glyphbolt.GraphicsOptions { compress: false }
     batch: ImageBatch = ImageBatch {}
+    threads: u64 = 1
     motion: ImagePlayback = ImagePlayback {}
     shapes: ShapeOptions = ShapeOptions {}
     seed: u64 = 0
@@ -210,6 +211,7 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
                 "--fps" | "--frames" | "--snapshot" | "--hold-ms" | "--loops" => {
                     set_animation_value(mut req.playback, key, value)?
                 },
+                "--threads" => { req.threads = animation_number(key, value, 1, 8)? },
                 "--relative" => { req.motion.relative = image_switch(key, value)? },
                 "--polite" => { req.motion.polite = image_switch(key, value)? },
                 "--speed" => { req.motion.speed = animation_number(key, value, 1, 10_000)? },

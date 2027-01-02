@@ -115,7 +115,7 @@ priv fn image_animation_error(error: glyphbolt.ImageError, json: bool) -> u8 nee
 
 priv fn image_animation(req: Request, move options: glyphbolt.ImageOptions, mode: glyphbolt.ColourMode,
                         terminal: bool, raster: Option<glyphbolt.RasterFont>, json: bool) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } fails { Usage } {
+    needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } fails { Usage } {
     let remaining = glyphbolt.MAX_IMAGE_BYTES
     let bytes = try { read_image_bytes(req.input, mut remaining)? } catch {
         std.sys.IoError { kind: .Invalid, .. } => {
@@ -147,7 +147,7 @@ priv fn image_animation(req: Request, move options: glyphbolt.ImageOptions, mode
         let .Some(selected) = frame else {
             fail Usage { message: "Use a --snapshot index smaller than the number of frames." }
         }
-        let grid = renderer.render(selected.pixels) catch { e => {
+        let grid = renderer.render_parallel(selected.pixels, req.threads) catch { e => {
             report(json, "image_layout", e.message())
             return 2
         } }
@@ -181,11 +181,11 @@ priv fn image_animation(req: Request, move options: glyphbolt.ImageOptions, mode
 }
 
 priv fn rendered_frame(req: Request, mut reader: glyphbolt.ImageAnimation, renderer: glyphbolt.ImageRenderer,
-                       index: u64) -> FileFrame fails { glyphbolt.ImageError } {
+                       index: u64) -> FileFrame needs { std.tasks.Tasks } fails { glyphbolt.ImageError } {
     let position = index % reader.info().frame_count
     let frame = reader.select(position)? ?? fail .Invalid
     // The options and canvas size have already passed the checks.
-    let grid = renderer.render(frame.pixels) ?? fail .Invalid
+    let grid = renderer.render_parallel(frame.pixels, req.threads) ?? fail .Invalid
     let fps = req.playback.fps
     let delay_ns = if fps > 0 { fixed_delay(index, fps) } else { image_delay_ns(frame.delay_ns, req.motion.speed) }
     FileFrame { grid: move grid, delay_ns }
@@ -194,7 +194,7 @@ priv fn rendered_frame(req: Request, mut reader: glyphbolt.ImageAnimation, rende
 priv fn play_image_frames(req: Request, mut reader: glyphbolt.ImageAnimation,
                           renderer: glyphbolt.ImageRenderer, mode: glyphbolt.ColourMode,
                           mut writer: FrameWriter, count: u64) -> PlaybackResult
-    needs { std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } fails { glyphbolt.ImageError } {
+    needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } fails { glyphbolt.ImageError } {
     let play: view Playback = req.playback
     let index = 0u64
     let elapsed_ns = 0u64

@@ -1,0 +1,59 @@
+namespace glyphbolt
+
+test "image parallelism is limited by useful work and independent rows" {
+    // Sizing alone never reads the pixels.
+    let src = PixelView { width: 2048, height: 1024, rgba: b"" }
+    let opts = ImageOptions { width: 80, height: 40, stretch: true }
+    let shape = fit_image(src.width, src.height, opts)?
+    assert image_workers(src, shape, opts, 4) == 4
+    assert image_workers(src, shape, opts, 1) == 1
+    opts.effort = .Balanced
+    assert image_workers(src, shape, opts, 8) == 1
+    opts.effort = .Exact
+    opts.dither = .Diffusion
+    assert image_workers(src, shape, opts, 4) == 1
+    opts.dither = .Ordered
+    opts.outline = .Sobel(20)
+    assert image_workers(src, shape, opts, 4) == 1
+    opts.outline = .None
+    let strip = PixelView { width: 16_384, height: 2, rgba: b"" }
+    let large = ImageShape { columns: 1024, rows: 1024, across: 1, down: 1 }
+    assert image_workers(strip, large, opts, 8) == 2
+}
+
+@tag("pool")
+test "parallel image bands preserve sampling, tones, dither and viewport offsets" {
+    let src = bench_image_source(787, 501)
+    let opts = ImageOptions {
+        width: 63, height: 29, stretch: true, viewport_width: 69, viewport_height: 35,
+        canvas_anchor: .SE, symbols: .Braille, palette: .Rgb, cell_colour: .Median,
+        dither: .Noise(11), grain: 3, preprocess: true, flip_x: true, flip_y: true,
+    }
+    provide { std.tasks.PoolTasks } {
+        let renderer = ImageRenderer.new(move opts)?
+        let expected = renderer.render(src.pixels())?.to_text(.Truecolour)
+        for limit in [3u64, 0, 1, 2, std.u64.MAX] {
+            let actual = renderer.render_parallel(src.pixels(), limit)?
+            assert actual.to_text(.Truecolour) == expected
+        }
+        let bad = PixelView { width: 1, height: 1, rgba: b"" }
+        assert (try renderer.render_parallel(bad, 8)) is .Err(.InvalidImage)
+    }
+}
+
+@tag("pool")
+test "parallel image tiles share layout and account for the same pixels" {
+    let src = bench_image_source(683, 384)
+    let opts = ImageOptions { width: 80, height: 32, palette: .Sepia, symbols: .Repeat("ACB"), threshold: 42 }
+    let sheet = ImageSheet.new(2, opts.clone(), columns: 2, frame: true, labels: true)?
+    let parallel = ImageSheet.new(2, move opts, columns: 2, frame: true, labels: true)?
+    provide { std.tasks.PoolTasks } {
+        for name in ["A", "B"] {
+            sheet.add(src, name)?
+            parallel.add_parallel(src, 2, name)?
+        }
+        assert parallel.pixels_left() == sheet.pixels_left()
+        assert parallel.to_text(.Truecolour)? == sheet.to_text(.Truecolour)?
+        assert (try parallel.add_parallel(src, 8)) is .Err(.Limit)
+    }
+}
