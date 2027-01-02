@@ -135,6 +135,7 @@ The [badge script](examples/bolt.draw) builds a lightning bolt from a polygon an
 ```
 
 Try the [Publish flowchart](examples/publish.mmd) with `./gbolt diagram --input examples/publish.mmd --ascii`.
+The [order flowchart](examples/orders.mmd) uses a two-line title and [compound node shapes](docs/diagrams.md#compound-node-shapes). Run `./gbolt diagram --input examples/orders.mmd --padding 0`.
 
 ### Trace a build
 

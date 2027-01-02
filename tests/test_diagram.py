@@ -42,6 +42,8 @@ class DiagramCLI(unittest.TestCase):
         self.assertIn(b"diagram", run("./gbolt", "--help").stdout)
         self.assertIn(b"flowchart", help_text)
         self.assertIn(b"erDiagram", help_text)
+        self.assertIn(b"title: |", help_text)
+        self.assertIn(b"examples/orders.mmd", help_text)
         # A crow's-foot operator like ||--o{ contains two hyphens.
         flags = set(re.findall(rb"(?<!\S)--[a-z][a-z-]*", help_text))
         for shell in ("bash", "zsh"):
@@ -65,6 +67,83 @@ class DiagramCLI(unittest.TestCase):
                 self.assertEqual(art, Path("benchmarks/flowchart.txt").read_bytes())
             else:
                 self.assertIn("▶".encode(), art)
+
+    def test_multiline_titles_are_separate_from_diagram_syntax_and_configuration(self):
+        title = ("---\nconfig:\n  title: unused\n  direction: RL\n"
+                 "'options: local': &preset {\ntitle: hidden\n}\ntitle: >- # folded\n"
+                 "  Build\n  界\n\n  #1; %%\nnotes: |\n  title: hidden\n---\n")
+        for body in ("graph LR; A-->B", "flowchart TD; Read-->Write",
+                     "sequenceDiagram; A->>B: go", "erDiagram; A ||--o{ B : has"):
+            for flags, first in (((), "Build 界"), (("--ascii",), "Build ??")):
+                opts = (*flags, "--padding", "0", "--coordinates")
+                chart = self.render(body, *opts)
+                source = title + body
+                result = self.render(*opts, data=source.encode())
+                self.assertEqual(result, self.render(*opts, "--", source))
+                head, tail = result.split(b"\n\n", 1)
+                self.assertEqual([s.strip() for s in head.decode().splitlines()], [first, "#1; %%"])
+                self.assertEqual(tail, chart)
+        source = "---\ntitle: |+\n  界界界\n  é\n\n---\ngraph; A"
+        for name in NAMES:
+            p = run(name, "diagram", "--json-errors", "--padding", "0", "--width", "5",
+                    data=source.encode(), start_new_session=True)
+            self.assertEqual(p.returncode, 0)
+            self.assertTrue(p.stdout.decode().startswith("界界界\n  é\n\n\n"))
+            warning = json.loads(p.stderr)
+            self.assertEqual((warning["code"], warning["actual"], warning["target"]),
+                             ("diagram_width", 6, 5))
+
+    def test_invalid_title_blocks_and_ignored_controls_have_safe_diagnostics(self):
+        for fields, line, kind in (
+            ("title: >+9-\n  bad", 2, "frontmatter"), ("title: |2\n bad", 3, "frontmatter"),
+            ("title: |\n  ok\n  \x1b]52;c;bad\x07", 4, "control"),
+            ("config:\n  title: \u202e", 3, "control"),
+            ("title: >-\n  " + "a" * 1024 + "\n  b", 4, "limit"),
+            ("title: |-\n" + "  line\n" * 33, 35, "limit"),
+        ):
+            source = f"---\n{fields}\n---\nsequenceDiagram; actor A"
+            self.error("invalid_diagram", data=source.encode(), line=line, kind=kind)
+        self.error("invalid_diagram", data=b"---\ntitle: >-\n  a\n  b\n---\nerDiagram\nA ||--|| B",
+                   line=7, kind="relationship")
+
+    def test_compound_example_keeps_visible_ports_and_width_in_both_modes(self):
+        source = Path("examples/orders.mmd")
+        flags = ("--padding", "0", "--width", "80")
+        art = self.render("--input", source, *flags)
+        self.assertEqual(art, self.render(*flags, data=source.read_bytes()))
+        self.assertIn("╱Order╱────▶││Validate│├───▶⟨ Paid? ⟩".encode(), art)
+        self.assertIn("─yes─▶│ Orders ├".encode(), art)
+        self.assertIn("─no─▶⟩Review│".encode(), art)
+        self.assertIn("▶( Ship )".encode(), art)
+        rgb = self.render("--input", source, *flags, "--colour", "rgb")
+        self.assertIn(b"\x1b[38;2;39;193;135mShip\x1b[0m", rgb)
+        self.assertEqual(re.sub(rb"\x1b\[[0-9;]*m", b"", rgb), art)
+        ascii_art = self.render("--input", source, *flags, "--ascii")
+        self.assertTrue(ascii_art.isascii())
+        self.assertEqual(len(art.splitlines()), len(ascii_art.splitlines()))
+        self.assertNotIn(b" \n", ascii_art)
+        self.assertIn(b"(________)", ascii_art)
+        self.assertIn(b"/Order/---->||Validate|+--->< Paid? >", ascii_art)
+        for direction, marker in (("RL", "◀"), ("TD", "▼"), ("BT", "▲")):
+            other = self.render("--input", source, *flags, "--direction", direction)
+            self.assertIn(marker.encode(), other)
+            self.assertIn(b"Validate", other)
+
+    def test_compound_exact_fit_compaction_and_bad_labels(self):
+        src = "graph LR; A[[Go]]-->B[(DB)]"
+        opts = (src, "--padding", "0", "--ascii")
+        exact = self.render(*opts, "--width", "16")
+        self.assertIn(b"||Go|+--->| DB |", exact)
+        compact = self.render(*opts, "--width", "13")
+        self.assertIn(b"||Go|+>| DB |", compact)
+        for name in NAMES:
+            p = run(name, "diagram", *opts, "--json-errors", "--width", "12")
+            self.assertEqual((p.returncode, p.stdout), (0, compact))
+            warning = json.loads(p.stderr)
+            self.assertEqual((warning["code"], warning["actual"], warning["target"]),
+                             ("diagram_width", 13, 12))
+        for bad in ("A[(Store)] --> B[[Missing]", "A(((Bad))", "A[//]", "A>Open"):
+            self.error("invalid_diagram", data=("graph\n" + bad).encode(), line=2, kind="label")
 
     def test_flowchart_width_spacing_orientation_and_rulers(self):
         src = "flowchart LR; A-->B"

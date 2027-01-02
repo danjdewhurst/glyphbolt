@@ -25,7 +25,11 @@ pub struct FlowOptions {
 }
 
 @derive(Copy, Eq)
-priv enum FlowShape { Box, Round, Decision, Group }
+priv enum FlowShape {
+    Box, Round, Decision, Group,
+    Cylinder, Subroutine, Stadium, Circle, DoubleCircle, Hexagon, Flag,
+    SlantRight, SlantLeft, Trapezoid, InvertedTrapezoid
+}
 
 @derive(Copy, Eq)
 priv enum FlowStroke { Solid, Dotted, Thick }

@@ -391,7 +391,7 @@ Drip renders inline only for a single snapshot. Its banner text is fixed. Bloodf
 | Host a browser-based diagram renderer | ✗ | ✓ |
 | Render diagrams over HTTP with result caching | ✗ | ✓ |
 | Detect Mermaid diagram type | ✓ | ✓ |
-| Print a diagram title from YAML frontmatter | ◐ | ✓ |
+| Print a diagram title from YAML frontmatter | ✓ | ✓ |
 | Render Mermaid graphs and flowcharts | ◐ | ✓ |
 | Choose left-to-right or top-down layout | ✓ | ✓ |
 | Set horizontal and vertical node spacing | ✓ | ✓ |
@@ -404,7 +404,9 @@ Drip renders inline only for a single snapshot. Its banner text is fixed. Bloodf
 | Colour graph node labels with Mermaid classes | ✓ | ✓ |
 | Draw framed subgraphs including isolated nodes | ✓ | ✓ |
 
-Glyphbolt detects graph, flowchart, sequence and entity relationship headers. The [local flowchart renderer](docs/diagrams.md#flowcharts) supports single-line frontmatter titles and a subset of Mermaid syntax. It uses simple borders for compound node shapes. Edges connect individual nodes, including across subgraph frames. A blocked route reports the source line.
+Glyphbolt detects graph, flowchart, sequence and entity relationship headers. All four accept a [frontmatter title](docs/diagrams.md#diagram-titles) as a plain or quoted line or a literal or folded block. The reader supports a subset of YAML. It skips configuration and does not expand aliases or tags.
+
+The [local flowchart renderer](docs/diagrams.md#flowcharts) draws [eleven compound node shapes](docs/diagrams.md#compound-node-shapes) from their delimiters. The `@{ shape: ... }` syntax is unsupported. Edges connect individual nodes, including across subgraph frames. A blocked route reports the source line.
 
 ### Sequence diagrams
 

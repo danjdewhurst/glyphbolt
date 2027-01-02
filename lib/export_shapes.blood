@@ -40,6 +40,14 @@ priv fn diagram_mark(text: view str, paint: |u64, u64, u64, u64| -> ()) -> bool 
                 paint(x, if down { y } else { 0 }, 1, 10 - inset)
             }
         },
+        "⟨" | "⟩" => {
+            for i in 0u64..8 {
+                let inset = std.num.min(i, 6)
+                let x = if text == "⟨" { 6 - inset } else { inset }
+                paint(x, i, 2, 1)
+                paint(x, 15 - i, 2, 1)
+            }
+        },
         "▲" | "▼" => {
             for i in 0u64..4 {
                 paint(3 - i, if text == "▲" { 4 + i * 2 } else { 10 - i * 2 }, 2 + i * 2, 2)
@@ -103,7 +111,7 @@ priv fn cell_shapes(text: view str, paint: |u64, u64, u64, u64| -> ()) -> bool {
         },
         _ => {},
     }
-    if code >= 0x2500 && code <= 0x277f || code == 0xd7 {
+    if code >= 0x2500 && code <= 0x27ff || code == 0xd7 {
         if diagram_mark(text, paint) { return true }
     }
     if code >= 0x2500 && code <= 0x257f {

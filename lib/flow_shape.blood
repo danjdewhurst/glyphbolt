@@ -1,0 +1,86 @@
+namespace glyphbolt
+
+// Keep a rectangular space for every label row and the requested padding.
+// Slanted sides move by one column per row. Parallel sides need extra room
+// for the first and last lines of a centred, multiline label.
+priv fn flow_node_size(item: FlowItem, padding: u64) -> DiagramBox {
+    let borders = 2 + 2 * padding
+    let rows = item.label.lines.len()
+    let box = DiagramBox { width: item.label.width + borders, height: rows + borders }
+    let span = box.height - 1
+    match item.shape {
+        .Subroutine | .Stadium => box.width += 2,
+        .Cylinder => { box.width += 2; box.height += 1 },
+        .Circle => { box.width += 4; box.height += 2 },
+        .DoubleCircle => { box.width += 6; box.height += 4 },
+        .Flag => box.width += span / 2,
+        .Hexagon => box.width += 2 * (span / 2),
+        .SlantRight | .SlantLeft => box.width += span + rows - 1,
+        .Trapezoid | .InvertedTrapezoid => box.width += 2 * span,
+        _ => {},
+    }
+    box
+}
+
+@derive(Copy, Eq)
+priv enum FlowSide { Straight, Round, Rising, Falling, LeftPoint, RightPoint }
+
+// One inclusive horizontal slice of the outside border. Both the painter
+// and the router use these offsets, in cells relative to the node's box.
+@derive(Copy)
+priv struct FlowOutline {
+    left: u64 = 0
+    right: u64
+    west: FlowSide = .Straight
+    east: FlowSide = .Straight
+}
+
+priv fn flow_outline(shape: FlowShape, box: DiagramBox, y: u64) -> FlowOutline {
+    let row = FlowOutline { right: box.width - 1 }
+    let below = box.height - y - 1
+    let depth = std.num.min(y, below)
+    if shape is .SlantRight | .SlantLeft | .Trapezoid | .InvertedTrapezoid {
+        let rising_left = shape is .SlantRight | .Trapezoid
+        let rising_right = shape is .SlantRight | .InvertedTrapezoid
+        row.left = if rising_left { below } else { y }
+        row.right -= if rising_right { y } else { below }
+        row.west = if rising_left { .Rising } else { .Falling }
+        row.east = if rising_right { .Rising } else { .Falling }
+    } else if shape == .Flag {
+        row.left = depth
+        row.west = if y == below { .RightPoint } else if y < below { .Falling } else { .Rising }
+    } else if shape == .Hexagon {
+        row.left = (box.height - 1) / 2 - depth
+        row.right -= row.left
+        row.west = if y == below { .LeftPoint } else if y < below { .Rising } else { .Falling }
+        row.east = if y == below { .RightPoint } else if y < below { .Falling } else { .Rising }
+    } else if shape is .Circle | .DoubleCircle | .Stadium {
+        let radius = if shape == .Stadium { 1u64 } else { 2u64 }
+        if depth <= radius {
+            row.left = radius - depth
+            row.right -= row.left
+            if depth == 0 || y == below {
+                row.west = .Round
+                row.east = .Round
+            } else {
+                row.west = if y < below { .Rising } else { .Falling }
+                row.east = if y < below { .Falling } else { .Rising }
+            }
+        }
+    } else if shape == .Cylinder && (depth == 0 || y == 1) {
+        if y == 0 { row.left = 1; row.right -= 1 }
+        row.west = .Round
+        row.east = .Round
+    }
+    row
+}
+
+// A one- or two-column parallelogram label can put the box centre
+// exactly on a corner. The nearest usable pin is one cell inwards.
+priv fn flow_vertical_offset(shape: FlowShape, box: DiagramBox, top: bool) -> i64 {
+    if !(shape is .SlantRight | .SlantLeft) { return 0 }
+    let row = flow_outline(shape, box, if top { 0u64 } else { box.height - 1 })
+    if box.width / 2 == row.left { return 1 }
+    if box.width / 2 == row.right { return -1 }
+    0
+}

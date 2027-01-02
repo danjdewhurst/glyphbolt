@@ -1,0 +1,11 @@
+---
+title: |-
+  Order processing
+  From cart to warehouse
+---
+flowchart LR
+    A[/Order/] --> B[[Validate]] --> C{{Paid?}}
+    C -->|yes| D[(Orders)] --> E([Ship])
+    C -->|no| F>Review]
+    classDef ready color:#27c187
+    class E ready

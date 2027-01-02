@@ -12,7 +12,31 @@
 └────┘     └─────┘
 ```
 
-Pass one quoted source argument, pipe UTF-8 or use `--input FILE`. Use `--` before an argument that starts with a dash. Blank lines and `%%` comments are allowed. Separate statements with newlines or semicolons. A header selects the diagram type. An optional frontmatter block between two `---` lines can set a single-line `title:`. Use plain text, YAML single quotes with doubled apostrophes or a JSON double-quoted string. Nested fields and configuration have no effect. Rendering never fetches resources or executes HTML.
+Pass one quoted source argument, pipe UTF-8 or use `--input FILE`. Use `--` before an argument that starts with a dash. Blank lines and `%%` comments are allowed. Separate statements with newlines or semicolons. A header selects the diagram type. Rendering never fetches resources or executes HTML.
+
+## Diagram titles
+
+Add a YAML frontmatter block before any supported diagram. Keep the two `---` lines and the single `title:` key at the same indentation. Indent nested metadata. Only the top-level title affects the diagram.
+
+```sh
+./gbolt diagram --padding 0 <<'EOF'
+---
+title: |-
+  Build report
+  Stage 1 of 2
+---
+graph LR
+Read --> Check
+EOF
+```
+
+Use plain text, YAML single quotes with doubled apostrophes or a JSON double-quoted string for one line. Quote a title that starts with a YAML indicator or contains a space followed by `#`. A space and `#` after a value introduce a comment.
+
+- Use `title: |` to keep line breaks. Use `title: >` to join ordinary lines with a space. In a folded title, separate paragraphs with a blank line. Lines with extra indentation keep their line breaks.
+- Indent the text with spaces. The first non-empty line sets the indentation. Use a digit from 1 to 9 to set it explicitly, as in `|2`. After that indentation, `#`, `%%`, `---`, `<br>` and `\n` are text. A tab in the text becomes one space.
+- By default a non-empty block ends with one line break. Append `-` to strip final breaks or `+` to keep them all. The digit can go before or after the sign, as in `>-2` or `>2-`.
+
+Glyphbolt centres each title row above the diagram. One final line break ends the last row. Extra breaks add blank rows. A separate blank row precedes the diagram or rulers. The widest row counts towards `--width`. The decoded title can use up to 1,024 UTF-8 bytes including line breaks and 32 rows. Titles do not wrap. Duplicate titles, collections, tags, anchors and aliases as title values are unsupported. Glyphbolt checks raw input for control characters even in unused metadata.
 
 ## Flowcharts
 
@@ -21,15 +45,38 @@ Try [Publish](../examples/publish.mmd) with a labelled return path, a dotted edg
 ```sh
 ./glyphbolt diagram --input examples/publish.mmd --width 80 --ascii
 ./gbolt diagram --input examples/publish.mmd --colour rgb
+./gbolt diagram --input examples/orders.mmd --width 80 --padding 0
 printf 'flowchart TD\nA[Check] --> B{Ready?}\nB -->|yes| C(Ship)\nB -->|no| A\n' | ./gbolt diagram
 ```
 
 - Start with `flowchart` or `graph`. Choose `TD` or `TB` for top to bottom (default), `BT` for bottom to top, `LR` for left to right or `RL` for right to left. Override the outer direction with `--direction DIR`.
-- Write a node as `A`, `A[Read]`, `A(Ready)` or `A{Valid?}`. Reuse its ID to connect it again. A later explicit label replaces the earlier one. Compound shapes such as `A[(Data)]` use the nearest simple border. Quote punctuation inside a label, as in `A["Read; check"]`. Use `<br/>` or a literal `\n` to break a node label into lines.
+- Write a node as `A`, `A[Read]`, `A(Ready)` or `A{Valid?}`. Reuse its ID to connect it again. A later explicit label replaces the earlier label and shape. Quote punctuation inside a label, as in `A["Read; check"]`. Use `<br/>` or a literal `\n` to break a node label into lines.
 - Use `-->` for an arrow, `-.->` for dotted, `==>` for thick, `---` for open, `--o` for a circle, `--x` for a cross or `<-->` for two heads. Put a single-line label after the operator, as in `A -->|ok| B`, or use `A -- ok --> B`.
 - Chain links or group endpoints. In `A & B --> C & D --> E`, both A and B connect to both C and D. One-way links with a common source, destination or grouped operator can share a trunk. Open and two-headed links stay separate. An intersection is a crossing (`┼` or ASCII `#`) or a four-way join (`╋` or ASCII `+`). The router avoids node interiors, frame titles and earlier labels. If an edge is blocked, the router tries a roomier layout once. A blocked route reports the source line. Try more padding for extra attachment points, more spacing for bends or fewer links.
 - Use `subgraph Jobs` or `subgraph id [Jobs]` followed by nodes and `end`. Set a local `direction LR` inside a group. Connect individual nodes across frames. A nested frame can claim a node named earlier in an outer frame. Among siblings the first frame keeps the node. Give frames and nodes distinct IDs. A link to a frame ID reports `frame_node`.
 - Apply `classDef hot color:#f30` with `A:::hot` or `class A,B hot`. The `default` class supplies a fallback. Label colours accept `#RGB`, `#RRGGBB` and [named terminal colours](cli.md). Other CSS properties are ignored.
+
+### Compound node shapes
+
+The [order example](../examples/orders.mmd) uses a slanted input, a subroutine, a hexagon, a cylinder, a stadium and a flag. Try `--direction TD` to fit it into a narrow column.
+
+| Node | Outline |
+| --- | --- |
+| `A[(Orders)]` | Cylinder with a separate top rim |
+| `A[[Validate]]` | Subroutine with two side rails |
+| `A([Ship])` | Stadium with rounded ends |
+| `A((Stop))` | Circle |
+| `A(((End)))` | Double circle |
+| `A{{Paid?}}` | Hexagon |
+| `A>Review]` | Asymmetric flag with a left notch |
+| `A[/Input/]` | Right-leaning parallelogram |
+| `A[\Output\]` | Left-leaning parallelogram |
+| `A[/Sort\]` | Trapezoid with a wider base |
+| `A[\Merge/]` | Trapezoid with a wider top |
+
+The four slanted forms need a slash or backslash at **both** ends. `A[/tmp]` is a box. Write `A["/tmp/"]` to keep both slashes in a box, or `A[/"A; B"/]` to put punctuation inside a parallelogram. The `@{ shape: ... }` syntax is unsupported.
+
+Outlines grow to keep labels and padding inside the border. Circles widen for long labels. Arrows touch the visible outline. Curved or slanted sides retain their shape where a line joins them. Corners, the cylinder rim and the ends of the subroutine rails stay clear. Use `--padding 0` for compact nodes. The ASCII and Unicode versions use the same dimensions.
 
 ## Sequence diagrams
 
@@ -104,7 +151,7 @@ A compact retry can reduce node, participant or relationship spacing to one cell
 
 `--coordinates` adds zero-based row and column rulers for the body. The title and rulers count towards the width. `--ascii` keeps display widths with ASCII borders and substitutions for Unicode. Redirected output is plain by default. Use `--no-colour` for a plain terminal or force `--colour 16`, `--colour 256` or `--colour rgb` for ANSI. [File protection](cli.md) also applies to diagrams.
 
-The source limit is 1 MiB, 65,536 lines and 16,384 bytes per line. Each label can use up to 1,024 bytes and 32 rows. IDs allow 128 bytes. A flowchart can contain 128 nodes, 256 expanded links and 32 subgraphs nested up to eight levels. A sequence allows 64 participants, 2,048 events and 16 levels of fragments or activations. An entity diagram allows 64 tables, 256 relationships and 1,024 attributes across the tables. There are limits on routing work and canvas size (4096 columns, 16,384 rows and 1,048,576 cells). A diagram that exceeds these limits can fail even when it fits the target width.
+The source limit is 1 MiB, 65,536 lines and 16,384 bytes per line. Each label can use up to 1,024 bytes and 32 rows. A single grapheme in a title or label can use up to 256 UTF-8 bytes. IDs allow 128 bytes. A flowchart can contain 128 nodes, 256 expanded links and 32 subgraphs nested up to eight levels. A sequence allows 64 participants, 2,048 events and 16 levels of fragments or activations. An entity diagram allows 64 tables, 256 relationships and 1,024 attributes across the tables. There are limits on routing work and canvas size (4096 columns, 16,384 rows and 1,048,576 cells). A diagram that exceeds these limits can fail even when it fits the target width.
 
 ## Diagnostics
 

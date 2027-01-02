@@ -32,11 +32,33 @@ priv fn flow_name(src: str, mut at: u64, line: u64) -> str fails { DiagramError 
     name
 }
 
+// Distinguish [\"quoted"\] from an ordinary box containing escaped
+// quotes, [\"quoted\"]. Only look ahead at the start of a bracketed field.
+priv fn flow_slant_quote(src: str, start: u64) -> bool {
+    if !src[start..].starts_with("\\\"") { return false }
+    let i = start + 2
+    // A long row of ordinary escaped-quote boxes must not rescan the
+    // rest of the statement for each opening bracket.
+    let limit = std.num.min(src.len(), start + 1 + MAX_DIAGRAM_LABEL)
+    while i < limit {
+        if src.byte(i) == '\\' && i + 1 < src.len() && (src.byte(i + 1) is '"' | '\\') {
+            if src[i..].starts_with("\\\"]") { return false }
+            i += 2
+        } else if src.byte(i) == '"' {
+            i += 1
+            diagram_gap(src, mut i)
+            return i + 1 < src.len() && (src.byte(i) is '/' | '\\') && src.byte(i + 1) == ']'
+        } else { i += 1 }
+    }
+    false
+}
+
 // Delimiters, comments and link operators in quoted labels are literal.
-priv fn flow_delimited(src: str, mut at: u64, close: str, line: u64, multiline: bool)
-    -> DiagramText fails { DiagramError } {
+priv fn flow_label_source(src: str, mut at: u64, close: str, line: u64)
+    -> view str from { src } fails { DiagramError } {
     let start = at
     let quoted = false
+    if close == "]" && flow_slant_quote(src, at) { at += 1 }
     while at < src.len() {
         let b = src.byte(at)
         if b == '\\' && at + 1 < src.len() && (src.byte(at + 1) is '"' | '\\') {
@@ -45,14 +67,32 @@ priv fn flow_delimited(src: str, mut at: u64, close: str, line: u64, multiline: 
         }
         if b == '"' { quoted = !quoted }
         if !quoted && b == close.byte(0) && src[at..].starts_with(close) {
-            let result = diagram_text(src[start..at], line, multiline)?
+            let end = at
             at += close.len()
             diagram_gap(src, mut at)
-            return move result
+            return src[start..end]
         }
         at += 1
     }
     fail diagram_error(line, .Label)
+}
+
+priv fn flow_delimited(src: str, mut at: u64, close: str, line: u64)
+    -> DiagramText fails { DiagramError } {
+    diagram_text(flow_label_source(src, mut at, close, line)?, line, false)?
+}
+
+// Require both slash markers. A path like [/tmp] is still a box, and
+// quoting the whole label keeps an opening and closing slash as text.
+priv fn flow_slant(label: view str) -> FlowShape {
+    if label.len() < 2 { return .Box }
+    let first = label.byte(0)
+    let last = label.byte(label.len() - 1)
+    if first == '/' && last == '/' { return .SlantRight }
+    if first == '\\' && last == '\\' { return .SlantLeft }
+    if first == '/' && last == '\\' { return .Trapezoid }
+    if first == '\\' && last == '/' { return .InvertedTrapezoid }
+    .Box
 }
 
 priv fn flow_id(mut parser: FlowParser, name: view str, line: u64) -> u64 fails { DiagramError } {
@@ -73,12 +113,14 @@ priv fn flow_node(mut parser: FlowParser, src: str, mut at: u64, line: u64)
     let id = flow_id(mut parser, name, line)?
     let tail: view str = src[at..]
     let (open, close, shape): (u64, str, FlowShape) =
-        if tail.starts_with("[(") { (2, ")]", .Box) }
-        else if tail.starts_with("[[") { (2, "]]", .Box) }
-        else if tail.starts_with("([") { (2, "])", .Round) }
-        else if tail.starts_with("((") { (2, "))", .Round) }
-        else if tail.starts_with("{{") { (2, "}}", .Decision) }
-        else if tail.starts_with("[") || tail.starts_with(">") { (1, "]", .Box) }
+        if tail.starts_with("[(") { (2, ")]", .Cylinder) }
+        else if tail.starts_with("[[") { (2, "]]", .Subroutine) }
+        else if tail.starts_with("([") { (2, "])", .Stadium) }
+        else if tail.starts_with("(((") { (3, ")))", .DoubleCircle) }
+        else if tail.starts_with("((") { (2, "))", .Circle) }
+        else if tail.starts_with("{{") { (2, "}}", .Hexagon) }
+        else if tail.starts_with(">") { (1, "]", .Flag) }
+        else if tail.starts_with("[") { (1, "]", .Box) }
         else if tail.starts_with("(") { (1, ")", .Round) }
         else if tail.starts_with("{") { (1, "}", .Decision) }
         else { (0, "", .Box) }
@@ -90,7 +132,10 @@ priv fn flow_node(mut parser: FlowParser, src: str, mut at: u64, line: u64)
     if group == parent { parser.chart.items[id].parent = parser.group }
     if open > 0 {
         at += open
-        parser.chart.items[id].label = flow_delimited(src, mut at, close, line, true)?
+        let raw = flow_label_source(src, mut at, close, line)?
+        if shape == .Box { shape = flow_slant(raw) }
+        let trim = if shape is .SlantRight | .SlantLeft | .Trapezoid | .InvertedTrapezoid { 1u64 } else { 0u64 }
+        parser.chart.items[id].label = diagram_text(raw[trim..raw.len() - trim], line, true)?
         parser.chart.items[id].shape = shape
     }
     if src[at..].starts_with(":::") {
@@ -138,14 +183,14 @@ priv fn flow_arrow(src: str, mut at: u64, line: u64) -> (FlowArrow, str) fails {
         if stop == ".->" { arrow.stroke = .Dotted }
         if stop == "==>" { arrow.stroke = .Thick }
         at += 2
-        let words = flow_delimited(src, mut at, stop, line, false)?
+        let words = flow_delimited(src, mut at, stop, line)?
         label = words.lines[0].clone()
     } else { fail invalid }
     diagram_gap(src, mut at)
     if at < src.len() && src.byte(at) == '|' {
         if !label.is_empty() { fail invalid }
         at += 1
-        let words = flow_delimited(src, mut at, "|", line, false)?
+        let words = flow_delimited(src, mut at, "|", line)?
         label = words.lines[0].clone()
     }
     (arrow, move label)
@@ -218,7 +263,7 @@ priv fn flow_group(mut parser: FlowParser, src: str, line: u64) fails { DiagramE
         diagram_text(src, line, false)?
     } else {
         let at = open + 1
-        let text = flow_delimited(src, mut at, "]", line, false)?
+        let text = flow_delimited(src, mut at, "]", line)?
         if at != src.len() { fail diagram_error(line, .Subgraph) }
         move text
     }
@@ -275,6 +320,7 @@ priv fn flow_statements(mut parser: FlowParser, raw: str, line: u64) fails { Dia
                 start = at + 1
             } else {
                 closer = match b { '[' => ']', '(' => ')', '{' => '}', '|' => '|', _ => 0 }
+                if b == '[' && flow_slant_quote(raw, at + 1) { at += 1 }
             }
         }
         at += 1

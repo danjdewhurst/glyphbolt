@@ -140,7 +140,7 @@ test "export stops ANSI work after the first over-limit row" {
 }
 
 test "export draws diagram connectors, borders and arrowheads within their cells" {
-    let shapes = "─━│┃┆┈┊┌┏┐┓└┗┘┛├┠┣┤┨┫┬┳┴┻┼╂╋═║╔╗╚╝╪╫╭╮╯╰╱╲╳▲▶▷▼◀◁○●✕"
+    let shapes = "─━│┃┆┈┊┌┏┐┓└┗┘┛├┠┣┤┨┫┬┳┴┻┼╂╋═║╔╗╚╝╪╫╭╮╯╰╱╲╳▲▶▷▼◀◁○●✕⟨⟩"
     let at = 0u64
     while at < shapes.len() {
         let end = std.text.next_grapheme(shapes, at)

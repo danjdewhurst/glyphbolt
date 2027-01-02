@@ -117,7 +117,8 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 ## 8. Render Mermaid diagrams locally
 
 - [x] Detect flowchart, sequence and entity relationship headers. [235]
-- [ ] Extend [local Mermaid flowcharts](docs/diagrams.md#flowcharts) beyond single-line frontmatter titles and simple node borders. [236–237]
+- [x] Render plain, quoted, literal and folded [frontmatter titles](docs/diagrams.md#diagram-titles) across all local diagram families. [236]
+- [ ] Extend [local graphs and flowcharts](docs/diagrams.md#flowcharts) to link named subgraph frames. The renderer now draws [compound node shapes](docs/diagrams.md#compound-node-shapes) and routes edges to their visible borders. [237]
 - [x] Support layout direction, spacing, padding, width warnings, coordinates, routed labels, edge styles, grouped endpoints, class colours and subgraphs. [238–247]
 - [ ] Extend the [local sequence diagram subset](docs/diagrams.md#sequence-diagrams) to cover more Mermaid syntax. [248]
 - [x] Add actors, aliases, boxes, creation and destruction, nested activation highlighting, message variants, numbering, notes and nested control fragments. [249–259]
