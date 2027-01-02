@@ -71,6 +71,8 @@ glyphbolt diagram --input catalogue.mmd --width 80 --ascii --no-colour
 glyphbolt animate Glyphbolt --width 9 --effect wipe --seed 7 --frames 9 --snapshot 4 --no-colour
 ```
 
+**Simulations.** Use `glyphbolt simulate fire --intensity 70` or `glyphbolt simulate drip` for the BLOOD banner. Set `--width 80 --height 24 --seed 7 --snapshot 15` for a repeatable preview. Use a finite `--frames` count for playback. Omit `--interactive` and `--continuous` in unattended runs.
+
 For a badge with exact text and borders, use `glyphbolt draw --help` and pass a script with `--input FILE`. Coordinates increase right and down from (0,0) and can be negative. Omit `--repl` for unattended work.
 
 Use `draw --play` for scripted `refresh` instructions or `draw --step-ms 150` for one frame per drawing operation. Use `--loops` for finite repetitions, `--frames` to cap the total and `--snapshot` to check one zero-based frame without waiting.

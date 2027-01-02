@@ -328,14 +328,16 @@ Drip renders inline only for a single snapshot. Its banner text is fixed. Bloodf
 
 | Feature | Glyphbolt | TTE | Mermaid | Drip | bloodflame |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| Pulse a fixed BLOOD banner with a heartbeat | ✗ | ✗ | ✗ | ✓ | ✗ |
-| Simulate stretching drips and falling droplets | ✗ | ✗ | ✗ | ✓ | ✗ |
-| Animate splash ripples and a filling blood pool | ✗ | ✗ | ✗ | ✓ | ✗ |
-| Simulate rising fire with heat diffusion and cooling | ✗ | ✗ | ✗ | ✗ | ✓ |
-| Map heat to characters and background glow | ✗ | ✗ | ✗ | ✗ | ✓ |
-| Animate drifting sparks above the fire | ✗ | ✗ | ✗ | ✗ | ✓ |
-| Adjust fire intensity with arrow keys | ✗ | ✗ | ✗ | ✗ | ✓ |
-| Resize the active simulation with the terminal | ✗ | ✗ | ✗ | ✗ | ✓ |
+| Pulse a fixed BLOOD banner with a heartbeat | ✓ | ✗ | ✗ | ✓ | ✗ |
+| Simulate stretching drips and falling droplets | ✓ | ✗ | ✗ | ✓ | ✗ |
+| Animate splash ripples and a filling blood pool | ✓ | ✗ | ✗ | ✓ | ✗ |
+| Simulate rising fire with heat diffusion and cooling | ✓ | ✗ | ✗ | ✗ | ✓ |
+| Map heat to characters and background glow | ✓ | ✗ | ✗ | ✗ | ✓ |
+| Animate drifting sparks above the fire | ✓ | ✗ | ✗ | ✗ | ✓ |
+| Adjust fire intensity with arrow keys | ✓ | ✗ | ✗ | ✗ | ✓ |
+| Resize the active simulation with the terminal | ✓ | ✗ | ✗ | ✗ | ✓ |
+
+Glyphbolt [simulates fire and a dripping BLOOD banner](docs/simulations.md) from a fixed seed. Use `simulate fire --intensity 70` for fixed fuel or add `--interactive` for Up and Down on a terminal. Both modes follow terminal resizes on axes without an explicit size. Drip switches to single-row lettering on small canvases and needs at least 5×4 cells.
 
 <details>
 <summary>Individual text effects (37)</summary>

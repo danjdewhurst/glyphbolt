@@ -80,6 +80,17 @@ priv fn diagram_mark(text: view str, paint: |u64, u64, u64, u64| -> ()) -> bool 
     true
 }
 
+// Heat and sparks use small dots. Only replace a missing glyph. Rich
+// text and TrueType faces may have their own spacing and punctuation.
+priv fn fallback_dot(text: view str, paint: |u64, u64, u64, u64| -> ()) -> bool {
+    match text {
+        "·" => paint(3, 7, 2, 2),
+        "•" => { paint(3, 6, 2, 4); paint(2, 7, 4, 2) },
+        _ => { return false },
+    }
+    true
+}
+
 // Give block artwork exact edges even when the reader lacks the glyph.
 // Each callback paints one rectangle within an 8×16 pixel cell.
 priv fn cell_shapes(text: view str, paint: |u64, u64, u64, u64| -> ()) -> bool {

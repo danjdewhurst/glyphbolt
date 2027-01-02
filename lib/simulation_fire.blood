@@ -1,0 +1,212 @@
+namespace glyphbolt
+
+// Each vent emits heat and bends the rising draft. Stagger the phases
+// to form distinct tongues. Heat ranges from 0 to 4095.
+@derive(Copy)
+priv struct Vent {
+    fuel: u64
+    target: u64
+    phase: u64
+}
+
+priv struct FireField {
+    columns: u64 = 0
+    rows: u64 = 0
+    intensity: u64 = DEFAULT_FIRE_INTENSITY
+    random: std.rand.Rng = std.rand.seeded(0)
+    heat: Vec<u16> = []
+    vents: Vec<Vent> = []
+    sparks: Vec<Ember> = []
+}
+
+// Positions and velocities in eighths of a field cell.
+@derive(Copy)
+priv struct Ember {
+    x: i64 = 0
+    y: i64 = 0
+    dx: i64 = 0
+    dy: i64 = 0
+    life: u64 = 0
+}
+
+priv fn fire_patch(rows: u64) -> u64 { std.num.clamp(rows / 6, 4, 12) }
+
+priv fn resize_fire(mut f: FireField, width: u64, height: u64) {
+    // Bound the warm-up and the travel time to the top on huge displays.
+    let cols = std.num.min(width, 512)
+    let rows = std.num.min(2 * height, 64)
+    if cols == f.columns && rows == f.rows { return }
+    let heat = Vec.filled<u16>(cols * rows, 0)
+    if f.columns != 0 {
+        // Keep the bed of fuel on the bottom row, even at one line.
+        for y in 0..rows {
+            let src = ((y + 1) * f.rows - 1) / rows * f.columns
+            for x in 0..cols { heat[y * cols + x] = f.heat[src + (2 * x + 1) * f.columns / (2 * cols)] }
+        }
+        for spark in mut f.sparks {
+            if spark.life == 0 { continue }
+            spark.x = spark.x * cols.to_i64() / f.columns.to_i64()
+            spark.y = spark.y * rows.to_i64() / f.rows.to_i64()
+        }
+    }
+    f.heat = move heat
+    f.columns = cols
+    f.rows = rows
+    let size = fire_patch(rows)
+    let across = (cols + size - 1) / size
+    let vents = Vec.with_capacity<Vent>(across + 1)
+    for i in 0..across + 1 {
+        if f.vents.is_empty() {
+            let fuel = f.random.below(5500)
+            vents.push(.{ fuel, target: fuel, phase: f.random.below(32) })
+        } else {
+            vents.push(f.vents[(i * (f.vents.len() - 1) + across / 2) / across])
+        }
+    }
+    f.vents = move vents
+    let count = (cols + 7) / 8
+    if f.sparks.len() > count { f.sparks.truncate(count) }
+    if f.sparks.len() < count {
+        f.sparks.reserve(count - f.sparks.len())
+        while f.sparks.len() < count { f.sparks.push(.{}) }
+    }
+}
+
+priv fn advance_sparks(mut f: FireField) {
+    for spark in mut f.sparks {
+        if spark.life == 0 {
+            if f.random.below(1200) >= f.intensity { continue }
+            let x = f.random.below(f.columns)
+            let y = 0u64
+            while y < f.rows && f.heat[y * f.columns + x] < 420 { y += 1 }
+            if y == 0 || y == f.rows { continue }
+            spark.x = (8 * x + 4).to_i64()
+            spark.y = (8 * y - 2).to_i64()
+            spark.dx = f.random.below(7).to_i64() - 3
+            spark.dy = f.random.below(4).to_i64() + 2
+            spark.life = 10 + f.random.below(24)
+        } else {
+            spark.dx = std.num.clamp(spark.dx + f.random.below(3).to_i64() - 1, -5, 5)
+            spark.x += spark.dx
+            spark.y -= spark.dy
+            spark.life -= 1
+            if spark.x < 0 || spark.x >= 8 * f.columns.to_i64() || spark.y < 0 { spark.life = 0 }
+        }
+    }
+}
+
+// Integer samples of one wave. Interpolating between the neighbouring
+// vents makes a continuous air current even across a wide display.
+priv const DRAFT: [i64; 32] = [
+    0, 3, 6, 9, 11, 13, 15, 16, 16, 16, 15, 13, 11, 9, 6, 3,
+    0, -3, -6, -9, -11, -13, -15, -16, -16, -16, -15, -13, -11, -9, -6, -3,
+]
+
+priv fn advance_fire(mut f: FireField) {
+    let size = fire_patch(f.rows)
+    let width = f.columns
+    let cooling = (7600 - 40 * f.intensity) / f.rows
+    for vent in mut f.vents {
+        if f.random.below(8) == 0 { vent.target = f.random.below(5500) }
+        vent.fuel = (vent.fuel * 2 + vent.target) / 3
+        vent.phase = (vent.phase + 1 + f.random.below(2)) % DRAFT.len()
+    }
+    // Read each source row before replacing it. Of 32 parts, six stay
+    // here, two diffuse sideways and the draft steers the rising 24.
+    for y in 0..f.rows - 1 {
+        let row = y * width
+        for i in 0..f.vents.len() - 1 {
+            let a = DRAFT[(f.vents[i].phase + 3 * y) % DRAFT.len()]
+            let b = DRAFT[(f.vents[i + 1].phase + 3 * y) % DRAFT.len()]
+            for x in i * size..std.num.min(width, (i + 1) * size) {
+                let wind = a + (b - a) * (x % size).to_i64() / size.to_i64()
+                let source = row + width + x
+                let left = if x == 0 { source } else { source - 1 }
+                let right = if x + 1 == width { source } else { source + 1 }
+                let upwind = if wind < 0 { left } else { right }
+                let drift = if wind < 0 { (-wind).to_u64() } else { wind.to_u64() }
+                let mixed = (f.heat[row + x].to_u64() * 6 + f.heat[source].to_u64() * (24 - drift) +
+                             f.heat[upwind].to_u64() * drift + f.heat[left].to_u64() + f.heat[right].to_u64()) / 32
+                // Hot cores outlive their cooler fringes.
+                let loss = cooling * (105 + (f.random.next() & 63) - mixed / 60) / 100
+                f.heat[row + x] = if mixed > loss { (mixed - loss).to_u16() } else { 0 }
+            }
+        }
+    }
+    for x in 0..width {
+        let u = x % size
+        let fuel = (f.vents[x / size].fuel * (size - u) + f.vents[x / size + 1].fuel * u) / size
+        let heat = (250 + fuel + (f.random.next() & 511)) * (20 + f.intensity) / 90
+        f.heat[(f.rows - 1) * width + x] = if f.intensity == 0 { 0 } else { std.num.min(heat, 4095).to_u16() }
+    }
+    advance_sparks(mut f)
+}
+
+// The cool edges glow dark red against the terminal. The core keeps a
+// lighter foreground so that individual marks survive colour reduction.
+priv const FIRE_LIGHT: [u32; 20] = [
+    0, 0x942236, 0xb82533, 0xe62c29, 0xfa4322,
+    0xff5e1f, 0xff7624, 0xff8522, 0xff8d25, 0xff9428,
+    0xff9e2e, 0xffad32, 0xffbb38, 0xffc93f, 0xffd54b,
+    0xffdf5f, 0xffe573, 0xffeb89, 0xfff1a4, 0xfff8c1,
+]
+priv const FIRE_GLOW: [u32; 20] = [
+    0, 0x1e0714, 0x330918, 0x510a18, 0x700e19,
+    0x92131b, 0xaa1416, 0xc11b13, 0xdb2712, 0xe43411,
+    0xed4612, 0xfa5814, 0xfd6c17, 0xff7e1c, 0xff8d20,
+    0xff9e21, 0xffae2d, 0xffc344, 0xffd456, 0xffe774,
+]
+
+priv fn fire_grid(f: FireField, width: u64, height: u64, ascii: bool) -> Grid {
+    let ramp = " .:;i!+tfxxXX%#&8@@@"
+    // Project each spark once in display coordinates. Scaling the heat
+    // underneath it must not turn a single point into a rectangle.
+    let sparks = Vec.filled<u8>(width * height, 0)
+    for spark in f.sparks {
+        if spark.life == 0 { continue }
+        let x = spark.x.to_u64() * width / (8 * f.columns)
+        let y = spark.y.to_u64() * height / (8 * f.rows)
+        let at = y * width + x
+        sparks[at] = std.num.max(sparks[at], spark.life.to_u8())
+    }
+    let grid = Grid { columns: width, lines: height }
+    for y in 0..height {
+        let row = Row {}
+        let upper = y * f.rows / height * f.columns
+        let lower = (2 * y + 1) * f.rows / (2 * height) * f.columns
+        for x in 0..width {
+            let column = x * f.columns / width
+            let a = f.heat[upper + column].to_u64() * FIRE_LIGHT.len() / 4096
+            let b = f.heat[lower + column].to_u64() * FIRE_LIGHT.len() / 4096
+            let peak = std.num.max(a, b)
+            let n = (a + b + 1) / 2
+            let life = sparks[y * width + x]
+            if life > 0 && n < 3 {
+                let mark = if life < 6 { "'" } else if ascii { "*" } else { "•" }
+                let colour = if life < 6 { 0xff6a21u32 } else { 0xffcc60u32 }
+                append_run(mut row, mark, .{ fg: simulation_rgb(colour) })
+            } else if n == 0 {
+                append_run(mut row, " ", .{})
+            } else if !ascii && peak > std.num.min(a, b) + 1 {
+                // A half block follows a steep front between the two
+                // vertical samples without smearing it over an entire row.
+                let low = std.num.min(a, b)
+                let colour = if low == 0 { Colour.Default } else { simulation_rgb(FIRE_GLOW[low]) }
+                let style = Style { fg: simulation_rgb(FIRE_GLOW[peak]), bg: colour }
+                append_run(mut row, if a > b { "▀" } else { "▄" }, style)
+            } else {
+                let style = Style { fg: simulation_rgb(FIRE_LIGHT[n]), bg: simulation_rgb(FIRE_GLOW[n]) }
+                let glyph = if ascii { ramp[n..n + 1].clone() } else {
+                    match n {
+                        1 => "·", 2 => ".", 3 => ":", 4 | 5 | 6 | 7 => "░",
+                        8 | 9 | 10 | 11 => "▒", 12 | 13 | 14 | 15 => "▓",
+                        _ => "█",
+                    }
+                }
+                append_run(mut row, glyph, style)
+            }
+        }
+        grid.rows.push(move row)
+    }
+    move grid
+}

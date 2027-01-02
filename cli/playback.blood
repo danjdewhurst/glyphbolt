@@ -1,15 +1,15 @@
 namespace cli
 
-// Put a ceiling on finite runs before the first write. Snapshots cost
-// one frame, regardless of the length of the animation they sample.
+// Put a ceiling on finite runs before the first write. A simulation
+// snapshot counts the preceding steps needed to build its state.
 priv const MAX_PLAYBACK_WORK: u64 = 128 * glyphbolt.MAX_CELLS
 // One deadline covers the entire frame, including partial writes. The
 // runtime still checks for signals while a terminal is flow-controlled.
 priv const FRAME_WRITE_MS: u64 = 60_000
 
-priv fn playback_terminal(play: Playback) -> bool needs { std.sys.Stdio, std.sys.Env } fails { Usage } {
+priv fn playback_terminal(play: Playback, tty: bool) -> bool needs { std.sys.Env } fails { Usage } {
     if play.snapshot.is_some() { return false }
-    let terminal = std.sys.Stdio.is_tty(1) && std.sys.Env.var("TERM") != .Some("dumb")
+    let terminal = tty && std.sys.Env.var("TERM") != .Some("dumb")
     if !terminal && (play.continuous || play.alternate || play.hold_ms.is_some()) {
         fail Usage { message: "Use --continuous, --alternate-screen and --hold-ms only on an ANSI terminal." }
     }
@@ -17,7 +17,7 @@ priv fn playback_terminal(play: Playback) -> bool needs { std.sys.Stdio, std.sys
 }
 
 @derive(Copy)
-priv enum PlaybackResult { Done, Closed, TooSmall, WriteFailed }
+priv enum PlaybackResult { Done, Closed, TooSmall, WriteFailed, ReadFailed, Interrupted }
 
 priv fn frame_text(grid: glyphbolt.Grid, mode: glyphbolt.ColourMode, newline: bool,
                     quantisation: glyphbolt.Quantisation = .Rgb) -> str {
@@ -74,6 +74,8 @@ priv struct FrameWriter {
     active: bool = false
     epoch_us: u64 = 0
     up: u64 = 0
+    reposition: bool = false
+    keys: FireKeys = .{}
 }
 
 priv fn frame_writer(play: Playback, mode: glyphbolt.ColourMode, terminal: bool)
@@ -84,15 +86,35 @@ priv fn frame_writer(play: Playback, mode: glyphbolt.ColourMode, terminal: bool)
     }
 }
 
-priv fn begin_screen(mut writer: FrameWriter) -> bool needs { std.os.ExitCleanup } {
+// Keep keyboard cancellation responsive during slow frames and holds.
+// Always check once, even when rendering has used the entire frame time.
+priv fn wait_frame(mut writer: FrameWriter, due_us: u64) -> Option<u64>
+    needs { std.sys.Clock, std.os.Libc } fails { PlaybackResult } {
+    if !writer.keys.enabled { return wait_until(writer.clock, due_us) }
+    loop {
+        let now = writer.clock.elapsed_ns() / 1000
+        read_fire_keys(mut writer.keys)?
+        if std.os.term_exit_take_resumed() != 0 { return .Some(now) }
+        let next = std.num.min(due_us, now + 25_000)
+        if wait_until(writer.clock, next) is .Some(paused) { return .Some(paused) }
+        if next == due_us { return .None }
+    }
+}
+
+priv fn begin_screen(mut writer: FrameWriter) -> bool needs { std.os.Libc, std.os.ExitCleanup } {
     // Arm inverse bytes before writing the matching mode change. The
-    // runtime also runs them on interruption. Leave stdin untouched.
-    let _ = std.os.ExitCleanup.register(1, "", -1, 1) ?? return false
+    // runtime also runs them on interruption. Only opt-in controls own stdin.
+    if writer.keys.enabled {
+        if std.os.term_exit_enter_raw(0, 1) != 0 { return false }
+    } else {
+        let _ = std.os.ExitCleanup.register(1, "", -1, 1) ?? return false
+    }
     writer.active = true
     let on = if writer.alternate { "\x1b[?1049h\x1b[H\x1b[?25l" } else { "\x1b[?25l" }
     let off = if writer.colour { "\x1b[0m\x1b[?25h" } else { "\x1b[?25h" }
     if writer.alternate { off.push("\x1b[?1049l") }
-    else if writer.newline { off.push("\n") }
+    else if writer.newline { off.push(if writer.keys.enabled { "\r\n" } else { "\n" }) }
+    if writer.keys.enabled { return std.os.term_exit_step_for(1, 1, on, off) == 0 }
     std.os.ExitCleanup.step(on, off) == 0
 }
 
@@ -115,7 +137,14 @@ priv fn write_frame(mut writer: FrameWriter, text: str, cols: u64, rows: u64,
     let start_us = time_us
     let due_us = start_us + duration_us
     let hold_us = if last { writer.hold_us } else { 0u64 }
-    let bytes = redraw(text, writer.up)
+    // A resized terminal may reflow the previous frame. Start a fresh
+    // inline region below it. Only the alternate screen belongs to us.
+    let bytes = if writer.reposition {
+        let prefix = if writer.alternate { "\x1b[H\x1b[2J" } else { "\r\n" }
+        writer.reposition = false
+        prefix.push(redraw(text, 0))
+        move prefix
+    } else { redraw(text, writer.up) }
     let resumed = std.os.term_exit_take_resumed() != 0
     while true {
         if resumed {
@@ -130,13 +159,18 @@ priv fn write_frame(mut writer: FrameWriter, text: str, cols: u64, rows: u64,
         // relative cursor movement overwrite unrelated rows.
         if !fits_terminal(cols, rows) { return .TooSmall }
         let write_start = writer.clock.elapsed_ns()
-        let error = std.os.term_exit_write_bounded(1, bytes, FRAME_WRITE_MS)
-        if error != 0 {
-            // The runtime abandons a partial write on SIGTSTP. Only
-            // retry EINTR after it has restored the resumed job.
-            if error != std.os.EINTR || std.os.term_exit_take_resumed() == 0 { return .WriteFailed }
-            resumed = true
-            continue
+        if writer.keys.enabled {
+            resumed = write_with_keys(mut writer.keys, bytes) catch { result => return result }
+            if resumed { continue }
+        } else {
+            let error = std.os.term_exit_write_bounded(1, bytes, FRAME_WRITE_MS)
+            if error != 0 {
+                // The runtime abandons a partial write on SIGTSTP. Only
+                // retry EINTR after it has restored the resumed job.
+                if error != std.os.EINTR || std.os.term_exit_take_resumed() == 0 { return .WriteFailed }
+                resumed = true
+                continue
+            }
         }
         // Reset after a long write stall. Keep absolute deadlines
         // when rendering alone cannot sustain the requested rate.
@@ -148,8 +182,9 @@ priv fn write_frame(mut writer: FrameWriter, text: str, cols: u64, rows: u64,
             due_us = std.num.max(due_us, writer.epoch_us + writer.clock.elapsed_ns() / 1000) + hold_us
             hold_us = 0
         }
-        let .Some(paused) = wait_until(writer.clock, due_us - writer.epoch_us) else { break }
-        start_us = writer.epoch_us + paused
+        let pause = wait_frame(mut writer, due_us - writer.epoch_us) catch { result => return result }
+        let .Some(paused) = pause else { break }
+        start_us = std.num.min(due_us, writer.epoch_us + paused)
         resumed = true
     }
     writer.up = rows - 1
@@ -157,18 +192,29 @@ priv fn write_frame(mut writer: FrameWriter, text: str, cols: u64, rows: u64,
 }
 
 priv fn end_playback(writer: FrameWriter, result: PlaybackResult, json: bool)
-    -> u8 needs { std.sys.Stdio, std.os.Libc, std.os.ExitCleanup } {
+    -> u8 needs { std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } {
     let status = result
     if writer.active {
         // A pause during the final hold can outlast finish's one-second
         // write budget. Wait for space while inverse bytes are still armed.
-        if !(result is .WriteFailed) {
-            let _ = std.os.term_poll(1, std.os.POLLOUT, FRAME_WRITE_MS.to_i32())
+        if !(result is .WriteFailed | .Interrupted | .ReadFailed) {
+            if writer.keys.enabled {
+                let keys = writer.keys
+                let ready = try writable_with_keys(mut keys, std.time.Timer.start())
+                if ready is .Err(error) { status = error }
+            } else { let _ = std.os.term_poll(1, std.os.POLLOUT, FRAME_WRITE_MS.to_i32()) }
         }
-        if std.os.ExitCleanup.finish() != 0 { status = .WriteFailed }
+        let cleanup = if writer.keys.enabled { std.os.term_exit_finish_for(1, 1) }
+                      else { std.os.ExitCleanup.finish() }
+        if cleanup != 0 { status = .WriteFailed }
     }
     match status {
         .Done | .Closed => 0,
+        .Interrupted => 130,
+        .ReadFailed => {
+            report(json, "input_error", "Could not read terminal keys. Omit --interactive for fixed intensity.")
+            1
+        },
         .TooSmall => {
             report(json, "layout_error", "Animation does not fit the terminal. Reduce the dimensions.")
             2

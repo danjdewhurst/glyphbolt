@@ -110,6 +110,9 @@ priv fn graphic_run(mut out: std.bytes.Bytes, format: ExportFormat, run: Graphic
     let baseline = y + 12
     if ps {
         if text.byte(0) > 127 && std.text.is_whitespace(std.text.decode_char(text, 0).c) { return }
+        if w == CELL_WIDTH && fallback_dot(text, { dx, dy, width, height =>
+            out.push_str("${x + dx} ${y + dy} $width $height r\n")
+        }) { return }
         out.push_str("$x $baseline moveto <")
         // Courier has no general Unicode coverage. A missing grapheme
         // occupies its original advance even if the fallback is narrow.

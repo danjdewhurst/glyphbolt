@@ -1,0 +1,100 @@
+namespace glyphbolt
+
+// Dense frames can change style at every cell. Keep the frame, the
+// transient colour runs and the encoded output small enough to coexist.
+pub const MAX_SIMULATION_CELLS: u64 = 131_072
+pub const DEFAULT_FIRE_INTENSITY: u64 = 70
+
+@derive(Copy, Eq)
+pub enum SimulationKind { Fire, Drip }
+
+@derive(Copy, Eq)
+pub enum SimulationError { InvalidSize, SmallBanner, InvalidRate, InvalidIntensity }
+
+pub fn SimulationError.message(error: SimulationError) -> str {
+    match error {
+        .InvalidSize => "Use 1 to 4096 columns, 1 to 16384 rows and at most 131072 simulation cells.",
+        .SmallBanner => "Give the BLOOD banner at least 5 columns and 4 rows.",
+        .InvalidRate => "Use 1 to 1000 frames per second.",
+        .InvalidIntensity => "Set intensity from 0 to 100 for fire only.",
+    }
+}
+
+@derive(Copy)
+pub struct SimulationOptions {
+    pub seed: u64 = 0
+    pub fps: u64 = 30
+    pub ascii: bool = false
+    pub intensity: Option<u64> = .None
+}
+
+/// A simulation has no wall clock or terminal. The caller advances one
+/// tick at a time and can sample the current frame as often as needed.
+pub struct Simulation {
+    priv kind: SimulationKind
+    priv width: u64
+    priv height: u64
+    priv fps: u64
+    priv ascii: bool
+    priv tick: u64 = 0
+    priv fire: FireField = .{}
+    priv drops: Vec<Droplet> = []
+}
+
+priv fn simulation_size(kind: SimulationKind, width: u64, height: u64) fails { SimulationError } {
+    if width == 0 || height == 0 || width > MAX_WIDTH || height > MAX_HEIGHT ||
+       width * height > MAX_SIMULATION_CELLS { fail .InvalidSize }
+    if kind is .Drip && (width < 5 || height < 4) { fail .SmallBanner }
+}
+
+pub fn Simulation.new(kind: SimulationKind, width: u64, height: u64, opts: SimulationOptions = .{})
+    -> Simulation fails { SimulationError } {
+    simulation_size(kind, width, height)?
+    if opts.fps == 0 || opts.fps > 1000 { fail .InvalidRate }
+    let sim = Simulation { kind, width, height, fps: opts.fps, ascii: opts.ascii }
+    if opts.intensity is .Some(n) { sim.set_intensity(n)? }
+    if kind is .Fire {
+        sim.fire.random = std.rand.seeded(opts.seed)
+        resize_fire(mut sim.fire, width, height)
+        // Start with a developed flame even for a single frame.
+        for _ in 0..sim.fire.rows * 2 { advance_fire(mut sim.fire) }
+    } else {
+        sim.drops = drip_sources(opts.seed)
+    }
+    move sim
+}
+
+/// Change the fuel supply and cooling rate for subsequent ticks.
+pub fn Simulation.set_intensity(mut sim: Simulation, intensity: u64) fails { SimulationError } {
+    if !(sim.kind is .Fire) || intensity > 100 { fail .InvalidIntensity }
+    sim.fire.intensity = intensity
+}
+
+/// Reproject the current field or banner without restarting the clock.
+/// A rejected size leaves the previous frame intact.
+pub fn Simulation.resize(mut sim: Simulation, width: u64, height: u64) fails { SimulationError } {
+    simulation_size(sim.kind, width, height)?
+    if sim.kind is .Fire { resize_fire(mut sim.fire, width, height) }
+    sim.width = width
+    sim.height = height
+}
+
+pub fn Simulation.advance(mut sim: Simulation) {
+    if sim.kind is .Fire { advance_fire(mut sim.fire) }
+    sim.tick += 1
+}
+
+/// Sampling does not consume randomness. FPS sets the timestamps only.
+pub fn Simulation.frame(sim: Simulation) -> AnimationFrame {
+    let grid = match sim.kind {
+        .Fire => fire_grid(sim.fire, sim.width, sim.height, sim.ascii),
+        .Drip => drip_grid(sim.drops, sim.width, sim.height, sim.tick, sim.ascii),
+    }
+    let time_us = sim.tick * 1_000_000 / sim.fps
+    let end = (sim.tick + 1) * 1_000_000 / sim.fps
+    AnimationFrame { index: sim.tick, time_us, duration_us: end - time_us, grid }
+}
+
+priv fn simulation_rgb(value: u32) -> Colour {
+    .Rgb { r: (value >> 16).to_u8(), g: (value >> 8 & 255).to_u8(), b: (value & 255).to_u8() }
+}

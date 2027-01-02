@@ -1,0 +1,86 @@
+namespace cli
+
+@derive(Copy)
+priv struct SimulationArgs {
+    kind: glyphbolt.SimulationKind = .Fire
+    intensity: Option<u64> = .None
+    interactive: bool = false
+}
+
+priv fn check_simulation_options(mut req: Request, seen: Set<str>) fails { Usage } {
+    req.simulation.kind = match req.operand ?? "" {
+        "fire" => .Fire,
+        "drip" => .Drip,
+        _ => fail Usage { message: "Choose simulate fire or simulate drip. See glyphbolt simulate --help." },
+    }
+    for flag in seen.items_view() {
+        if flag is "--width" | "--height" | "--ignore-terminal" | "--ascii" | "--colour" |
+                   "--format" | "--raster-font" | "--raster-bg" |
+                   "--frames" | "--fps" | "--seed" | "--snapshot" | "--output" | "--overwrite" |
+                   "--continuous" | "--alternate-screen" | "--hold-ms" | "--no-newline" { continue }
+        if flag is "--intensity" | "--interactive" {
+            if req.simulation.kind is .Fire { continue }
+            fail Usage { message: "Use --intensity and --interactive only with simulate fire." }
+        }
+        fail Usage { message: "Unsupported simulation option. See glyphbolt simulate --help." }
+    }
+    check_text_io(req)?
+    check_playback_options(req, seen)?
+    if req.playback.snapshot is .Some(index) {
+        if index >= req.playback.frames {
+            fail Usage { message: "Use a --snapshot index smaller than --frames, counting from zero." }
+        }
+        if req.simulation.interactive {
+            fail Usage { message: "Use --intensity instead of --interactive with --snapshot." }
+        }
+    }
+}
+
+priv fn simulation_help() -> str {
+    "Usage: glyphbolt simulate fire|drip [OPTIONS]
+       gbolt simulate fire|drip [OPTIONS]
+
+  fire   Watch flames rise and sparks drift above a glowing bed of fuel.
+  drip   Pulse a BLOOD banner and drop beads into a rising pool.
+
+No text input. Play inline on an ANSI terminal. Pipes and TERM=dumb get a
+finite stream of equal-height frames without delays or cursor controls.
+
+  --width N          Columns, 1..4096 (stdout terminal width or 80).
+  --height N         Rows, 1..16384 (stdout terminal height or 24).
+                     Unset dimensions follow live terminal resizes.
+  --ignore-terminal  Use fallback dimensions for unset sizes.
+  --frames N         Frames, 1..1000000 (default 30).
+  --fps N            Playback speed, 1..1000 frames per second (default 30).
+  --seed N           Unsigned 64-bit seed (default 0).
+  --intensity N      Fire only, 0..100 (default 70). Zero cuts the fuel.
+  --ascii            Use only ASCII drawing characters.
+  --colour MODE      auto (plain when redirected), none, 16, 256 or rgb.
+  --no-colour        Same as --colour none.
+  --snapshot N       Print frame N, from 0 to one less than --frames.
+  --no-newline       Omit the last newline from inline or redirected output.
+${export_help()}
+  --output FILE      Save one --snapshot. Create a new file by default.
+  --overwrite        Allow replacement of a regular output file.
+  --json-errors      Write code and message as JSON on stderr.
+  -h, --help         Print this help.
+
+Terminal playback only:
+  --continuous       Keep simulating until Ctrl+C. Omit --frames and --hold-ms.
+  --alternate-screen Restore the previous screen on exit (default inline).
+  --hold-ms N        Extra time on the final frame, 0..60000 ms (default 0).
+  --interactive      Fire only. Read Up and Down on terminal stdin to change
+                     intensity by 5 (default off). Use Ctrl+C to stop.
+
+Allow up to 131072 cells per frame. Drip needs at least 5 columns and 4 rows.
+A finite run allows 134217728 cells, counting steps through a snapshot.
+Exit: 0 success or closed pipe, 1 I/O error, 2 usage or simulation error.
+Ctrl+C interrupts terminal playback with SIGINT (shell status 130).
+
+Examples:
+  glyphbolt simulate fire --width 80 --height 24 --seed 7 --snapshot 15
+  gbolt simulate drip --snapshot 15 --width 60 --height 18 --format png --output drip.png
+  gbolt simulate drip --frames 120 --fps 24 --alternate-screen
+  gbolt simulate fire --continuous --interactive --intensity 55
+"
+}

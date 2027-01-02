@@ -1,0 +1,31 @@
+namespace glyphbolt
+
+// Include seeded setup, the initial warm-up and RGB encoding. One
+// iteration of each sustained case covers two seconds at 30 fps.
+priv fn render_simulation_batch(mut b: std.perf.Bencher, kind: SimulationKind, frames: u64) -> u64 {
+    let total = 0u64
+    while b.step() {
+        let sim = Simulation.new(kind, 80, 24, seed: 7) ?? return 0
+        for i in 0..frames {
+            if i != 0 { sim.advance() }
+            total += sim.frame().grid.to_text(.Truecolour).len().black_box()
+        }
+    }
+    total
+}
+
+pub fn bench_simulation_fire_first(mut b: std.perf.Bencher) -> u64 {
+    render_simulation_batch(mut b, .Fire, 1)
+}
+
+pub fn bench_simulation_fire_60(mut b: std.perf.Bencher) -> u64 {
+    render_simulation_batch(mut b, .Fire, 60)
+}
+
+pub fn bench_simulation_drip_first(mut b: std.perf.Bencher) -> u64 {
+    render_simulation_batch(mut b, .Drip, 1)
+}
+
+pub fn bench_simulation_drip_60(mut b: std.perf.Bencher) -> u64 {
+    render_simulation_batch(mut b, .Drip, 60)
+}

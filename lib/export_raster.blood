@@ -92,6 +92,9 @@ priv fn raster_character(mut dst: [u8], stride: u64, x: u64, y: u64, width: u64,
         }
         return
     }
+    if first.c > 127 && width == 1 && fallback_dot(text, { dx, dy, w, h =>
+        paint_rect(mut dst, stride, x + dx, y + dy, w, h, ink)
+    }) { return }
     // Centre one copy of the built-in glyph within the original advance,
     // including both cells of a wide character missing from the chosen face.
     let c = if first.c < 128 { first.c.to_u8() } else { '?' }

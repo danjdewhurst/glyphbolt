@@ -1,0 +1,186 @@
+namespace glyphbolt
+
+test "simulation snapshots own their grids and the caller controls the clock" {
+    for kind in [SimulationKind.Fire, .Drip] {
+        let a = Simulation.new(kind, 40, 12, seed: 7, fps: 29)?
+        let b = Simulation.new(kind, 40, 12, seed: 7, fps: 1)?
+        let first = a.frame()
+        let original = first.grid.to_text(.Truecolour)
+        let other = Simulation.new(kind, 40, 12, seed: 8)?
+        assert original != other.frame().grid.to_text(.Truecolour)
+        for i in 0u64..29 {
+            let frame = a.frame()
+            assert frame.index == i && frame.time_us == i * 1_000_000 / 29
+            assert frame.time_us + frame.duration_us == (i + 1) * 1_000_000 / 29
+            assert frame.grid.to_text(.Truecolour) == b.frame().grid.to_text(.Truecolour)
+            a.advance()
+            b.advance()
+        }
+        assert a.frame().time_us == 1_000_000
+        assert a.frame().grid.to_text(.Truecolour) != original
+        assert first.grid.to_text(.Truecolour) == original
+    }
+}
+
+test "simulation validates sizes rates and fuel before changing state" {
+    assert (try Simulation.new(.Fire, std.u64.MAX, 2)) is .Err(.InvalidSize)
+    assert (try Simulation.new(.Drip, 5, 0)) is .Err(.InvalidSize)
+    assert (try Simulation.new(.Fire, MAX_WIDTH, 33)) is .Err(.InvalidSize)
+    assert (try Simulation.new(.Drip, 4, 12)) is .Err(.SmallBanner)
+    assert (try Simulation.new(.Drip, 5, 3)) is .Err(.SmallBanner)
+    assert (try Simulation.new(.Fire, 1, 1, fps: 0)) is .Err(.InvalidRate)
+    assert (try Simulation.new(.Drip, 5, 4, fps: 1001)) is .Err(.InvalidRate)
+    assert (try Simulation.new(.Fire, 1, 1, intensity: .Some(101))) is .Err(.InvalidIntensity)
+    assert (try Simulation.new(.Drip, 5, 4, intensity: .Some(50))) is .Err(.InvalidIntensity)
+    let sim = Simulation.new(.Fire, 1, 1, intensity: .Some(0))?
+    assert sim.frame().grid.to_text(.Plain) == "\n"
+    assert (try sim.set_intensity(std.u64.MAX)) is .Err(.InvalidIntensity)
+    sim.advance()
+    assert sim.frame().grid.to_text(.Plain) == "\n"
+    let drip = Simulation.new(.Drip, 5, 4)?
+    let before = drip.frame().grid.to_text(.Plain)
+    assert before.starts_with("BLOOD\n")
+    assert (try drip.resize(1, 1)) is .Err(.SmallBanner)
+    assert drip.frame().grid.to_text(.Plain) == before
+}
+
+test "simulation fire diffuses a hot patch sideways and upwards then cools to zero" {
+    let sim = Simulation.new(.Fire, 16, 48, intensity: .Some(0))?
+    let source = 24u64 * 16 + 7
+    sim.fire.heat[source] = 4095
+    sim.advance()
+    let rising = 0u64
+    for x in 0..16 {
+        let heat = sim.fire.heat[23 * 16 + x]
+        if heat > 0 {
+            assert heat < 4095
+            rising += 1
+        }
+        assert sim.fire.heat[22 * 16 + x] == 0
+    }
+    assert rising >= 2
+    for _ in 0..sim.fire.rows { sim.advance() }
+    assert !sim.fire.heat.any { heat => heat > 0 }
+    sim.set_intensity(100)?
+    sim.advance()
+    let bottom = (sim.fire.rows - 1) * sim.fire.columns
+    assert sim.fire.heat[bottom] > 0 && sim.fire.heat[bottom - 16] == 0
+    sim.advance()
+    assert sim.fire.heat[bottom - 16] > 0
+}
+
+test "simulation sparks rise and drift independently of the glowing field" {
+    let sim = Simulation.new(.Fire, 80, 24, seed: 7)?
+    let first = sim.frame().grid.to_text(.Truecolour)
+    assert first.contains("38;2;") && first.contains("48;2;")
+    let drift = false
+    let seen = false
+    for _ in 0..30 {
+        let previous = sim.fire.sparks.clone()
+        sim.advance()
+        seen = seen || sim.frame().grid.to_text(.Plain).contains("•")
+        for i in 0..previous.len() {
+            let now = sim.fire.sparks[i]
+            if previous[i].life > 0 && now.life > 0 {
+                assert now.y < previous[i].y
+                if now.x != previous[i].x { drift = true }
+            }
+        }
+    }
+    assert seen && drift
+    sim.set_intensity(0)?
+    for _ in 0..128 { sim.advance() }
+    assert !sim.fire.sparks.any { spark => spark.life > 0 }
+    assert !sim.fire.heat.any { heat => heat > 0 }
+}
+
+test "simulation drip pulses twice over a fixed baseline" {
+    let rest = drip_layout(80, 24, heartbeat(0))
+    let peak = drip_layout(80, 24, heartbeat(3))
+    assert rest.base == peak.base && rest.height < peak.height
+    assert heartbeat(3) > heartbeat(10) && heartbeat(10) > heartbeat(7)
+    assert heartbeat(0) == heartbeat(30) && heartbeat(3) == heartbeat(33)
+    let sources = drip_sources(7)
+    let last = pool_surface(sources, 0, 24, rest.base)
+    assert last == 23
+    for tick in 1u64..200 {
+        let level = pool_surface(sources, tick, 24, rest.base)
+        assert level <= last && level > rest.base + 1
+        last = level
+    }
+    assert last < 21 && pool_surface(sources, 10_000, 24, rest.base) == last
+}
+
+test "simulation drip stretches breaks free and sends two ripples out from impact" {
+    let drop = Droplet { offset: 0, stretch: 10, flight: 10, period: 36, reach: 4 }
+    let cells = Vec.filled<WetCell>(20 * 16, .{})
+    paint_drop(mut cells, 20, 9, 3, 15, drop, 9)
+    assert cells[3 * 20 + 9].mark == '#' && cells[8 * 20 + 9].mark == 'o'
+    cells = Vec.filled<WetCell>(20 * 16, .{})
+    paint_drop(mut cells, 20, 9, 3, 15, drop, 19)
+    assert cells[3 * 20 + 9].mark == ' ' && cells[13 * 20 + 9].mark == 'o'
+    paint_drop(mut cells, 20, 9, 3, 15, drop, 20)
+    assert cells[15 * 20 + 9].mark == '*'
+    assert cells[15 * 20 + 8].mark == '(' && cells[15 * 20 + 10].mark == ')'
+    paint_drop(mut cells, 20, 9, 3, 15, drop, 28)
+    assert cells[15 * 20 + 6].mark == '(' && cells[15 * 20 + 12].mark == ')'
+}
+
+test "simulation resizing preserves time and clips every mark to one column" {
+    for kind in [SimulationKind.Drip, .Fire] {
+        let sim = Simulation.new(kind, 80, 24, seed: std.u64.MAX)?
+        sim.advance()
+        for (cols, rows) in [(5u64, 4u64), (9, 6), (24, 9), (40, 12), (80, 24), (160, 40)] {
+            let tick = sim.frame().index
+            sim.resize(cols, rows)?
+            let frame = sim.frame()
+            assert frame.index == tick && frame.grid.width() == cols && frame.grid.height() == rows
+            for row in frame.grid.to_text(.Plain).split("\n") {
+                assert std.text.str_width(row) <= cols && !row.ends_with(" ")
+            }
+            sim.advance()
+        }
+    }
+}
+
+test "simulation resizing preserves fuel and reprojects the active heat and sparks" {
+    let sim = Simulation.new(.Fire, 80, 24, seed: 7)?
+    let bottom = sim.fire.heat[47 * 80 + 40]
+    let fuel = sim.fire.vents[0].fuel
+    assert bottom > 0
+    sim.fire.sparks[0] = Ember { x: 320, y: 192, life: 8 }
+    sim.resize(1, 1)?
+    assert sim.fire.heat[1] == bottom && sim.fire.vents[0].fuel == fuel
+    assert sim.fire.sparks[0].x == 4 && sim.fire.sparks[0].y == 8
+    sim.resize(512, 32)?
+    assert sim.fire.heat[63 * 512] == bottom
+    assert sim.fire.sparks[0].x == 2048 && sim.fire.sparks[0].y == 256
+    assert sim.fire.sparks[0].life == 8
+    sim.advance()
+    assert sim.fire.sparks[0].life == 7
+}
+
+test "simulation compact typography and drops fit across layout transitions" {
+    for cols in [5u64, 9, 18, 19, 24, 29, 40] {
+        for rows in [4u64, 5, 8, 9, 10, 12] {
+            let sim = Simulation.new(.Drip, cols, rows, seed: 7, ascii: true)?
+            for _ in 0..40 {
+                let frame = sim.frame()
+                assert frame.grid.width() == cols && frame.grid.height() == rows
+                for row in frame.grid.to_text(.Plain).split("\n") { assert row.len() <= cols }
+                sim.advance()
+            }
+        }
+    }
+}
+
+test "simulation each spark stays one cell when the heat field is enlarged" {
+    let sim = Simulation.new(.Fire, 1, 1, intensity: .Some(0))?
+    sim.resize(1024, 128)?
+    sim.fire.sparks[0] = Ember { x: 81, y: 99, life: 9 }
+    let rows = sim.frame().grid.to_text(.Plain).split("\n")
+    assert rows[24] == "                    •"
+    for i in 0..rows.len() {
+        if i != 24 { assert rows[i].is_empty() }
+    }
+}

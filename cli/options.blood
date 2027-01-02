@@ -1,7 +1,7 @@
 namespace cli
 
 @derive(Copy, Eq)
-priv enum Command { Default, Version, Exports, Text, Banner, Diagram, Draw, Fonts, Image, Animate, Completions }
+priv enum Command { Default, Version, Exports, Text, Banner, Diagram, Draw, Fonts, Image, Animate, Simulate, Completions }
 
 @derive(Copy, Eq)
 priv enum FontAction { List, Inspect, Preview, Validate, Install }
@@ -21,6 +21,7 @@ priv struct Request {
     shapes: ShapeOptions = ShapeOptions {}
     seed: u64 = 0
     playback: Playback = Playback {}
+    simulation: SimulationArgs = .{}
     image: glyphbolt.ImageOptions = glyphbolt.ImageOptions { palette: .Rgb }
     operand: Option<str> = .None
     input: str = ""
@@ -106,9 +107,9 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
     }
     match key {
         "--seed" => {
-            if req.command is .Animate { req.seed = animation_number(key, value, 0, std.u64.MAX)? }
+            if req.command is .Animate | .Simulate { req.seed = animation_number(key, value, 0, std.u64.MAX)? }
             else if req.command is .Image { req.seed = image_amount(value, std.u64.MAX)? }
-            else { fail Usage { message: "Use --seed with animate or image." } }
+            else { fail Usage { message: "Use --seed with animate, simulate or image." } }
         },
         "--input" => { req.input = value.clone() },
         "--control" => { req.control = value.clone() },
@@ -182,6 +183,16 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
                 if key is "--frames" | "--loops" | "--snapshot" | "--hold-ms" {
                     return set_animation_value(mut req.playback, key, value)?
                 }
+            }
+            if req.command is .Simulate {
+                if key == "--intensity" {
+                    req.simulation.intensity = .Some(animation_number(key, value, 0, 100)?)
+                    return
+                }
+                if key is "--fps" | "--frames" | "--snapshot" | "--hold-ms" {
+                    return set_animation_value(mut req.playback, key, value)?
+                }
+                fail Usage { message: "Unknown simulation option. See glyphbolt simulate --help." }
             }
             if !(req.command is .Image) { fail Usage { message: "Unknown render option." } }
             match key {
@@ -285,8 +296,12 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
                     if !(req.command is .Animate) { fail Usage { message: "Use --list-effects with animate." } }
                     req.playback.list_effects = true
                 },
+                "--interactive" => {
+                    if !(req.command is .Simulate) { fail Usage { message: "Use --interactive with simulate fire." } }
+                    req.simulation.interactive = true
+                },
                 "--continuous" | "--alternate-screen" | "--no-newline" => {
-                    if !(req.command is .Animate | .Image | .Draw) {
+                    if !(req.command is .Animate | .Simulate | .Image | .Draw) {
                         fail Usage { message: "Use this option with animation playback." }
                     }
                     match arg {
@@ -327,8 +342,9 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
         } else if req.command is .Default {
             req.command = match arg {
                 "text" => .Text, "banner" => .Banner, "draw" => .Draw, "fonts" => .Fonts,
-                "image" => .Image, "diagram" => .Diagram, "animate" => .Animate, "completions" => .Completions,
-                _ => fail Usage { message: "Expected text, banner, diagram, draw, fonts, image, animate or completions." },
+                "image" => .Image, "diagram" => .Diagram, "animate" => .Animate,
+                "simulate" => .Simulate, "completions" => .Completions,
+                _ => fail Usage { message: "Expected text, banner, diagram, draw, fonts, image, animate, simulate or completions." },
             }
         } else if req.command is .Image {
             if req.batch.files.len() >= glyphbolt.MAX_SHEET_IMAGES || arg.is_empty() ||
@@ -355,6 +371,10 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
     if !req.help { check_export_options(mut req)? }
     if req.command is .Version && req.help {
         fail Usage { message: "Use --help or --version separately." }
+    }
+    if req.command is .Simulate {
+        if !req.help { check_simulation_options(mut req, seen)? }
+        return req
     }
     if req.command is .Image {
         if !req.help { check_image_options(mut req, seen)? }

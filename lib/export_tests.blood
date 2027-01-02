@@ -139,6 +139,26 @@ test "export stops ANSI work after the first over-limit row" {
     assert text == expected
 }
 
+test "export preserves separate heat, spark and droplet sizes without a font" {
+    let grid = layout("·•●", width: 3)?
+    let image = decode_image(grid.export(.Png, raster_background: .Some(0))?)?
+    assert image.width == 24 && image.height == 16
+    for (position, count) in [(0u64, 4u64), (8, 12), (16, 52)] {
+        let ink = 0u64
+        for y in 0u64..16 {
+            for x in position..position + 8 {
+                if image.rgba[(y * 24 + x) * 4 + 3] != 0 { ink += 1 }
+            }
+        }
+        assert ink == count
+    }
+    let svg = exported(grid, .Svg)?
+    assert svg.contains(">·</text>") && svg.contains(">•</text>")
+    let html = exported(grid, .Html)?
+    assert html.contains(">·</span>") && html.contains(">•</span>")
+    assert !exported(grid, .PostScript)?.contains("<3f>")
+}
+
 test "export draws diagram connectors, borders and arrowheads within their cells" {
     let shapes = "─━│┃┆┈┊┌┏┐┓└┗┘┛├┠┣┤┨┫┬┳┴┻┼╂╋═║╔╗╚╝╪╫╭╮╯╰╱╲╳▲▶▷▼◀◁○●✕⟨⟩"
     let at = 0u64

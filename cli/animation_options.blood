@@ -85,11 +85,8 @@ priv fn set_animation_value(mut play: Playback, key: str, value: str) fails { Us
     }
 }
 
-priv fn check_animation_options(mut req: Request, seen: Set<str>) fails { Usage } {
+priv fn check_playback_options(req: Request, seen: Set<str>) fails { Usage } {
     let play: view Playback = req.playback
-    if play.list_effects && (seen.len() != 1 || req.operand.is_some()) {
-        fail Usage { message: "Use animate --list-effects without text or render options." }
-    }
     if play.snapshot.is_some() {
         if play.continuous || play.alternate || play.hold_ms.is_some() {
             fail Usage { message: "Omit --continuous, --alternate-screen and --hold-ms with --snapshot." }
@@ -98,8 +95,17 @@ priv fn check_animation_options(mut req: Request, seen: Set<str>) fails { Usage 
         fail Usage { message: "Use --snapshot with --output or redirect the frame stream." }
     }
     if play.continuous && (seen.contains("--frames") || play.loops > 0 || play.hold_ms.is_some()) {
+        if req.command is .Simulate { fail Usage { message: "Omit --frames and --hold-ms with --continuous." } }
         fail Usage { message: "Omit --frames, --loops and --hold-ms with --continuous." }
     }
+}
+
+priv fn check_animation_options(mut req: Request, seen: Set<str>) fails { Usage } {
+    let play: view Playback = req.playback
+    if play.list_effects && (seen.len() != 1 || req.operand.is_some()) {
+        fail Usage { message: "Use animate --list-effects without text or render options." }
+    }
+    check_playback_options(req, seen)?
     if !seen.contains("--gradient") && (seen.contains("--gradient-steps") || seen.contains("--gradient-direction")) {
         fail Usage { message: "Use --gradient to set gradient steps or direction." }
     }

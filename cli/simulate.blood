@@ -1,0 +1,95 @@
+namespace cli
+
+@derive(Copy, Eq)
+priv struct DisplaySize { cols: u64, rows: u64 }
+
+priv fn display_size(previous: DisplaySize) -> DisplaySize needs { std.os.Libc } {
+    let size: Option<std.sys.Winsize> = try std.os.term_winsize(1)
+    let .Some(dims) = size else { return previous }
+    DisplaySize {
+        cols: if dims.cols == 0 { previous.cols } else { std.num.min(dims.cols.to_u64(), glyphbolt.MAX_WIDTH) },
+        rows: if dims.rows == 0 { previous.rows } else { std.num.min(dims.rows.to_u64(), glyphbolt.MAX_HEIGHT) },
+    }
+}
+
+priv fn simulation_limit(json: bool) -> u8 needs { std.sys.Stdio } {
+    report(json, "animation_error", "Reduce the dimensions, frame count or snapshot index. See glyphbolt simulate --help.")
+    2
+}
+
+priv fn simulation_command(req: Request, opts: glyphbolt.Options, terminal: bool,
+                           raster: Option<glyphbolt.RasterFont>, json: bool) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } fails { Usage } {
+    let play: view Playback = req.playback
+    let args = req.simulation
+    if args.interactive && (!terminal || !std.sys.Stdio.is_tty(0)) {
+        fail Usage { message: "Use --interactive with terminal input and ANSI terminal output, or use --intensity." }
+    }
+    let width = opts.width
+    let height = if opts.height > 0 { opts.height }
+                 else if opts.viewport_height > 0 { opts.viewport_height } else { 24u64 }
+    // A snapshot skips encoding and I/O, but the heat must still diffuse
+    // through every preceding tick. Bound that work before starting.
+    let frames = if play.snapshot is .Some(index) { index + 1 } else { play.frames }
+    if !play.continuous && width * height * frames > MAX_PLAYBACK_WORK { return simulation_limit(json) }
+    let sim = glyphbolt.Simulation.new(args.kind, width, height, seed: req.seed, fps: play.fps,
+        intensity: args.intensity, ascii: opts.ascii) catch { e => {
+        report(json, "animation_error", e.message())
+        return 2
+    } }
+    if play.snapshot is .Some(index) {
+        for _ in 0..index { sim.advance() }
+        let frame = sim.frame()
+        if req.format.is_some() { return publish_grid(req, frame.grid, opts.colour, raster, json) }
+        return publish(req, frame_text(frame.grid, opts.colour, play.newline), json)
+    }
+
+    let writer = frame_writer(play, opts.colour, terminal)
+    writer.keys.enabled = args.interactive
+    writer.keys.intensity = args.intensity ?? glyphbolt.DEFAULT_FIRE_INTENSITY
+    let display = DisplaySize { cols: opts.viewport_width, rows: opts.viewport_height }
+    let remaining = MAX_PLAYBACK_WORK
+    let index = 0u64
+    loop {
+        if terminal {
+            let current = display_size(display)
+            if current != display {
+                display = current
+                writer.reposition = writer.active
+                if !req.ignore_terminal {
+                    if req.options.width == 0 && current.cols > 0 { width = current.cols }
+                    if req.options.height == 0 && current.rows > 0 { height = current.rows }
+                    if !play.continuous && width * height * (frames - index) > remaining {
+                        let closed = end_playback(writer, .Done, json)
+                        if closed != 0 { return closed }
+                        return simulation_limit(json)
+                    }
+                    sim.resize(width, height) catch { e => {
+                        let closed = end_playback(writer, .Done, json)
+                        if closed != 0 { return closed }
+                        report(json, "layout_error", e.message())
+                        return 2
+                    } }
+                }
+            }
+        }
+        let frame = sim.frame()
+        let last = !play.continuous && index + 1 == frames
+        let result = write_frame(mut writer, frame.grid.to_text(opts.colour), width, height,
+                                 frame.time_us, frame.duration_us, last)
+        // A resize between sampling and writing (including while stopped)
+        // invalidates this frame. Retry at the new size without advancing.
+        if result is .TooSmall && terminal && display_size(display) != display {
+            writer.clock = std.time.Timer.start()
+            writer.epoch_us = frame.time_us
+            continue
+        }
+        if !(result is .Done) || last { return end_playback(writer, result, json) }
+        if args.interactive {
+            if (try sim.set_intensity(writer.keys.intensity)).is_err() { return end_playback(writer, .ReadFailed, json) }
+        }
+        if !play.continuous { remaining -= width * height }
+        sim.advance()
+        index += 1
+    }
+}

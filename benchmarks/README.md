@@ -255,6 +255,32 @@ bottom. This exercises track replacement, motion and output. Compare the
 complete [24-frame stream](effects.txt) on every launch. The first result
 is a standalone baseline.
 
+## Simulations v1
+
+The CLI comparison samples frame 15 of each [simulation](../docs/simulations.md)
+at 40×12 with seed 7. Check the complete [fire](fire.txt) and [drip](drip.txt)
+snapshots. These informational workloads include startup, seeded setup,
+the preceding ticks, ASCII encoding and file output.
+
+```sh
+./gbolt simulate fire --width 40 --height 12 --seed 7 --intensity 70 --snapshot 15 --ascii --no-colour | cmp - benchmarks/fire.txt
+./gbolt simulate drip --width 40 --height 12 --seed 7 --snapshot 15 --ascii --no-colour | cmp - benchmarks/drip.txt
+```
+
+Run `blood bench -k bench_simulation --samples 31` for the
+[library benchmarks](../lib/simulation_bench.blood). Each iteration creates
+an 80×24 simulation with seed 7. The first-frame cases include setup and RGB
+encoding. The 60-frame cases include the same setup and encode two seconds
+at 30 fps without pacing or terminal I/O.
+
+On Linux, vary `--frames` between 60, 6,000 and 60,000 for each mode.
+Compare peak RSS in KiB with output sent to the same destination.
+
+```sh
+/usr/bin/time -f '%M' ./gbolt simulate fire --width 80 --height 24 --seed 7 --frames 60000 --colour rgb > /dev/null
+/usr/bin/time -f '%M' ./gbolt simulate drip --width 80 --height 24 --seed 7 --frames 60000 --colour rgb > /dev/null
+```
+
 ## Animated image playback v1
 
 Render the first eight frames of the original [Flight APNG](../examples/flight.png)

@@ -1,0 +1,83 @@
+namespace cli
+
+@derive(Copy)
+priv struct FireKeys {
+    enabled: bool = false
+    intensity: u64 = glyphbolt.DEFAULT_FIRE_INTENSITY
+    prefix: u8 = 0
+}
+
+// A key can cross reads. Accept cursor keys in normal and application
+// modes. Discard all other input without echoing or retaining it.
+priv fn arrow_key(mut keys: FireKeys, byte: u8) {
+    if byte == 27 { keys.prefix = 1; return }
+    if keys.prefix == 1 && (byte == '[' || byte == 'O') { keys.prefix = 2; return }
+    if keys.prefix == 2 {
+        if byte == 'A' { keys.intensity = std.num.min(100, keys.intensity + 5) }
+        if byte == 'B' { keys.intensity = std.num.max(5, keys.intensity) - 5 }
+    }
+    keys.prefix = 0
+}
+
+// Bound work even for a large paste. The runtime owns non-blocking mode
+// and restores the descriptor flags before returning from each read.
+priv fn read_fire_keys(mut keys: FireKeys) needs { std.os.Libc } fails { PlaybackResult } {
+    let ready = std.os.term_poll(0, std.os.POLLIN, 0)
+    if ready == 0 || ready == -std.os.EINTR { return }
+    if ready < 0 { fail .ReadFailed }
+    let bytes = [0u8; 256]
+    let (n, owned) = std.os.term_exit_read_owned_once(0, mut bytes)
+    if n == -std.os.EAGAIN.to_i64() || n == -std.os.EINTR.to_i64() { return }
+    if owned == 0 || n <= 0 { fail .ReadFailed }
+    for i in 0..n.to_u64() {
+        let byte = bytes[i]
+        // Raw mode delivers Ctrl+C and Ctrl+Z as bytes. Signal only
+        // this process so the runtime restores cooked input immediately,
+        // even when output is blocked. Respect an ignored SIGTSTP.
+        if byte == 3 || byte == 26 {
+            let signal = if byte == 3 { std.os.SIGINT } else { std.os.SIGTSTP }
+            let pid = std.os.current_pid().to_i32()
+            if pid <= 0 { fail .ReadFailed }
+            provide { std.sys.ProcSys } {
+                let _ = std.sys.ProcSys.send_signal(pid, signal) ?? fail .ReadFailed
+            }
+            if byte == 3 { fail .Interrupted }
+        }
+        arrow_key(mut keys, byte)
+    }
+}
+
+// Service Ctrl+C even while the terminal cannot accept more bytes.
+// A resumed job needs a fresh frame and write deadline. Detect it before
+// counting time spent suspended against the previous frame.
+priv fn writable_with_keys(mut keys: FireKeys, timer: std.time.Timer) -> bool
+    needs { std.sys.Clock, std.os.Libc } fails { PlaybackResult } {
+    loop {
+        read_fire_keys(mut keys)?
+        if std.os.term_exit_take_resumed() != 0 { return true }
+        if timer.elapsed_ns() >= FRAME_WRITE_MS * 1_000_000 { fail .WriteFailed }
+        let ready = std.os.term_poll(1, std.os.POLLOUT, 25)
+        if ready > 0 { return std.os.term_exit_take_resumed() != 0 }
+        if ready < 0 && ready != -std.os.EINTR { fail .WriteFailed }
+    }
+}
+
+// Let the runtime guard every partial write. If the shell took over,
+// discard the unwritten tail and ask the player for a complete repaint.
+priv fn write_with_keys(mut keys: FireKeys, bytes: [u8]) -> bool
+    needs { std.sys.Clock, std.os.Libc } fails { PlaybackResult } {
+    let timer = std.time.Timer.start()
+    let at = 0u64
+    while at < bytes.len() {
+        let (n, owned) = std.os.term_exit_write_owned_once(1, bytes[at..])
+        if owned == 0 { fail .WriteFailed }
+        if n > 0 {
+            at += n.to_u64()
+            if at == bytes.len() { return false }
+        } else if n != -std.os.EAGAIN.to_i64() && n != -std.os.EINTR.to_i64() {
+            fail .WriteFailed
+        }
+        if writable_with_keys(mut keys, timer)? { return true }
+    }
+    false
+}

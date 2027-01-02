@@ -1,0 +1,253 @@
+namespace glyphbolt
+
+// Each source has its own cycle of stretching, free fall, impact and rest.
+// Store the phase offset, never a list of past drops or rendered frames.
+@derive(Copy)
+priv struct Droplet {
+    offset: u64
+    stretch: u64
+    flight: u64
+    period: u64
+    reach: u64
+}
+
+priv fn drip_sources(seed: u64) -> Vec<Droplet> {
+    let random = std.rand.seeded(seed)
+    let drops = Vec.with_capacity<Droplet>(10)
+    for _ in 0..10 {
+        let stretch = 13 + random.below(10)
+        let flight = 8 + random.below(6)
+        let period = stretch + flight + 13 + random.below(15)
+        drops.push(Droplet { offset: random.below(period), stretch, flight, period, reach: 2 + random.below(4) })
+    }
+    move drops
+}
+
+// A short strong contraction and a smaller second beat. Keep the bottom
+// edge fixed so the roots of the threads do not jump with the letters.
+priv fn heartbeat(tick: u64) -> u64 {
+    let beat = [0u64, 2, 5, 6, 4, 2, 1, 0, 1, 3, 4, 3, 2, 1]
+    let phase = tick % 30
+    if phase < beat.len() { beat[phase] } else { 0 }
+}
+
+@derive(Copy)
+priv struct Lettering {
+    left: u64
+    width: u64
+    height: u64
+    gap: u64
+    base: u64
+}
+
+priv fn drip_layout(width: u64, height: u64, pulse: u64) -> Lettering {
+    if width < 19 || height < 9 {
+        let gap = std.num.min((width - 5) / 4, 3)
+        let base = height / 5
+        if base > 0 && pulse >= 5 { base -= 1 }
+        return Lettering { left: (width - 5 - 4 * gap) / 2, width: 1, height: 1, gap, base }
+    }
+    let h = std.num.max(5, std.num.min(height * 2 / 5, width / 8))
+    let gap = std.num.max(1, h / 4)
+    let w = std.num.min((width - 4 * gap) / 5, h * 3 / 2)
+    let left = (width - 5 * w - 4 * gap) / 2
+    let top = std.num.max(1, (height - h) / 6)
+    let lift = std.num.min(top, (h + 6) * pulse / 48)
+    Lettering { left, width: w, height: h + lift, gap, base: top + h - 1 }
+}
+
+// Sample each letter twice vertically. The outer corners and the waist
+// of the B are cut away from the same heavy strokes at every scale.
+priv fn letter_ink(letter: u8, x: u64, y: u64, w: u64, h: u64) -> bool {
+    let stem = (w + 2) / 4
+    let bar = std.num.max(2, (h + 2) / 5)
+    let right = w - 1 - x
+    let edge = std.num.min(y, h - 1 - y)
+    let bevel = std.num.max(1, std.num.min(w, h) / 4)
+    if letter == 'L' { return x < stem || y >= h - bar }
+    if right + edge < bevel || (letter == 'O' && x + edge < bevel) { return false }
+    if letter == 'B' {
+        let waist = if y < h / 2 { h / 2 - y - 1 } else { y - h / 2 }
+        if right + waist < std.num.max(1, bevel / 2) { return false }
+        if waist < bar / 2 { return true }
+    }
+    if x < stem || right < stem || edge < bar { return true }
+    let inner = std.num.min(x - stem, right - stem)
+    (letter == 'O' || right < x) && inner + edge - bar < bevel / 2
+}
+
+@derive(Copy)
+priv struct WetCell { mark: u8 = ' ', tone: u8 = 0, back: u8 = 0 }
+
+priv fn wet(mark: u8, tone: u64, back: u64 = 0) -> WetCell {
+    WetCell { mark, tone: tone.to_u8(), back: back.to_u8() }
+}
+
+priv const CRIMSON: [u32; 12] = [
+    0, 0x4b071d, 0x700821, 0x940525, 0xb40827, 0xd4132f,
+    0xee1e34, 0xff3646, 0xff5861, 0xff7a77, 0xffa691, 0xffddbc,
+]
+
+priv fn paint_letters(mut cells: [WetCell], width: u64, face: Lettering, pulse: u64) {
+    let word = "BLOOD"
+    for i in 0..word.len() {
+        let letter = word.byte(i)
+        let start = face.left + i * (face.width + face.gap)
+        if face.width == 1 {
+            cells[face.base * width + start] = wet(letter, 5 + pulse)
+            continue
+        }
+        for y in 0..face.height {
+            let line = (face.base + 1 - face.height + y) * width
+            for x in 0..face.width {
+                let upper = letter_ink(letter, x, y * 2, face.width, face.height * 2)
+                let lower = letter_ink(letter, x, y * 2 + 1, face.width, face.height * 2)
+                if !upper && !lower { continue }
+                let tone = 6 + pulse / 3 - 3 * y / (face.height - 1)
+                let lit = tone + 2 + pulse / 6
+                // Paint the bevels in half cells, including the edges of
+                // each counter. The side away from the light stays dark.
+                cells[line + start + x] = if !upper {
+                    wet('_', lit)
+                } else if !lower {
+                    wet('^', tone)
+                } else if y == 0 || !letter_ink(letter, x, y * 2 - 1, face.width, face.height * 2) {
+                    wet('@', tone, lit)
+                } else if x == 0 || !letter_ink(letter, x - 1, y * 2, face.width, face.height * 2) {
+                    wet('+', tone, lit)
+                } else if x + 1 == face.width || !letter_ink(letter, x + 1, y * 2, face.width, face.height * 2) {
+                    wet('%', tone - 1)
+                } else { wet('#', tone) }
+            }
+        }
+    }
+}
+
+// Compute volume from the number of completed falls, including those
+// since the initial stagger. A full pool overflows below the picture.
+priv fn pool_surface(drops: [Droplet], tick: u64, height: u64, base: u64) -> u64 {
+    let hits = 0u64
+    for drop in drops {
+        let phase = drop.offset + drop.period - drop.stretch - drop.flight
+        hits += (tick + phase) / drop.period - phase / drop.period
+    }
+    let depth = std.num.min(height / 5, (height - base - 2) / 2)
+    height - 1 - (depth * std.num.min(24, hits) + 23) / 24
+}
+
+priv fn paint_pool(mut cells: [WetCell], width: u64, height: u64, surface: u64, tick: u64) {
+    for y in surface..height {
+        let depth = y - surface
+        for x in 0..width {
+            let wave = (x + tick / 3 + depth * 5) % 13
+            cells[y * width + x] = if depth == 0 {
+                wet(if wave < 4 { '~' } else { '-' }, 5 + wave / 6)
+            } else {
+                let shade = if depth == 1 { 3u64 } else if depth < 4 { 2u64 } else { 1u64 }
+                if (x + depth * 13 + tick / 5) % (9 + depth) < 3 {
+                    wet('=', shade + 1, shade)
+                } else { wet(':', shade) }
+            }
+        }
+    }
+}
+
+priv fn splash(mut cells: [WetCell], width: u64, x: u64, top: u64, surface: u64, age: u64) {
+    if age >= 12 { return }
+    let radius = 1 + age * std.num.min(12, width / 6) / 12
+    // The two fronts travel in opposite directions. Clip each separately
+    // so a splash at an edge cannot wrap onto a neighbouring row.
+    for side in 0..2 {
+        if (side == 0 && radius > x) || (side == 1 && x + radius >= width) { continue }
+        let at = if side == 0 { x - radius } else { x + radius }
+        cells[surface * width + at] = wet(if side == 0 { '(' } else { ')' }, 11 - age / 2)
+        if (surface + 1) * width < cells.len() && age >= 2 {
+            let front = if side == 0 { at + 1 } else { at - 1 }
+            cells[(surface + 1) * width + front] = wet('=', 8 - age / 2, 3)
+        }
+        if age < 7 && surface > top {
+            let lift = std.num.min(surface - top, 1 + age * (7 - age) / 6)
+            let spray = if age < 3 { if side == 0 { '\\' } else { '/' } } else { '.' }
+            cells[(surface - lift) * width + at] = wet(spray, 9 - age / 2)
+        }
+    }
+    if age < 3 { cells[surface * width + x] = wet('*', 11) }
+}
+
+priv fn paint_drop(mut cells: [WetCell], width: u64, x: u64, top: u64, surface: u64,
+                   drop: Droplet, tick: u64) {
+    let age = (tick + drop.offset) % drop.period
+    let impact = drop.stretch + drop.flight
+    if age >= impact {
+        splash(mut cells, width, x, top, surface, age - impact)
+        return
+    }
+    let room = surface - top
+    let reach = std.num.min(room - 1, 1 + room * drop.reach / 10)
+    let length = 0u64
+    let tip = 0u64
+    if age < drop.stretch {
+        length = reach * age / (drop.stretch - 1)
+        tip = length
+    } else {
+        // The neck recoils while the detached drop accelerates.
+        let fall = age - drop.stretch
+        if reach > fall + 1 { length = reach - fall - 1 }
+        tip = reach + (room - reach) * fall * fall / (drop.flight * drop.flight)
+    }
+    if length > 0 && x > 0 && x + 1 < width && room >= 3 {
+        cells[top * width + x - 1] = wet('^', 3)
+        cells[top * width + x + 1] = wet('^', 3)
+    }
+    for y in 0..length {
+        let cord = if y == 0 { '#' } else if y < length / 2 + 1 { '!' } else { '|' }
+        cells[(top + y) * width + x] = wet(cord, 3 + 3 * y / length)
+    }
+    cells[(top + tip) * width + x] = wet(if tip == 0 { '.' } else { 'o' }, 8)
+}
+
+priv fn drip_mark(mark: u8, ascii: bool) -> str {
+    if !ascii {
+        match mark {
+            '@' | '*' => return "▇", '^' => return "▀", '#' | '%' | ':' => return "█",
+            '+' => return "▉", '_' | '-' => return "▄",
+            '!' => return "┃", '|' => return "│", '.' => return "•", 'o' => return "●",
+            '~' => return "▅", '=' => return "▓", '(' | ')' => return "▆",
+            '/' => return "╱", '\\' => return "╲",
+            _ => {},
+        }
+    }
+    let text = ""
+    let byte = match mark { '+' => '#', '^' => '%', '_' => '#', _ => mark }
+    std.text.push_char(mut text, std.text.Char(byte.to_u32()))
+    move text
+}
+
+priv fn drip_grid(drops: [Droplet], width: u64, height: u64, tick: u64, ascii: bool) -> Grid {
+    let pulse = heartbeat(tick)
+    let face = drip_layout(width, height, pulse)
+    let cells = Vec.filled<WetCell>(width * height, .{})
+    paint_letters(mut cells, width, face, pulse)
+    // Each letter has one source on a small canvas, two at full size.
+    let count = if face.width < 5 { 5u64 } else { drops.len() }
+    let surface = pool_surface(drops[..count], tick, height, face.base)
+    paint_pool(mut cells, width, height, surface, tick)
+    for i in 0..count {
+        let root = face.left + i % 5 * (face.width + face.gap)
+        let x = root + if count == 5 { face.width / 2 } else { face.width * (1 + i / 5) / 3 }
+        paint_drop(mut cells, width, x, face.base + 1, surface, drops[i], tick)
+    }
+    let grid = Grid { columns: width, lines: height }
+    for y in 0..height {
+        let row = Row {}
+        for x in 0..width {
+            let cell = cells[y * width + x]
+            if cell.mark == ' ' { append_run(mut row, " ", .{}); continue }
+            let style = Style { fg: simulation_rgb(CRIMSON[cell.tone.to_u64()]) }
+            if cell.back > 0 { style.bg = simulation_rgb(CRIMSON[cell.back.to_u64()]) }
+            append_run(mut row, drip_mark(cell.mark, ascii), style)
+        }
+        grid.rows.push(move row)
+    }
+    move grid
+}

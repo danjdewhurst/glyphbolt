@@ -22,7 +22,7 @@ printf 'A & B\n' | ./gbolt text --fg bright-blue --format bbcode
 
 Use `--format NAME` with `text`, `banner`, `diagram`, `image` or a `draw` script. An image batch produces one file with all margins, frames and labels. The live REPL displays terminal text only.
 
-To export a single frame, use `--snapshot N` with `animate`, `image`, `draw --play` or `draw --step-ms N`. Count from zero. For an image, omit `--play` and `--slideshow-ms`. For a [timed drawing](drawing.md#timed-drawing), the snapshot keeps the common bounds of the full pass.
+To export a single frame, use `--snapshot N` with `animate`, `image`, [`simulate`](simulations.md), `draw --play` or `draw --step-ms N`. Count from zero. For an image, omit `--play` and `--slideshow-ms`. For a [timed drawing](drawing.md#timed-drawing), the snapshot keeps the common bounds of the full pass.
 
 Omit `--no-newline` and `--links` with explicit formats. Run `glyphbolt --export-formats` for output names and `glyphbolt image --formats` for image decoders.
 
@@ -45,7 +45,7 @@ An explicit format uses RGB by default except for `plain`. Use `--colour 16` or 
 
 ## Raster fonts and backgrounds
 
-PNG and TGA use the same 8 × 16 pixel cells. The built-in font covers printable ASCII. Block elements, diagram connectors and arrowheads, Braille, sextants and octants use cell geometry. HTML, SVG and PostScript use the same shapes. Other text in those formats uses the reader’s fonts.
+PNG and TGA use the same 8 × 16 pixel cells. The built-in font covers printable ASCII, middle dots and bullets. Block elements, diagram connectors and arrowheads, Braille, sextants and octants use cell geometry. HTML, SVG and PostScript use the same shapes. PostScript also draws middle dots and bullets. HTML and SVG keep these two marks as text.
 
 - `--raster-font FILE` draws text with a TrueType face. Use a regular file up to 16 MiB. Glyphbolt checks the face before reading piped artwork. It accepts `glyf` outlines and uses the first face of a collection. It ignores hinting.
 - Glyphs share a baseline. The renderer centres each advance in 8 pixels or 16 for a wide character. It keeps the font proportions unless the advance is too wide to fit. It then compresses the glyph horizontally. It clips overhangs at the cell edges. Use a monospace face for the most even fit.
