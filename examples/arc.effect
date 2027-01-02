@@ -1,0 +1,11 @@
+# Leap in from the left and cool from gold to the original colour.
+effect arc
+number drift 8 0 40
+number rise 9 0 24
+number spread 48 0 95
+colour glow #ffac42
+offset -$drift 0
+bend 0 -$rise
+stagger reverse $spread
+ease smooth
+tint $glow

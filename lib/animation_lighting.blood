@@ -8,7 +8,7 @@ priv enum LightPattern {
     Beams, LaserEtch { count: u64 }, Spotlights, SynthGrid,
     BinaryPath, Decrypt, ErrorCorrect { count: u64 }, Matrix,
     Print { count: u64 }, Unstable, VhsTape, Burn, Thunderstorm,
-    Flight { kind: FlightKind, count: u64 },
+    Flight { kind: FlightKind, count: u64 }, Plugin,
 }
 
 @derive(Copy)
@@ -171,7 +171,7 @@ priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, mov
             correct_letter(mut ink, field.seed, sample.progress, count, original)
             return true
         },
-        .Print(_) | .Unstable | .VhsTape | .Flight { .. } => {
+        .Print(_) | .Unstable | .VhsTape | .Flight { .. } | .Plugin => {
             // Only these patterns move the sprite. Clip the displaced
             // glyph as a whole before it enters the overlap map.
             let pose = sampled_pose(movie, ink.actor.to_u64(), sample)
@@ -179,7 +179,7 @@ priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, mov
                pose.at.y.to_u64() >= movie.rows { return false }
             ink.x = pose.at.x.to_u64()
             ink.y = pose.at.y.to_u64()
-            if !(field.pattern is .Flight { .. }) { return signal_ink(mut ink, sample, original) }
+            if !(field.pattern is .Flight { .. } | .Plugin) { return signal_ink(mut ink, sample, original) }
             ink.accent = pose.accent
             if pose.strength > 0 {
                 ink.style.fg = blend_rgb(original, pose.tint, pose.strength.to_i64(), 1_000_000)

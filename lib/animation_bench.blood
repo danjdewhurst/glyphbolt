@@ -64,6 +64,29 @@ pub fn bench_animation_atmosphere(mut b: std.perf.Bencher) -> u64 {
     bench_effect_sequence(mut b, [.Burn, .Fireworks, .Smoke, .Thunderstorm], .Truecolour)
 }
 
+// Include parsing, binding and rendering a direct seek. The input grid
+// is shared. The library never opens the CLI's example file.
+pub fn bench_animation_plugin(mut b: std.perf.Bencher) -> u64 {
+    let grid = layout("Glyphbolt", font: .Banner, width: 80, height: 24, text_anchor: .Centre) ?? return 0
+    let source = "effect jump
+number rise 5 0 12
+colour glow #ffac42
+offset -4 0
+scatter 1 1
+bend 0 -$$rise
+stagger random 45
+ease smooth
+tint $$glow"
+    let total = 0u64
+    while b.step() {
+        let plugin = EffectPlugin.parse(source, [.{ name: "rise", value: "8" }]) ?? return 0
+        let seq = grid.animate_plugin(plugin, 7, 1, frames: 1_000_000) ?? return 0
+        let frame = seq.frame(500_000) ?? return 0
+        total += frame.grid.to_text(.Truecolour).len().black_box()
+    }
+    total
+}
+
 // Two glyphs can span a million cells. Include all the blank rows in
 // the encoded output and keep layout outside the timed loop.
 priv fn sparse_movie(effect: TextEffect) -> Animation fails { RenderError, AnimationError } {

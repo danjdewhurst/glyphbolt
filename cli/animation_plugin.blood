@@ -1,0 +1,87 @@
+namespace cli
+
+priv const SETTING_PREFIX: str = "--fx-"
+
+// Keep generated option names in their own namespace. Collect values in
+// either argument order, then validate them against one explicit file.
+priv fn plugin_option(mut play: Playback, key: str, value: str) fails { Usage } {
+    if key == "--plugin" {
+        if value.len() > 4096 { fail Usage { message: "Use a plugin path of at most 4096 bytes." } }
+        let at = 0u64
+        while at < value.len() {
+            let ch = std.text.decode_char(value, at)
+            if ch.c < 32 || (ch.c >= 127 && ch.c <= 159) {
+                fail Usage { message: "Omit control characters from the plugin path." }
+            }
+            at += ch.len
+        }
+        play.plugin_file = value.clone()
+        return
+    }
+    let start = SETTING_PREFIX.len()
+    if key.len() <= start || key.len() > start + glyphbolt.MAX_PLUGIN_NAME || value.len() > 7 ||
+       play.overrides.len() == glyphbolt.MAX_PLUGIN_SETTINGS {
+        fail Usage { message: "Use at most 8 settings, names of 1..24 bytes and values of 1..7 bytes. See animate --plugin FILE --help." }
+    }
+    play.overrides.push(glyphbolt.EffectOverride { name: key[start..].clone(), value: value.clone() })
+}
+
+priv fn check_plugin_options(play: Playback) fails { Usage } {
+    if play.plugin_file.is_empty() {
+        if !play.overrides.is_empty() { fail Usage { message: "Use --fx-NAME with --plugin FILE." } }
+    } else if play.list_effects || play.picker || play.random || !play.effects.is_empty() ||
+              !play.include.is_empty() || !play.exclude.is_empty() {
+        fail Usage { message: "Use --plugin without --picker, --list-effects, --effect, --include or --exclude." }
+    }
+}
+
+priv fn plugin_error(json: bool, n: u64, message: str) needs { std.sys.Stdio } {
+    if json {
+        diagnostic("{\"code\":\"invalid_plugin\",\"line\":$n,\"message\":\"$message\"}\n")
+    } else {
+        let where = if n == 0 { "" } else { "Line $n. " }
+        diagnostic("glyphbolt: $where$message See glyphbolt animate --help.\n")
+    }
+}
+
+// Validate before reading text, probing the terminal or opening an output.
+priv fn load_plugin(mut play: Playback, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let data = std.sys.Fs.read_regular_bounded_nofollow(play.plugin_file, glyphbolt.MAX_PLUGIN_BYTES) catch {
+        std.sys.IoError { kind: .Invalid, .. } | std.sys.IoError { kind: .IsDir, .. } => {
+            plugin_error(json, 0, "Use a regular plugin file up to 8192 bytes.")
+            return 2
+        },
+        std.sys.IoError { .. } => {
+            report(json, "plugin_error", "Cannot open or read plugin. Check the file, permissions and path. Omit symbolic links.")
+            return 1
+        },
+    }
+    let source = data.into_str() catch {
+        std.Malformed { .. } => {
+            plugin_error(json, 0, "Use printable ASCII and LF or CRLF line endings.")
+            return 2
+        },
+    }
+    let plugin = glyphbolt.EffectPlugin.parse(source, play.overrides) catch { error => {
+        let message = error.message()
+        if error.kind is .UnknownSetting | .InvalidSetting {
+            message.push(" Check --plugin FILE --help for names and values.")
+        }
+        plugin_error(json, error.line, message)
+        return 2
+    } }
+    play.plugin = .Some(move plugin)
+    0
+}
+
+priv fn plugin_help(plugin: glyphbolt.EffectPlugin) -> str {
+    let text = "Custom effect ${plugin.name()}\n"
+    if plugin.settings().is_empty() { text.push("  No settings.\n") }
+    for setting in plugin.settings() {
+        let domain = if setting.range is .Some((low, high)) { "N  $low..$high" } else { "HEX  #RRGGBB" }
+        text.push("  $SETTING_PREFIX${setting.name} $domain (default ${setting.initial})\n")
+    }
+    text.push("\n")
+    text.push(help_text(.Animate))
+    move text
+}

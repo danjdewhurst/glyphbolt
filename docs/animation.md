@@ -9,7 +9,7 @@
 
 Use one text argument, a pipe or `--input FILE`. Pass `--` before a literal starting with a dash. The [text options](cli.md) control wrapping, tabs, anchors, filters, input colours and ASCII output. A wide glyph moves as a unit and disappears if it crosses an edge.
 
-To browse previews, try the [interactive picker](#interactive-picker) with `./gbolt animate --picker`.
+To define your own motion and colours, use a [local effect plugin](#local-effect-plugins). To browse previews, try the [interactive picker](#interactive-picker) with `./gbolt animate --picker`.
 
 ## Choosing an effect
 
@@ -214,6 +214,94 @@ This plays 124 frames on one canvas. Add `--snapshot 108` to select frame
 15 of the second pour. Every effect uses 31 frames. The second pass begins
 at frame 62. A hold or a suppressed newline applies only at the end.
 
+## Local effect plugins
+
+Pass `--plugin FILE` to select one custom effect. Use `--help` with the
+file to list its generated flags, defaults and valid ranges. This checks
+the file without reading the text or starting playback.
+
+```sh
+./gbolt animate --plugin examples/arc.effect --help
+./glyphbolt animate Glyphbolt --plugin examples/arc.effect \
+    --fx-drift 4 --fx-rise 6 --fx-glow '#38dbe0' --width 17 --height 6 \
+    --text-anchor s --frames 31 --seed 7 --snapshot 15 --colour rgb
+```
+
+The [example](../examples/arc.effect) lifts each letter along a curve.
+The rightmost letter starts first. Change `--fx-spread` to `0` to move
+the word as a unit. Remove `--snapshot 15` for the full animation.
+
+```text
+effect arc
+number drift 8 0 40
+number rise 9 0 24
+number spread 48 0 95
+colour glow #ffac42
+offset -$drift 0
+bend 0 -$rise
+stagger reverse $spread
+ease smooth
+tint $glow
+```
+
+Write one instruction per line. Start with `effect NAME`. Pick a name
+other than `random` or a built-in effect. Effect and setting names start
+with a lowercase ASCII letter. Use up to 24 lowercase letters or digits
+with optional single hyphens between words.
+
+- Declare up to eight settings before use. Each `number NAME DEFAULT MIN MAX`
+  or `colour NAME #RRGGBB` generates a `--fx-NAME VALUE` flag. Use each
+  declared name at least once as `$NAME` in place of a number or colour.
+  You can reuse a setting. Its entire range must fit every use.
+- Use unsigned decimal numbers of up to five digits from 0 to 16384.
+  For `offset` and `bend` you can prefix a number or reference with `-`.
+  Quote hex colours in the shell.
+- Choose at least one of the following instructions besides `ease`.
+  Each instruction can appear once. Coordinates use display columns and
+  rows relative to the glyph’s final position. Positive Y points down.
+
+| Instruction | Behaviour | Default |
+| --- | --- | --- |
+| `offset X Y` | Start X columns and Y rows from the destination. | `0 0` |
+| `scatter X Y` | Add a seeded displacement of up to X columns and Y rows in either direction per glyph. | `0 0` |
+| `bend X Y` | Use a quadratic Bézier curve with this control point. | Straight line |
+| `stagger ORDER N` | Delay starts by up to N percent of a pass (0–95). Use `columns` from the left, `reverse` from the right, `rows` from the top or seeded `random`. | Start together |
+| `ease NAME` | Choose `linear`, `in-quad`, `out-quad`, `in-out-quad` or `smooth` for motion. | `linear` |
+| `tint #RRGGBB` | Fade the foreground linearly from this colour to the original style or gradient. Backgrounds stay attached. | No tint |
+
+Stagger uses the leading column or row of each glyph within the text bounds.
+A delayed glyph stays hidden until its start. All glyphs finish together.
+Give them room to travel with `--width`, `--height` and `--text-anchor`.
+Plain output shows movement and stagger. Use colour to see the tint.
+Only `scatter` and `stagger random` use the seed.
+
+For a seeded effect on a single row, try [skitter](../examples/skitter.effect).
+Change `--seed` to vary the order and starting positions.
+
+```sh
+./gbolt animate Glyphbolt --plugin examples/skitter.effect --fx-reach 5 \
+    --width 19 --height 1 --text-anchor n --seed 7 --frames 31 --snapshot 12 --colour rgb
+```
+
+Use a regular local file up to 8192 bytes. The path accepts up to 4096
+bytes without controls. The last path component cannot be a symbolic link. Use printable ASCII, spaces between
+words, LF or CRLF line endings and up to 160 bytes per line. Blank lines
+and lines starting with `#` after optional spaces are ignored. Glyphbolt
+reads only the file you name. It never searches for plugins or executes
+code from them. Shell completions suggest file paths. Use the file’s help
+to discover its settings.
+
+Plugins support `--loops`, snapshots, [exports](exports.md), [GIF and WebP](animation-encoding.md),
+streams and terminal playback. The picker, lists and random selection use the built-in
+catalogue. Omit `--effect`, `--picker`, `--list-effects`, `--include` and
+`--exclude` with `--plugin`. A run uses one plugin file.
+
+With `--json-errors`, invalid plugin data or undeclared settings give
+`invalid_plugin` and exit 2. The `line` field counts from one. Zero means
+the error has no source line. Invalid option combinations and duplicate
+flags give `invalid_arguments` and exit 2. File access errors give
+`plugin_error` and exit 1.
+
 ## Interactive picker
 
 Run the first command in a POSIX terminal that supports ANSI controls.
@@ -328,6 +416,23 @@ to keep the same seeded choices.
 | 37 | `.Overflow`, `.Slice`, `.Spray`, `.Burn`, `.Fireworks`, `.Smoke`, `.Thunderstorm` |
 
 To reuse one canvas, call `grid.animate_sequence([.Rain, .Pour], 7, 2, frames: 31, fps: 16)?`. The second argument is the seed and the third is the total number of passes. The result is a `TextSequence` with `frame_count()`, `sprite_count()` and `extent()`. Use `sequence.frame(108)?` to seek directly. This replaces motion tracks as needed. The result owns its grid and uses the clock of the full sequence.
+
+To run a [custom effect](#local-effect-plugins), pass the source text
+directly to `EffectPlugin.parse`. The optional second argument supplies
+overrides by name without the CLI prefix. Use `plugin.name()` and
+`plugin.settings()` to inspect the validated declarations. Each setting
+has a `name`, an `initial` value and a numeric `range` or `.None` for RGB.
+A `PluginError` reports `kind` and `line`. The resulting `TextSequence`
+can seek directly into any pass. Blood string literals use `$$` for one
+dollar sign.
+
+```blood
+let source = "effect hop\nnumber rise 2 0 10\nbend 0 -$$rise"
+let plugin = glyphbolt.EffectPlugin.parse(source, [.{ name: "rise", value: "4" }])?
+let grid = glyphbolt.layout("A", width: 9, height: 4, text_anchor: .SW)?
+let seq = grid.animate_plugin(plugin, 7, 2, frames: 5)?
+assert seq.frame(7)?.grid.to_text(.Plain) == "\nA\n\n\n"
+```
 
 Call `grid.animate(frames: 36)?` to start from the original glyphs in reading order. You can also build a scene from scratch.
 

@@ -315,8 +315,8 @@ Glyphbolt supports layout and input colours for static text, banners and [text a
 | Use an interactive effect picker | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Edit text and step through frames interactively | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Generate shell completions | ✓ | ✓ | ✓ | ✗ | ✗ |
-| Load custom effect plugins | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Configure effects through generated CLI flags | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Load custom effect plugins | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Configure effects through generated CLI flags | ◐ | ✓ | ✗ | ✗ | ✗ |
 | Iterate rendered frames from a library | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Animate characters along waypoints and curves | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Set movement easing | ✓ | ✓ | ✗ | ✗ | ✗ |
@@ -332,6 +332,8 @@ Glyphbolt plays [thirty-seven text effects](docs/animation.md#choosing-an-effect
 Glyphbolt [exports finite playback](docs/animation-encoding.md) as GIF or lossless WebP. Each file can contain up to 2,046 frames. GIF stores delays in 10 ms ticks and WebP in 1 ms ticks. The encoder rounds cumulative frame times.
 
 Glyphbolt’s [interactive picker](docs/animation.md#interactive-picker) browses the catalogue, previews playback and steps through individual frames. It needs ANSI terminal input and output. The editor accepts one plain UTF-8 line up to 1024 bytes. Use `--effect` and `--snapshot` for scripts.
+
+Glyphbolt loads one [declarative effect plugin](docs/animation.md#local-effect-plugins) from an explicit local file. It generates `--fx-NAME` flags only for the plugin’s numeric and RGB settings. Run `animate --plugin examples/arc.effect --help` to inspect defaults and bounds. Built-in effects share fixed options.
 
 Drip renders inline only for a single snapshot. Its banner text is fixed. Bloodflame seeds its simulation internally.
 

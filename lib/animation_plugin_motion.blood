@@ -1,0 +1,56 @@
+namespace glyphbolt
+
+@derive(Copy)
+priv enum PluginOrder { Columns, Reverse, Rows, Random }
+
+priv struct PluginMotion {
+    offset: Point = .{ x: 0, y: 0 }
+    scatter: Point = .{ x: 0, y: 0 }
+    bend: Option<Point> = .None
+    ease: Easing = .Linear
+    order: PluginOrder = .Columns
+    stagger: u64 = 0
+    tint: Option<u32> = .None
+}
+
+// Relative offsets and scatter radii each fit in 16384 cells. Even on
+// the tallest canvas the resulting waypoint fits in MAX_ANIMATION_COORD.
+priv fn plugin_pose(home: Point, id: u64, time: u64, field: Lighting, motion: PluginMotion) -> GlyphPose {
+    let x = home.x.to_u64() - field.left
+    let y = home.y.to_u64() - field.top
+    let delay = match motion.order {
+        .Columns => motion.stagger * x / std.num.max(1, field.span),
+        .Reverse => motion.stagger * (field.span - x) / std.num.max(1, field.span),
+        .Rows => motion.stagger * y / std.num.max(1, field.rise),
+        .Random => std.rand.splitmix_word(field.seed, id) % (motion.stagger + 1),
+    }
+    if time < delay { return .{ at: .{ x: -1, y: -1 } } }
+    let start = Point { x: home.x + motion.offset.x, y: home.y + motion.offset.y }
+    if motion.scatter.x > 0 || motion.scatter.y > 0 {
+        let bits = std.rand.splitmix_word(~field.seed, id)
+        start.x += (bits % (2 * motion.scatter.x.to_u64() + 1)).to_i64() - motion.scatter.x
+        start.y += ((bits >> 32) % (2 * motion.scatter.y.to_u64() + 1)).to_i64() - motion.scatter.y
+    }
+    let key = Waypoint { frame: TURN, to: home, ease: motion.ease }
+    if motion.bend is .Some(p) { key.curve = .Quadratic(.{ x: home.x + p.x, y: home.y + p.y }) }
+    let t = eased(time - delay, TURN - delay, key.ease, key.curve)
+    let pose = GlyphPose { at: curve_point(start, key, t) }
+    if motion.tint is .Some(rgb) {
+        pose.tint = rgb
+        pose.strength = (TURN - time) * TURN / (TURN - delay)
+    }
+    pose
+}
+
+/// Play a validated custom effect on a single canvas. Each pass uses the
+/// same seed. The sequence owns the resolved motion and the original text.
+pub fn Grid.animate_plugin(grid: Grid, plugin: EffectPlugin, seed: u64, loops: u64, opts: AnimationOptions)
+    -> TextSequence fails { AnimationError } {
+    if opts.frames == 0 || loops == 0 || loops > MAX_ANIMATION_FRAMES / opts.frames { fail .InvalidClock }
+    let movie = grid.animate(opts)?
+    if movie.len() > 0 {
+        movie.plugin = plugin.motion.clone()
+        light_text(mut movie, .Plugin, seed)?
+    }
+    TextSequence { movie, effects: [], seed, frames: opts.frames * loops }
+}

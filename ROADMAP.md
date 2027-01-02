@@ -122,7 +122,8 @@ The numbers in brackets refer to the **265 detail rows** of the [baseline compar
 - [x] [List effects and select one by seed](docs/animation.md#choosing-an-effect) with inclusion and exclusion lists. [169]
 - [x] [Repeat an ordered sequence of effects](docs/animation.md#sequences-and-loops) on one canvas. [170–171]
 - [x] [Browse effects, edit a line and step through frames](docs/animation.md#interactive-picker) on request. Keep text and frame selection available without entering the picker. [174–175]
-- [ ] Add opt-in plugins and generated effect flags. Let agents select and configure effects without entering the editor. [177–178]
+- [x] Load a [local effect plugin](docs/animation.md#local-effect-plugins) on request. Discover and set its generated flags without entering the editor. [177]
+- [ ] Extend generated flags to built-in effects. [178]
 - [x] [Simulate a pulsing BLOOD banner and fire](docs/simulations.md). Stretch drips into falling droplets and send splash ripples across a filling pool. Add heat diffusion, cooling, glow, drifting sparks, keyboard controls and live resizing. [188–195]
 
 **Exit check.** Compare the registered names with the full baseline list. Run each effect headlessly with a frame limit and inspect first, middle and final frames. Check filtered selection, repeat counts and canvas reuse. Test resize, cancellation and invalid plugin configuration.

@@ -108,6 +108,11 @@ priv fn run(args: Vec<str>, json: bool) -> u8
     needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup }
     fails { Usage } {
     let req = parse(args)?
+    if !req.playback.plugin_file.is_empty() {
+        let status = load_plugin(mut req.playback, json)
+        if status != 0 { return status }
+        if req.help && req.playback.plugin is .Some(plugin) { return stdout(plugin_help(plugin), json) }
+    }
     if req.help { return stdout(help_text(req.command), json) }
     if req.command is .Default | .Version { return stdout(startup_message(), json) }
     if req.command is .Exports {
@@ -279,6 +284,7 @@ priv fn publish(req: Request, output: [u8], json: bool, images: [str] = []) -> u
             if !req.font.is_empty() { let _ = can_replace(req.output, req.font)? }
             if !req.raster_font.is_empty() { let _ = can_replace(req.output, req.raster_font)? }
             if !req.control.is_empty() { let _ = can_replace(req.output, req.control)? }
+            if !req.playback.plugin_file.is_empty() { let _ = can_replace(req.output, req.playback.plugin_file)? }
             for path in images {
                 if path != req.input { let _ = can_replace(req.output, path)? }
             }

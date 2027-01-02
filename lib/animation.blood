@@ -77,6 +77,9 @@ pub struct Animation {
     priv options: AnimationOptions
     priv actors: Vec<Actor> = []
     priv lighting: Option<Lighting> = .None
+    // Only .Plugin reads this plan. Keep it out of the small Lighting
+    // value shared by every sampled glyph in the built-in effects.
+    priv plugin: PluginMotion = .{}
     priv keys: u64 = 0
     priv bytes: u64 = 0
     priv cursor: u64 = 0
