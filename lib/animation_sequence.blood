@@ -18,9 +18,15 @@ pub fn Grid.animate_sequence(grid: Grid, effects: [TextEffect], seed: u64, loops
        loops > MAX_ANIMATION_FRAMES / opts.frames / effects.len() { fail .InvalidClock }
     let movie = grid.animate(opts)?
     // The built-in tracks use at most three keys per sprite. Only rain
-    // adds a byte of scene text per sprite. Check before the first frame.
-    if opts.frames > 1 && movie.len() > MAX_ANIMATION_BYTES - movie.bytes &&
-       (effects.any { effect => effect == .Rain }) { fail .TextLimit }
+    // adds a stroke per non-space sprite. Check before the first frame.
+    if opts.frames > 2 && movie.len() > MAX_ANIMATION_BYTES - movie.bytes &&
+       (effects.any { effect => effect == .Rain }) {
+        let strokes = 0u64
+        for actor in movie.actors {
+            if actor.sprite.text != " " { strokes += 1 }
+        }
+        if strokes > MAX_ANIMATION_BYTES - movie.bytes { fail .TextLimit }
+    }
     TextSequence { movie, effects: effects.to_vec(), seed, frames: opts.frames * effects.len() * loops }
 }
 
@@ -32,7 +38,9 @@ pub fn TextSequence.sprite_count(seq: TextSequence) -> u64 { seq.movie.len() }
 pub fn TextSequence.frame(mut seq: TextSequence, index: u64) -> AnimationFrame fails { AnimationError } {
     if index >= seq.frames { fail .InvalidFrame }
     let count = seq.movie.frame_count()
-    let effect = seq.effects[index / count % seq.effects.len()]
+    // All reveals have the same endpoints. Without intermediate frames
+    // one set of tracks can serve the whole sequence, even on random seeks.
+    let effect = if count <= 2 { TextEffect.Wipe } else { seq.effects[index / count % seq.effects.len()] }
     if seq.active != .Some(effect) {
         seq.active = .None
         set_text_effect(mut seq.movie, effect, seq.seed)?

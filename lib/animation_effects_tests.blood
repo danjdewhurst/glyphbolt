@@ -96,6 +96,23 @@ test "animation rain falls down each column before revealing its letters from th
     assert landed
 }
 
+test "animation rain keeps landed glyphs visible across overlapping wide columns" {
+    let src = layout("A\n界\n 語\n  猫\n   B", width: 4)?
+    for seed in [0u64, 5, 17, 39] {
+        let movie = src.animate_effect(.Rain, seed, frames: 30)?
+        let landed = [false; 3]
+        while movie.next() is .Some(frame) {
+            for x in 0u64..3 {
+                let .Some(home) = src.cell(x, x + 1) else { assert false; return }
+                let .Some(now) = frame.grid.cell(x, x + 1) else { assert false; return }
+                if now.text == home.text { landed[x] = true }
+                if landed[x] { assert now.text == home.text && now.width == 2 }
+            }
+        }
+        assert landed[0] && landed[1] && landed[2]
+    }
+}
+
 test "animation pour follows arcs from one spout and turns after every row" {
     let movie = layout("ABC\nDEF\nGHI", width: 3)?.animate_effect(.Pour, 7, frames: 31)?
     for i in 0..movie.len() { assert movie.position(i, 0)? == Point { x: 1, y: -1 } }
@@ -199,6 +216,19 @@ test "animation sequences keep colour and absolute deadlines across passes and r
         assert seq.frame(i)?.grid.to_text(.Truecolour) == single.frame(i % 7)?.grid.to_text(.Truecolour)
     }
     assert (try seq.frame(112)) is .Err(.InvalidFrame)
+}
+
+test "animation short sequences share the endpoints of each effect" {
+    let src = layout("A界é\n B", width: 8, height: 4, text_anchor: .Centre, style: .{ bg: .Indexed(4) })?
+    for count in [1u64, 2] {
+        let seq = src.animate_sequence(TEXT_EFFECTS, 12, 2, frames: count)?
+        for i in 0..seq.frame_count() {
+            let index = seq.frame_count() - 1 - i
+            let frame = seq.frame(index)?
+            let expected = if index % count == count - 1 { src.to_text(.Truecolour) } else { "\n\n\n\n" }
+            assert frame.index == index && frame.grid.to_text(.Truecolour) == expected
+        }
+    }
 }
 
 test "animation sequences bound the total before multiplication" {

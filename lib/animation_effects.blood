@@ -56,6 +56,25 @@ priv fn fall_frames(movie: Animation) -> u64 {
     if movie.len() == 1 { last } else { std.num.min(last, std.num.max(last / 3, 2)) }
 }
 
+// A drop in the second column of a wide glyph can erase the whole glyph.
+// Mark each continuation column first, then carry the same delay across
+// every group joined by wide glyphs, including overlaps on different rows.
+priv fn rain_delays(movie: Animation, seed: u64, span: u64) -> Vec<u64> {
+    let delays = Vec.filled<u64>(movie.columns, 0)
+    for actor in movie.actors {
+        let glyph: view Sprite = actor.sprite
+        if glyph.text.len() > 1 && std.text.grapheme_width(glyph.text) == 2 {
+            delays[glyph.at.x.to_u64() + 1] = 1
+        }
+    }
+    let delay = 0u64
+    for x in 0..movie.columns {
+        if delays[x] == 0 { delay = std.rand.splitmix_word(seed, x) % (span + 1) }
+        delays[x] = delay
+    }
+    move delays
+}
+
 /// Prepare a seeded text reveal. Frame zero starts blank. The last frame
 /// shows the original grid, including any gradient. One frame shows it now.
 pub fn Grid.animate_effect(grid: Grid, effect: TextEffect, seed: u64, opts: AnimationOptions)
@@ -172,20 +191,20 @@ priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fai
             }
         },
         .Rain => {
-            // Each column has its own shower. Land the lowest drop first so
-            // subsequent drops never pass through an already settled letter.
+            // Land the lowest drop first so later drops cannot erase it.
             let flight = fall_frames(movie)
             let wave = if top == bottom { 0u64 } else { (last - flight) / 2 }
+            let delays = rain_delays(movie, seed, last - flight - wave)
             for id in 0..movie.len() {
                 let home = movie.actors[id].sprite.at
-                let jitter = std.rand.splitmix_word(seed, home.x.to_u64()) % (last - flight - wave + 1)
-                let delay = jitter + (bottom - home.y.to_u64()) * wave / std.num.max(bottom - top, 1)
+                let delay = delays[home.x.to_u64()] + (bottom - home.y.to_u64()) * wave / std.num.max(bottom - top, 1)
                 let start = Point { x: home.x, y: -1 }
                 let land = delay + flight
+                let drop = if movie.actors[id].sprite.text == " " { "" } else { "|" }
                 movie.track(id, .{
                     start: .Some(start), delay,
                     path: [.{ frame: land, to: home, ease: if home.y == 0 { .OutQuad } else { .Linear } }],
-                    scenes: [.{ frame: delay, text: "|", opacity: 160 }, .{ frame: land, ease: .Linear }],
+                    scenes: [.{ frame: delay, text: drop, opacity: 160 }, .{ frame: land, ease: .Linear }],
                 })?
             }
         },

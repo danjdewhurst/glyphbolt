@@ -96,6 +96,15 @@ class AnimationTests(unittest.TestCase):
                     self.assertEqual(frame, b"".join(lines[7 * i:7 * (i + 1)]))
         self.assertEqual(len(streams), len(EFFECTS))
 
+    def test_rain_preserves_coloured_spaces_in_flight(self):
+        text = "A\x1b[41m   \x1b[0mB"
+        flags = ("--effect", "rain", "--seed", "7", "--frames", "30", "--width", "5",
+                 "--height", "4", "--text-anchor", "s", "--preserve-colour", "--colour", "rgb")
+        lines = self.both(*flags, text).splitlines()
+        self.assertIn(b"48;2;", lines[8])
+        self.assertEqual(re.sub(rb"\x1b\[[0-9;]*m", b"", lines[8]), b"   ")
+        self.assertEqual(lines[-1], text.encode())
+
     def test_random_selection_picks_once_and_preserves_the_effect_seed(self):
         opts = ("--frames", "31", "--width", "12", "--height", "5", "--text-anchor", "c",
                 "--no-colour", "GLYPHBOLT\n123456789")

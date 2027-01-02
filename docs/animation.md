@@ -24,7 +24,11 @@ Run `./gbolt animate --list-effects` on its own for one name per line on stdout.
 | `pour` | Send characters along arcs from one point above the text. Fill rows from the bottom up, reversing direction at each turn. | Starting point and direction |
 | `randomsequence` | Reveal characters in place in shuffled order. | Reveal order |
 
-Give falling characters room to move with `--height` and `--text-anchor s`. This loop previews the middle frame of each effect on the same banner.
+Give falling characters room to move with `--height` and `--text-anchor s`.
+In `rain`, columns joined by a wide character fall together. A coloured space
+keeps its background and stays blank as it falls.
+
+This loop previews the middle frame of each effect on the same banner.
 
 ```sh
 ./gbolt animate --list-effects | while read -r effect; do

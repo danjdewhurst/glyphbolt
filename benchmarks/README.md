@@ -211,6 +211,14 @@ To check steady memory on Linux, vary `--frames` from 60 to 60,000 and
 /usr/bin/time -f '%M' ./gbolt animate Glyphbolt --width 9 --frames 60000 --fps 60 --seed 7 --effect slide --gradient '#00ccff,#ff3300' --colour rgb > /dev/null
 ```
 
+## Text effects v1
+
+Run two passes of `rain,pour` on the same [banner](banner.txt) with seed 7.
+Each effect has six frames on a 40×9 canvas with the text anchored at the
+bottom. This exercises track replacement, motion and output. Compare the
+complete [24-frame stream](effects.txt) on every launch. The first result
+is a standalone baseline.
+
 ## Animated image playback v1
 
 Render the first eight frames of the original [Flight APNG](../examples/flight.png)
