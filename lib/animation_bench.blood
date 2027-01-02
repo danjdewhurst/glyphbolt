@@ -56,6 +56,14 @@ pub fn bench_animation_formations(mut b: std.perf.Bencher) -> u64 {
     bench_effect_sequence(mut b, [.OrbittingVolley, .Rings, .Swarm], .Truecolour)
 }
 
+pub fn bench_animation_arrivals(mut b: std.perf.Bencher) -> u64 {
+    bench_effect_sequence(mut b, [.Overflow, .Slice, .Spray], .Truecolour)
+}
+
+pub fn bench_animation_atmosphere(mut b: std.perf.Bencher) -> u64 {
+    bench_effect_sequence(mut b, [.Burn, .Fireworks, .Smoke, .Thunderstorm], .Truecolour)
+}
+
 // Two glyphs can span a million cells. Include all the blank rows in
 // the encoded output and keep layout outside the timed loop.
 priv fn sparse_movie(effect: TextEffect) -> Animation fails { RenderError, AnimationError } {
@@ -84,6 +92,20 @@ pub fn bench_animation_sparse_matrix(mut b: std.perf.Bencher) -> u64 {
     while b.step() {
         let frame = movie.frame(32) ?? return 0
         total += frame.grid.to_text(.Truecolour).len().black_box()
+    }
+    total
+}
+
+// An extra sprite can extend the overlap map across the whole canvas
+// while only the lower right corner needs the projection.
+pub fn bench_animation_sparse_storm(mut b: std.perf.Bencher) -> u64 {
+    let grid = layout("Storm", width: MAX_WIDTH, height: 256, text_anchor: .SE) ?? return 0
+    let movie = grid.animate_effect(.Thunderstorm, 7, frames: MAX_ANIMATION_FRAMES) ?? return 0
+    let _ = movie.add(.{ at: .{ x: 0, y: 0 }, text: "!" }) ?? return 0
+    let total = 0u64
+    while b.step() {
+        let frame = movie.frame(500_000) ?? return 0
+        total += frame.grid.to_text(.Plain).len().black_box()
     }
     total
 }

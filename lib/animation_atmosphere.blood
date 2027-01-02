@@ -1,0 +1,76 @@
+namespace glyphbolt
+
+priv fn burn_ink(mut ink: FrameGlyph, field: Lighting, across: u64, y: u64, t: u64, original: u32) -> bool {
+    // A column shares an ignition delay, so tongues of flame climb
+    // from the base. On one line a fuse burns along the text instead.
+    let distance = if field.rise == 0 { light_distance(across, field.span) }
+                   else { light_distance(field.rise - y, field.rise) }
+    let spark = std.rand.splitmix_word(field.seed, across)
+    let start = 15 + distance * 47 / 100 + spark % 130
+    if t < start { return false }
+    let age = t - start
+    if age < 155 {
+        ink.accent = if age < 65 { '^' } else if spark & 1 == 0 { '*' } else { '+' }
+        ink.style.fg = blend_rgb(0xfff9af, 0xff7d19, age.to_i64(), 155)
+    } else if age < 240 {
+        if age < 195 { ink.accent = ':' }
+        ink.style.fg = blend_rgb(0xff7d19, 0xee324c, age.to_i64() - 155, 85)
+    } else if age < 380 {
+        ink.style.fg = blend_rgb(0xee324c, original, age.to_i64() - 240, 140)
+    }
+    true
+}
+
+priv fn fireworks(f: Flight, field: Lighting) -> GlyphPose {
+    // Pack up to twelve stars in each shell. Launch them together,
+    // fan them out around the burst, then let each ember fall home.
+    let first = f.id / 12 * 12
+    let count = std.num.min(f.count - first, 12)
+    let shell = std.rand.splitmix_word(field.seed, first)
+    let time = flight_stage(f.time, shell % 215, 760)
+    if time == TURN { return .{ at: f.home } }
+    let x = field.left + (shell >> 12) % (field.span + 1)
+    let ring = orbit_around(f, x, f.bottom / 5, std.num.clamp(field.span / 2, 9, 22), 8)
+    let centre = on_orbit(ring, 0, 0)
+    let colours = [0xffbd43u32, 0xff608e, 0xba95ff, 0x53ffee, 0x80aaff]
+    let tint = colours[(shell >> 32) % 5]
+    if time < 280_000 {
+        let from = if f.bottom == 0 { if shell & 1 == 0 { 0i64 } else { f.right.to_i64() } }
+                   else { bounce_cell(centre.x + ((shell >> 8) % 9).to_i64() - 4, f.right) }
+        // Draw the nose last so it stays visible as the trail catches up.
+        let lag = (first + count - 1 - f.id) % 3 * 60
+        let rise = flight_stage(time, lag, 280 - lag)
+        let at = glide(.{ x: from, y: f.bottom.to_i64() }, centre, slow_stop(rise))
+        return .{ at, accent: if time > 0 && lag == 0 { '^' } else { '.' }, tint, strength: TURN }
+    }
+    let angle = (f.id - first) * TURN / count + shell % TURN
+    let star = on_orbit(ring, angle, slow_stop(flight_stage(time, 280, 290)))
+    let fall = flight_stage(time, 595 + f.key % 95, 310)
+    let at = glide(star, f.home, fall * fall / TURN)
+    let hot = time < 390_000
+    let symbol = if hot { '*' } else if time < 540_000 { '+' } else if fall == 0 { '.' } else { 0u8 }
+    .{ at, accent: symbol, tint: if hot { 0xfffce1u32 } else { tint }, strength: TURN - fall }
+}
+
+priv fn smoke(f: Flight, field: Lighting) -> GlyphPose {
+    // A gust lifts the text into curling wisps. Nearby letters share
+    // a crosswind but thin out and settle at slightly different times.
+    let x = f.home.x.to_u64() - field.left
+    let east = field.seed & 1 == 0
+    let along = if east { x } else { field.span - x }
+    let time = flight_stage(f.time, light_distance(along, field.span) * 145 / 1000 + f.key % 50, 765)
+    if time == TURN { return .{ at: f.home } }
+    let plume = std.rand.splitmix_word(field.seed, x / 4)
+    let lift = slow_stop(flight_stage(time, 0, 660))
+    let settle = flight_stage(time, 560, 440)
+    let power = (lift * (TURN - settle * settle / TURN) / TURN).to_i64()
+    let curl = orbit_wave(plume % TURN + time + f.home.y.to_u64() * 60_000)
+    let drift = (4_000_000 + 3 * curl) * power / 1_000_000_000_000
+    let rise = std.num.min(f.home.y.to_u64(), 2 + (f.key >> 8) % 6)
+    let at = Point { x: bounce_cell(f.home.x + if east { drift } else { -drift }, f.right),
+                     y: f.home.y - (rise.to_i64() * power + 500_000) / 1_000_000 }
+    let symbol = if time < 80_000 || time > 805_000 { 0u8 }
+                 else if time < 310_000 { '~' } else if time < 530_000 { ':' } else { '.' }
+    let tint = if time < 310_000 { 0x8998b5u32 } else if time < 530_000 { 0xb4b6dfu32 } else { 0xdaecffu32 }
+    .{ at, accent: symbol, tint, strength: TURN - settle }
+}

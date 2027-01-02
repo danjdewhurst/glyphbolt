@@ -7,7 +7,7 @@ priv enum LightPattern {
     ColorShift, Highlight, Sweep, Waves,
     Beams, LaserEtch { count: u64 }, Spotlights, SynthGrid,
     BinaryPath, Decrypt, ErrorCorrect { count: u64 }, Matrix,
-    Print { count: u64 }, Unstable, VhsTape,
+    Print { count: u64 }, Unstable, VhsTape, Burn, Thunderstorm,
     Flight { kind: FlightKind, count: u64 },
 }
 
@@ -50,9 +50,9 @@ priv fn spectrum_at(phase: u64) -> Colour {
 // stays in the text bounds even when a tracking fault shifts the row.
 priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, movie: Animation) -> bool {
     let opts: view AnimationOptions = movie.options
-    // Beams and grid lines can hit either column of a wide glyph. The
+    // Projected strokes can hit either column of a wide glyph. The
     // laser passes behind already etched letters and stops at the tip.
-    if sample.projection is .Beams { .. } | .Grid { .. } {
+    if sample.projection is .Beams { .. } | .Grid { .. } | .Storm(_) {
         let hit = light_stroke(sample, ink.x, ink.y)
         if hit.is_none() && ink.width == 2 { hit = light_stroke(sample, ink.x + 1, ink.y) }
         if hit is .Some(stroke) {
@@ -153,6 +153,8 @@ priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, mov
             let glow = if pulse & 1 == 0 { 0xb886ffu32 } else { 0x43dfedu32 }
             ink.style.fg = blend_rgb(0xffebff, glow, std.num.min(t - start, 200).to_i64(), 200)
         },
+        .Burn => return burn_ink(mut ink, field, across, y, t, original),
+        .Thunderstorm => return storm_ink(mut ink, sample, original),
         .BinaryPath | .Matrix => return trace_code(mut ink, sample, original),
         .Decrypt => return decode_letter(mut ink, field.seed, t, original),
         .ErrorCorrect(count) => {

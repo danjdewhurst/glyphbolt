@@ -100,7 +100,8 @@ test "animation swarm blinks in flight then breaks formation one letter at a tim
 
 test "animation flights preserve painted spaces and whole wide glyphs and skip blank input" {
     let empty = layout("   \n", width: 4, height: 3)?
-    for effect in [TextEffect.BlackHole, .BouncyBalls, .Bubbles, .Crumble, .OrbittingVolley, .Rings, .Swarm] {
+    for effect in [TextEffect.BlackHole, .BouncyBalls, .Bubbles, .Crumble, .OrbittingVolley, .Rings, .Swarm,
+                   .Overflow, .Slice, .Spray, .Fireworks, .Smoke] {
         let blank = empty.animate_effect(effect, 0, frames: MAX_ANIMATION_FRAMES)?
         assert blank.len() == 0 && blank.frame(500_000)?.grid.to_text(.Plain) == "\n\n\n"
         for text in ["界", "\u{3000}", "\u{2007}"] {
@@ -110,6 +111,10 @@ test "animation flights preserve painted spaces and whole wide glyphs and skip b
                 let pos = movie.position(0, i)?
                 let grid = movie.frame(i)?.grid
                 let width = std.text.grapheme_width(text)
+                if pos.y < 0 {
+                    assert effect == .Slice && grid.to_text(.Plain) == "\n\n\n\n"
+                    continue
+                }
                 for dx in 0..width {
                     let .Some(cell) = grid.cell(pos.x.to_u64() + dx, pos.y.to_u64()) else { assert false; return }
                     assert cell.text == text && cell.width == width && cell.style.bg == .Indexed(5)

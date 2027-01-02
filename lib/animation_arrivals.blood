@@ -1,0 +1,67 @@
+namespace glyphbolt
+
+priv fn overflow(f: Flight, field: Lighting, columns: u64) -> GlyphPose {
+    // Feed rows from below, wrapping each row back to the bottom as
+    // it leaves the top. A one-row canvas scrolls from right to left.
+    let line = f.bottom == 0
+    let length = if line { columns } else { f.bottom + 1 }
+    let first = if line { field.left } else { field.top }
+    let row = (if line { f.home.x } else { f.home.y }).to_u64() - first
+    let laps = 2 + (field.seed & 1)
+    let finish = laps * length + length - 1 - first
+    let steps = (flight_stage(f.time, 0, 905) * finish + 500_000) / TURN
+    let entry = length - 1 + row
+    let slot = if steps <= entry { entry - steps } else { (entry + laps * length - steps) % length }
+    let at = f.home
+    if line { at.x = slot.to_i64() } else { at.y = slot.to_i64() }
+    let colours = [0x4791ffu32, 0x42f6e1, 0xb793ff]
+    let symbol = if length == 1 && f.time < 660_000 { '^' } else { 0u8 }
+    .{ at, accent: symbol, tint: colours[(row + steps / length) % 3], strength: TURN - flight_stage(f.time, 730, 220) }
+}
+
+priv fn slice_text(f: Flight, field: Lighting, columns: u64) -> GlyphPose {
+    // Cut across the ink on a diagonal. Slide each half in from its
+    // own edge, with the two lips of the cut catching the light.
+    let vertical = field.span == 0
+    let span = if vertical { field.rise } else { field.span }
+    let first = if vertical { field.top } else { field.left }
+    let length = if vertical { f.bottom + 1 } else { columns }
+    let pos = (if vertical { f.home.y } else { f.home.x }).to_u64() - first
+    let row = light_distance(f.home.y.to_u64() - field.top, field.rise)
+    let flipped = field.seed & 1 == 1
+    let along = if vertical { 500u64 } else if flipped { row } else { 1000 - row }
+    let seam = span * (250 + along / 2) / 1000
+    let low = pos <= seam
+    let edge = first + seam + 1
+    let reach = if low { edge } else { length - edge }
+    let delay = along * 135 / 1000 + if low == flipped { 0 } else { 110 }
+    let phase = flight_stage(f.time, delay, 700)
+    let distance = ((TURN - slow_stop(phase)) * reach + 500_000) / TURN
+    let offset = if low { -distance.to_i64() } else { distance.to_i64() }
+    let at = f.home
+    if vertical { at.y += offset } else { at.x += offset }
+    let blade = (pos == seam || pos == seam + 1) && phase < 835_000
+    let symbol = if blade { if flipped { '\\' } else { '/' } } else { 0u8 }
+    let tint = if blade { 0xfffce6u32 } else if low { 0x55deffu32 } else { 0xff5f96u32 }
+    .{ at, accent: symbol, tint, strength: TURN - phase }
+}
+
+priv fn spray(f: Flight, field: Lighting) -> GlyphPose {
+    // A single nozzle shoots a fan of droplets. Each droplet follows
+    // a quadratic path through a different part of the canvas.
+    let travel = flight_stage(f.time, f.key % 455, 490)
+    if travel == TURN { return .{ at: f.home } }
+    let side = if f.bottom == 0 { field.seed % 2 } else { field.seed % 4 }
+    let jet = std.rand.splitmix_word(field.seed, 0) % TURN
+    let start = Point {
+        x: (if side == 0 { 0u64 } else if side == 1 { f.right } else { jet * f.right / TURN }).to_i64(),
+        y: (if side == 2 { 0u64 } else if side == 3 { f.bottom } else { jet * f.bottom / TURN }).to_i64(),
+    }
+    let control = Point { x: ((f.key >> 10) % (f.right + 1)).to_i64(),
+                          y: ((f.key >> 32) % (f.bottom + 1)).to_i64() }
+    let arc = Waypoint { frame: TURN, to: f.home, curve: .Quadratic(control) }
+    let at = curve_point(start, arc, eased(travel, arc.frame, arc.ease, arc.curve))
+    let symbol = if travel == 0 { '*' } else if travel < 340_000 { '.' } else { 0u8 }
+    let colours = [0x6fffdcu32, 0x66c4ff, 0xe986ff]
+    .{ at, accent: symbol, tint: colours[(f.key >> 48) % 3], strength: TURN - travel * travel / TURN }
+}

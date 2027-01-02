@@ -1,0 +1,41 @@
+namespace glyphbolt
+
+test "animation overflow rolls rows through both edges before the ordered stop" {
+    let src = layout("AB\nCD", width: 4, height: 4, text_anchor: .S)?
+    let movie = src.animate_effect(.Overflow, 7, frames: 31)?
+    assert movie.frame(1)?.grid.to_text(.Plain) == "\n\n\n AB\n"
+    assert movie.frame(6)?.grid.to_text(.Plain) == " AB\n CD\n\n\n"
+    assert movie.frame(25)?.grid.to_text(.Plain) == " CD\n\n\n AB\n"
+    assert movie.frame(29)?.grid.to_text(.Truecolour) == src.to_text(.Truecolour)
+    // A scrolling line can straddle the edge. Hide the whole wide cell.
+    let line = layout("界", width: 3)?.animate_effect(.Overflow, 7, frames: 31)?
+    assert line.frame(10)?.grid.to_text(.Plain) == " 界\n"
+    assert line.position(0, 15)?.x == 2
+    assert line.frame(15)?.grid.to_text(.Plain) == "\n"
+    assert line.frame(20)?.grid.to_text(.Plain) == "界\n"
+}
+
+test "animation slice brings two halves in from opposite sides of the cut" {
+    let src = layout("ABCDEF", width: 8, height: 3, text_anchor: .Centre)?
+    let movie = src.animate_effect(.Slice, 7, frames: 31)?
+    assert movie.position(0, 1)?.x < 0 && movie.position(5, 1)?.x >= 8
+    assert movie.frame(15)?.grid.to_text(.Plain) == "\nAB\\  \\EF\n\n"
+    assert movie.position(0, 15)?.x == 0 && movie.position(5, 15)?.x == 7
+    assert movie.frame(29)?.grid.to_text(.Truecolour) == src.to_text(.Truecolour)
+    let column = layout("X", width: 1, height: 5, text_anchor: .S)?.animate_effect(.Slice, 7, frames: 31)?
+    assert column.position(0, 6)?.y == 1
+    assert column.position(0, 20)?.y == 4
+}
+
+test "animation spray fans droplets out of a single nozzle before they turn into letters" {
+    let src = layout("ABCDEF", width: 8, height: 3, text_anchor: .Centre)?
+    let movie = src.animate_effect(.Spray, 7, frames: 31)?
+    for i in 0..movie.len() {
+        assert movie.position(i, 1)? == Point { x: 2, y: 2 }
+    }
+    assert movie.frame(10)?.grid.to_text(.Plain) == "\n  C\n  *D\n"
+    assert movie.frame(15)?.grid.to_text(.Plain) == "\n ABCD\n  .\n"
+    let other = src.animate_effect(.Spray, 42, frames: 31)?
+    assert other.position(0, 1)?.y == 0
+    assert movie.frame(29)?.grid.to_text(.Truecolour) == src.to_text(.Truecolour)
+}
