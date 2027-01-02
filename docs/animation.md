@@ -33,7 +33,7 @@ Run `./gbolt animate --list-effects` on its own for one name per line on stdout.
 | `synthgrid` | Draw a neon grid, light up tiles and retract the grid. | Tile colours and timing |
 | `binarypath` | Send strings of warm binary digits back and forth over the rows. Reveal letters behind each string. | Starting edge, bits and timing |
 | `decrypt` | Change violet punctuation to blue hex digits, then restore letters one by one. | Symbols and reveal order |
-| `errorcorrect` | Mark one error per group of three glyphs. Change each red `?` to `!`, then a green `+` and the original letter. | Error positions |
+| `errorcorrect` | Tint one glyph red in each group of three. On single-column letters, change `?` to `!`, then a green `+` and the original letter. | Error positions |
 | `matrix` | Drop green trails of hex digits down the columns and leave the text behind. | Symbols, timing and trail lengths |
 | `print` | Type each line at a warm amber cursor. Feed the paper up for the next line. | Typing speed |
 | `unstable` | Shake the letters, scatter them in a flash of orange and pull them back into place. | Vibration, directions and sparks |
@@ -71,6 +71,8 @@ has its own path. Give `matrix` room to fall above the letters. Both can
 draw through gaps. The code effects use printable ASCII marks and keep
 two-column glyphs and painted spaces intact. They are visual treatments
 only. `decrypt` and `errorcorrect` leave the input data unchanged.
+If `errorcorrect` selects a wide glyph, the colour changes but the glyph
+stays intact. A selected space has no visible error mark.
 
 ```sh
 ./gbolt animate --input benchmarks/banner.txt --width 40 --height 10 --text-anchor s \

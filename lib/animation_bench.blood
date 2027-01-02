@@ -50,17 +50,32 @@ pub fn bench_animation_signal(mut b: std.perf.Bencher) -> u64 {
 
 // Two glyphs can span a million cells. Include all the blank rows in
 // the encoded output and keep layout outside the timed loop.
-pub fn bench_animation_sparse(mut b: std.perf.Bencher) -> u64 {
+priv fn sparse_movie(effect: TextEffect) -> Animation fails { RenderError, AnimationError } {
     let rows = std.text.repeat("\n", 255)
     let space = std.text.repeat(" ", MAX_WIDTH - 1)
-    let grid = layout("X${rows}${space}Y", width: MAX_WIDTH) ?? return 0
-    let movie = grid.animate_effect(.Slide, 7, frames: 64) ?? return 0
+    let grid = layout("X${rows}${space}Y", width: MAX_WIDTH)?
+    grid.animate_effect(effect, 7, frames: 64)?
+}
+
+pub fn bench_animation_sparse(mut b: std.perf.Bencher) -> u64 {
+    let movie = sparse_movie(.Slide) ?? return 0
     let total = 0u64
     while b.step() {
         for i in 0..movie.frame_count() {
             let frame = movie.frame(i) ?? return 0
             total += frame.grid.to_text(.Plain).len().black_box()
         }
+    }
+    total
+}
+
+// A projected frame also has to fill gaps between the two glyphs.
+pub fn bench_animation_sparse_matrix(mut b: std.perf.Bencher) -> u64 {
+    let movie = sparse_movie(.Matrix) ?? return 0
+    let total = 0u64
+    while b.step() {
+        let frame = movie.frame(32) ?? return 0
+        total += frame.grid.to_text(.Truecolour).len().black_box()
     }
     total
 }

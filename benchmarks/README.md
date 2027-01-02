@@ -289,9 +289,11 @@ each for expand, middleout, scattered, rain, pour and randomsequence. It
 reuses one centred 80×24 canvas with seed 7. The 60-frame case reuses a prepared
 80×24 animation. It samples curved paths, fades a gradient and encodes
 each frame in RGB. The sparse case encodes 64 plain slide frames with
-two letters at opposite corners of a 4,096×256 canvas. This measures
-the cost of empty space. All cases exclude terminal I/O and real-time
-pacing.
+two letters at opposite corners of a 4,096×256 canvas. The sparse matrix
+case uses the same layout and encodes frame 32 in RGB, including the
+falling trails in otherwise empty columns. Run both with
+`blood bench -k bench_animation_sparse --samples 31`. All cases exclude
+terminal I/O and real-time pacing.
 
 To check steady memory on Linux, vary `--frames` from 60 to 60,000 and
 1,000,000. Compare peak RSS in KiB for the same release build.

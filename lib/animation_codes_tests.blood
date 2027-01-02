@@ -49,3 +49,36 @@ test "animation matrix streams letters through headroom and leaves them on the b
     let _ = movie.add(.{ at: .{ x: 0, y: 1 }, text: "!" })?
     assert movie.frame(3)?.grid.to_text(.Plain) == "B\n!\n7\n\n\n"
 }
+
+test "animation digit trails occupy the sampled gaps after overlaps" {
+    // Extend the overlap map on every side, including its stride.
+    for projection in [Projection.Bits(0), .Bits(1), .Matrix(7)] {
+        for progress in [0u64, 1, 361_234, 697_890, 914_000] {
+            let sample = LightFrame { projection, left: 3, right: 14, top: 4, bottom: 12, progress }
+            let cells = [0u32; 168]
+            // A wide sprite and its continuation cover two cells.
+            cells[65] = 3
+            cells[66] = 1
+            mark_codes(mut cells, 14, 2, 2, sample)
+            for i in 0u64..168 {
+                let moving = light_stroke(sample, i % 14 + 2, i / 14 + 2).is_some()
+                if i == 65 { assert cells[i] == 3 }
+                else if i == 66 { assert cells[i] == 1 }
+                else { assert cells[i] == if moving { 2 } else { 0 } }
+            }
+        }
+    }
+}
+
+test "animation errorcorrect tints wide glyphs and keeps painted spaces" {
+    for text in ["界BC", "\x1b[42m \x1b[0mBC"] {
+        let source = layout(text, width: 5, preserve_colour: true)?
+        let movie = source.animate_effect(.ErrorCorrect, 7, frames: 31)?
+        let grid = movie.frame(3)?.grid
+        let .Some(cell) = grid.cell(0, 0) else { assert false; return }
+        let .Some(first) = source.cell(0, 0) else { assert false; return }
+        assert cell.style.fg == .Rgb { r: 255, g: 72, b: 92 }
+        assert cell.text == first.text && cell.style.bg == first.style.bg
+        assert grid.to_text(.Plain) == source.to_text(.Plain)
+    }
+}

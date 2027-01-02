@@ -9,40 +9,85 @@ priv enum CodeCell {
     Settled { age: u64 },
 }
 
-priv fn code_cell(sample: LightFrame, col: u64, line: u64) -> CodeCell {
-    let x = col - sample.left
-    let y = line - sample.top
+// One clock per stream. Matrix uses one stream per column and
+// binarypath uses one per group of three rows.
+@derive(Copy)
+priv struct CodeRun {
+    word: u64
+    elapsed: u64
+    duration: u64
+    length: u64
+    tail: u64
+    head: u64
+}
+
+priv fn code_run(sample: LightFrame, lane: u64) -> Option<CodeRun> {
     let height = sample.bottom - sample.top
-    let (word, delay, duration, length, tail, at) = match sample.projection {
+    let (word, delay, duration, length, tail) = match sample.projection {
         .Bits(seed) => {
             // Fold a single run of bits back and forth over three rows.
             // Start the next run independently, even on a very tall canvas.
             let width = sample.right - sample.left
-            let group = y / 3
-            let bits = std.rand.splitmix_word(seed, group)
-            let start = if group == 0 { 0u64 } else { bits % 100_001 }
-            let cells = width * std.num.min(3, height - group * 3)
-            let offset = if (seed & 1) == y % 2 { x } else { width - 1 - x }
-            (bits, start, 810_000u64, cells, std.num.clamp((cells + 3) / 4, 2, 20), y % 3 * width + offset)
+            let bits = std.rand.splitmix_word(seed, lane)
+            let start = if lane == 0 { 0u64 } else { bits % 100_001 }
+            let cells = width * std.num.min(3, height - lane * 3)
+            (bits, start, 810_000u64, cells, std.num.clamp((cells + 3) / 4, 2, 20))
         },
         .Matrix(seed) => {
             // Separate clocks let a short green trail chase a bright head
             // down each column, including the empty rows above the letters.
-            let key = std.rand.splitmix_word(seed, x)
-            let start = if x == 0 { 0u64 } else { key % 330_001 }
+            let key = std.rand.splitmix_word(seed, lane)
+            let start = if lane == 0 { 0u64 } else { key % 330_001 }
             let travel = 430_000 + (key >> 24) % 150_001
             let trail = std.num.clamp(height / 3 + 2 + (key >> 48) % 3, 3, 16)
-            (key, start, travel, height, trail, y)
+            (key, start, travel, height, trail)
         },
-        _ => return .Waiting,
+        _ => return .None,
     }
-    if sample.progress < delay { return .Waiting }
+    if sample.progress < delay { return .None }
     let elapsed = sample.progress - delay
     let head = elapsed * (length + tail) / duration
+    .Some(.{ word, elapsed, duration, length, tail, head })
+}
+
+// Rows alternating direction make this mapping its own inverse.
+priv fn code_column(sample: LightFrame, x: u64, y: u64) -> u64 {
+    if sample.projection is .Bits(seed) && (seed & 1) != y % 2 { return sample.right - sample.left - 1 - x }
+    x
+}
+
+// Mark only the moving digits in the overlap map. The map can
+// extend beyond the streams when the caller adds more sprites.
+priv fn mark_codes(mut slots: [u32], stride: u64, left: u64, top: u64, sample: LightFrame) {
+    let falling = sample.projection is .Matrix(_)
+    let width = sample.right - sample.left
+    let count = if falling { width } else { (sample.bottom - sample.top + 2) / 3 }
+    for lane in 0..count {
+        let .Some(run) = code_run(sample, lane) else { continue }
+        let start = run.head + 1 - std.num.min(run.head + 1, run.tail)
+        let end = std.num.min(run.head + 1, run.length)
+        if start >= end { continue }
+        for at in start..end {
+            let y = if falling { at } else { lane * 3 + at / width }
+            let x = if falling { lane } else { code_column(sample, at % width, y) }
+            let i = (y + sample.top - top) * stride + (x + sample.left - left)
+            if slots[i] == 0 { slots[i] = 2 }
+        }
+    }
+}
+
+priv fn code_cell(sample: LightFrame, col: u64, line: u64) -> CodeCell {
+    let x = col - sample.left
+    let y = line - sample.top
+    let falling = sample.projection is .Matrix(_)
+    let .Some(run) = code_run(sample, if falling { x } else { y / 3 }) else { return .Waiting }
+    let at = if falling { y } else { y % 3 * (sample.right - sample.left) + code_column(sample, x, y) }
+    let head = run.head
     if head < at { return .Waiting }
     let distance = head - at
-    if distance >= tail { return .Settled(elapsed - (at + tail) * duration / (length + tail)) }
-    let falling = sample.projection is .Matrix(_)
+    let tail = run.tail
+    if distance >= tail { return .Settled(run.elapsed - (at + tail) * run.duration / (run.length + tail)) }
+    let word = run.word
     let symbol = if falling {
         let digit = std.rand.splitmix_word(word, y * 32 + sample.progress / 40_000)
         "0123456789ABCDEF".byte(digit % 16)
