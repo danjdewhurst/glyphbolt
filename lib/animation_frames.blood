@@ -156,7 +156,7 @@ priv fn animation_grid(movie: Animation, frame: u64) -> Grid {
         return move grid
     }
     let stride = right - left
-    let codes = lights.projection is .Bits(_) | .Matrix(_)
+    let codes = lights.projection is .Bits { .. } | .Matrix { .. }
     let empty = if codes || lights.projection is .None { 0u32 } else { 2u32 }
     let slots = Vec.filled<u32>(stride * (bottom - top), empty)
     let masked = false

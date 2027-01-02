@@ -11,13 +11,13 @@ priv fn circuit(f: Flight, field: Lighting) -> Orbit {
 priv fn orbitting_volley(f: Flight, field: Lighting) -> GlyphPose {
     // Each launcher releases one letter per volley. Freeze its position
     // at the instant of release so the letters fly in straight lines.
-    let port = f.id % 4
-    let last = (f.count - 1) / 4
-    let fire = if last == 0 { 380u64 } else { 130 + (f.id / 4) * 540 / last }
+    let port = f.id % field.setting
+    let last = (f.count - 1) / field.setting
+    let fire = if last == 0 { 380u64 } else { 130 + (f.id / field.setting) * 540 / last }
     let travel = flight_stage(f.time, fire, 285)
     if travel == TURN { return .{ at: f.home } }
     let spin = std.num.min(f.time, fire * 1000) * 3 / 2
-    let angle = std.rand.splitmix_word(field.seed, 0) % TURN + port * 250_000 +
+    let angle = std.rand.splitmix_word(field.seed, 0) % TURN + port * TURN / field.setting +
                 if field.seed & 1 == 0 { spin } else { 2 * TURN - spin }
     let launch = on_orbit(circuit(f, field), angle)
     let at = glide(launch, f.home, slow_stop(travel))
@@ -30,7 +30,7 @@ priv fn orbitting_volley(f: Flight, field: Lighting) -> GlyphPose {
 priv fn rings(f: Flight, field: Lighting) -> GlyphPose {
     // Distribute whole letters evenly around up to three ellipses.
     // Adjacent rings counter-rotate. The inner ring returns home first.
-    let layers = std.num.min(3, 1 + (f.count - 1) / 8)
+    let layers = std.num.min(field.setting, 1 + (f.count - 1) / 8)
     let layer = f.id % layers
     let slot = f.id / layers
     let size = (f.count - 1 - layer) / layers + 1
@@ -59,7 +59,7 @@ priv fn swarm(f: Flight, field: Lighting) -> GlyphPose {
     if settle == TURN { return .{ at: f.home } }
     let time = std.num.min(f.time, leave * 1000)
     let phase = std.rand.splitmix_word(field.seed, group) % TURN + 2 * time + (12 - lag) * 9_000
-    let wing = f.key % TURN + 6 * time
+    let wing = f.key % TURN + field.setting * time
     let path = circuit(f, field)
     let x = orbit_coordinate(path.left, path.dx, orbit_wave(phase))
     let y = orbit_coordinate(path.top, path.dy, orbit_wave(2 * phase))

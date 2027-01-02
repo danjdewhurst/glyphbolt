@@ -7,6 +7,7 @@ from pathlib import Path
 import pty
 import re
 import select
+import shlex
 import signal
 import struct
 import subprocess
@@ -104,6 +105,81 @@ class AnimationTests(unittest.TestCase):
                          b"slide\nscattered\nsweep\nspotlights\nsynthgrid\nswarm\nslice\nspray\nsmoke\nrain,pour\npour,rain\n"
                          b"pour,randomsequence\nmatrix,decrypt\nmatrix,vhstape\nmatrix,bouncyballs\n"
                          b"rings,orbittingvolley\nspray,overflow\nfireworks,thunderstorm\n--picker\n")
+
+    def test_all_named_effects_advertise_and_apply_their_generated_flag(self):
+        closed = dict(data=None, preexec_fn=lambda: os.close(0))
+        common = self.both("--help", **closed)
+        self.assertIn(b"animate --effect waves --help", common)
+        for name in EFFECTS:
+            with self.subTest(name=name):
+                help_text = self.both("--effect", name, "--help", **closed)
+                self.assertTrue(help_text.endswith(common))
+                header = help_text[:-len(common)].decode()
+                self.assertTrue(header.startswith(f"Built-in effect {name}\n"))
+                flag, low, high, default = re.findall(
+                    r"^  (--fx-[a-z-]+) N  (\d+)\.\.(\d+) \(default (\d+)\)$", header, re.M,
+                )[0]
+                self.assertLessEqual(int(low), int(default))
+                self.assertLessEqual(int(default), int(high))
+                example = shlex.split(header.split("\n\n")[1].replace("\\\n", ""))
+                self.assertEqual(example[:2], ["gbolt", "animate"])
+                self.assertEqual(example[-2], flag)
+                args = (*example[2:-2], "--colour", "rgb")
+                normal = self.both(*args)
+                self.assertEqual(self.both(flag, default, *args), normal)
+                self.assertNotEqual(self.both(*example[2:], "--colour", "rgb"), normal)
+                self.error("invalid_arguments", "--effect", name, flag, str(int(high) + 1), "--help")
+
+    def test_settings_require_a_single_explicit_selection_and_reject_untrusted_input(self):
+        for flags in ((), ("--effect", "random"), ("--effect", "waves,slide"),
+                      ("--effect", "waves,waves"), ("--effect", "waves", "--picker"),
+                      ("--effect", "slide"), ("--effect", "waves", "--fx-cycles", "3"),
+                      ("--effect", "waves", "--fx-stagger", "1"), ("--list-effects",),
+                      ("--plugin", "missing", "--effect", "waves")):
+            self.error("invalid_arguments", "--fx-cycles", "4", *flags)
+        for value in ("0", "13", "-1", "1.5", "000001", "1e0", "#012345", "\x1b[2J"):
+            self.error("invalid_arguments", "--effect", "waves", "--fx-cycles", value)
+        self.error("invalid_arguments", "--effect", "waves", "--fx-\x1b[2J", "1")
+        self.assertEqual(self.both("--frames", "1", "--", "--fx-cycles"), b"--fx-cycles\n")
+        # A local plugin owns its own namespace, even for an identical option name.
+        with tempfile.TemporaryDirectory() as folder:
+            plugin = Path(folder) / "demo.effect"
+            plugin.write_text("effect demo\nnumber cycles 1 0 2\noffset $cycles 0\n")
+            help_text = self.both("--plugin", plugin, "--help")
+            self.assertIn(b"--fx-cycles N  0..2 (default 1)", help_text)
+            self.assertEqual(self.both("--fx-cycles", "0", "--plugin", plugin, "AB", "--frames", "2"),
+                             b"\nAB\n")
+            self.error("invalid_plugin", "--plugin", plugin, "--fx-cycles", "4")
+
+    def test_configured_loops_snapshots_and_recording_preserve_the_selected_motion(self):
+        args = ("A界é\nBCD", "--effect", "waves", "--fx-cycles", "5", "--seed", "7",
+                "--frames", "25", "--loops", "2", "--colour", "rgb", "--bg", "blue",
+                "--width", "12", "--height", "5", "--text-anchor", "s")
+        frames = self.both(*args).splitlines(keepends=True)
+        self.assertEqual(len(frames), 250)
+        self.assertEqual(frames[:125], frames[125:])
+        direct = self.both(*args, "--snapshot", "36")
+        self.assertEqual(direct, b"".join(frames[55:60]))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "waves.gbr"
+            saved = invoke("./gbolt", *args, "--record", path)
+            self.assertEqual((saved.returncode, saved.stdout, saved.stderr), (0, b"", b""))
+            replay = subprocess.check_output(["./glyphbolt", "replay", path, "--colour", "rgb"], timeout=3)
+            self.assertEqual(replay, b"".join(frames))
+            old = path.read_bytes()
+            self.error("invalid_arguments", "--effect", "waves", "--fx-cycles", "13",
+                       "--record", path, "--overwrite", "X")
+            self.assertEqual(path.read_bytes(), old)
+
+    def test_configured_light_changes_the_exported_movie(self):
+        args = ("Glyphbolt", "--effect", "highlight", "--width", "9", "--height", "3",
+                "--frames", "11", "--seed", "7", "--format")
+        for fmt, header in (("gif", b"GIF89a"), ("webp", b"RIFF")):
+            default = self.both(*args, fmt)
+            self.assertEqual(self.both(*args, fmt, "--fx-width", "6"), default)
+            wide = self.both(*args, fmt, "--fx-width", "30")
+            self.assertTrue(wide.startswith(header))
+            self.assertNotEqual(wide, default)
 
     def test_effects_replay_unicode_gradient_frames_without_a_terminal(self):
         text = "A界é!\nB\tC\nGlyphbolt"
@@ -467,6 +543,7 @@ class AnimationTests(unittest.TestCase):
             ("./glyphbolt", ("--continuous",)),
             ("./gbolt", ("--continuous",)),
             ("./gbolt", ("--effect", "random", "--include", "pour", "--exclude", "pour")),
+            ("./glyphbolt", ("--effect", "waves", "--fx-cycles", "999")),
         ):
             with subprocess.Popen(
                 [name, "animate", *args, "--json-errors"],
@@ -619,6 +696,16 @@ class TerminalAnimationTests(PlaybackTerminal, unittest.TestCase):
         self.assertEqual((status, err), (0, b""))
         self.assertEqual(out, ENTER + b"\x1b[H" + HIDE + b"\r" +
                          b"\r\x1b[2A".join(frames) + RESTORE + LEAVE)
+
+    def test_configured_effects_reject_errors_before_entering_the_alternate_screen(self):
+        args = ("ABCDEF", "--effect", "errorcorrect", "--alternate-screen", "--frames", "21",
+                "--fps", "500", "--no-colour", "--fx-group")
+        status, out, err = self.terminal("./gbolt", *args, "0")
+        self.assertEqual((status, out, json.loads(err)["code"]), (2, b"", "invalid_arguments"))
+        status, out, err = self.terminal("./gbolt", *args, "1")
+        self.assertEqual((status, err), (0, b""))
+        self.assertIn(b"??????", out)
+        self.assertTrue(out.endswith(b"ABCDEF\x1b[?25h" + LEAVE))
 
     def test_one_screen_and_one_cursor_for_the_entire_sequence(self):
         status, out, err = self.terminal("./gbolt", "--effect", "slide,pour", "--height", "3", "--frames", "3",

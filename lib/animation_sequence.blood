@@ -8,6 +8,8 @@ pub struct TextSequence {
     priv seed: u64
     priv frames: u64
     priv active: Option<TextEffect> = .None
+    // Only a sequence with one explicitly configured effect sets this.
+    priv setting: Option<u64> = .None
 }
 
 /// Frames per effect and total passes must give 1..MAX_ANIMATION_FRAMES.
@@ -46,7 +48,7 @@ pub fn TextSequence.frame(mut seq: TextSequence, index: u64) -> AnimationFrame f
     let effect = if count <= 2 { TextEffect.Wipe } else { seq.effects[index / count % seq.effects.len()] }
     if seq.active != .Some(effect) {
         seq.active = .None
-        set_text_effect(mut seq.movie, effect, seq.seed)?
+        set_text_effect(mut seq.movie, effect, seq.seed, seq.setting)?
         seq.active = .Some(effect)
     }
     animation_frame(seq.movie, local, index - local)

@@ -10,6 +10,7 @@ priv struct Playback {
     plugin_file: str = ""
     overrides: Vec<glyphbolt.EffectOverride> = []
     plugin: Option<glyphbolt.EffectPlugin> = .None
+    configured: Option<glyphbolt.ConfiguredEffect> = .None
     random: bool = false
     include: Vec<glyphbolt.TextEffect> = []
     exclude: Vec<glyphbolt.TextEffect> = []
@@ -99,7 +100,7 @@ priv fn set_animation_value(mut play: Playback, key: str, value: str) fails { Us
                 _ => fail Usage { message: "Use horizontal, vertical, diagonal or reverse-diagonal for --gradient-direction." },
             }
         },
-        _ if key == "--plugin" || key.starts_with(SETTING_PREFIX) => plugin_option(mut play, key, value)?,
+        _ if key == "--plugin" || key.starts_with(SETTING_PREFIX) => effect_option(mut play, key, value)?,
         _ => fail Usage { message: "Unknown animation option. See glyphbolt animate --help." },
     }
 }
@@ -174,9 +175,12 @@ One frame shows the finished text. Use --output with --snapshot or --format gif 
   --plugin FILE      Read one local declarative effect (regular file, no
                      final symlink, up to 8192 bytes). Omit --effect,
                      --picker, --list-effects, --include and --exclude.
-  --fx-NAME VALUE    Set a declared number or quoted #RRGGBB colour.
-                     Run animate --plugin FILE --help for names, bounds
-                     and defaults. No plugins are loaded automatically.
+  --fx-NAME VALUE    Tune one explicit --effect NAME or --plugin FILE.
+                     Add --help for flags, bounds and defaults.
+                     A built-in takes one integer of 1..5 decimal digits.
+                     Plugins can also declare quoted #RRGGBB colours.
+                     Omit these flags with --picker, random or a list.
+                     No plugins are loaded automatically.
                      With --json-errors, invalid_plugin includes line
                      (1-based, or 0 if no source line applies).
   --picker           Browse effects on an ANSI terminal (stdin and stdout,

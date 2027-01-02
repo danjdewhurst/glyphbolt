@@ -320,7 +320,7 @@ Glyphbolt supports layout and input colours for static text, banners and [text a
 | Edit text and step through frames interactively | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Generate shell completions | ✓ | ✓ | ✓ | ✗ | ✗ |
 | Load custom effect plugins | ✓ | ✓ | ✗ | ✗ | ✗ |
-| Configure effects through generated CLI flags | ◐ | ✓ | ✗ | ✗ | ✗ |
+| Configure effects through generated CLI flags | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Iterate rendered frames from a library | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Animate characters along waypoints and curves | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Set movement easing | ✓ | ✓ | ✗ | ✗ | ✗ |
@@ -339,7 +339,7 @@ Glyphbolt saves [GBR1 recordings](docs/recordings.md) of rendered text effects, 
 
 Glyphbolt’s [interactive picker](docs/animation.md#interactive-picker) browses the catalogue, previews playback and steps through individual frames. It needs ANSI terminal input and output. The editor accepts one plain UTF-8 line up to 1024 bytes. Use `--effect` and `--snapshot` for scripts.
 
-Glyphbolt loads one [declarative effect plugin](docs/animation.md#local-effect-plugins) from an explicit local file. It generates `--fx-NAME` flags only for the plugin’s numeric and RGB settings. Run `animate --plugin examples/arc.effect --help` to inspect defaults and bounds. Built-in effects share fixed options.
+Glyphbolt generates [one numeric flag per built-in effect](docs/animation.md#built-in-effect-settings) and numeric or RGB flags for a [declarative plugin](docs/animation.md#local-effect-plugins) loaded from an explicit local file. Run `animate --effect waves --help` or `animate --plugin examples/arc.effect --help` to see names, defaults and bounds. Built-in flags require one explicit name. The picker, random selection and lists use defaults.
 
 Drip renders inline only for a single snapshot. Its banner text is fixed. Bloodflame seeds its simulation internally.
 

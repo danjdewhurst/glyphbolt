@@ -69,9 +69,11 @@ priv fn reveal(mut movie: Animation, id: u64, start: u64, fade: u64) fails { Ani
 
 // Allow at least one intermediate position on short timelines. A lone
 // glyph can use the whole run because there is no stagger to fit in.
-priv fn fall_frames(movie: Animation) -> u64 {
+priv fn fall_frames(movie: Animation, percent: u64) -> u64 {
     let last = movie.frame_count() - 1
-    if movie.len() == 1 { last } else { std.num.min(last, std.num.max(last / 3, 2)) }
+    if percent == 0 && movie.len() == 1 { return last }
+    let flight = if percent == 0 { last / 3 } else { last * percent / 100 }
+    std.num.min(last, std.num.max(flight, 2))
 }
 
 // A space with an attached combining mark can still have visible ink.
@@ -109,8 +111,10 @@ pub fn Grid.animate_effect(grid: Grid, effect: TextEffect, seed: u64, opts: Anim
 
 // All effects replace the whole track of each sprite. Keep the original
 // positions, text, gradient and margins when switching to the next effect.
-priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fails { AnimationError } {
+priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64, setting: Option<u64> = .None)
+    fails { AnimationError } {
     if movie.frame_count() == 1 || movie.len() == 0 { return }
+    let value = setting ?? effect.setting().initial
     movie.lighting = .None
     let last = movie.frame_count() - 1
     let random = std.rand.seeded(seed)
@@ -120,7 +124,7 @@ priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fai
         .Wipe => {
             let (left, right) = ink_columns(movie)
             let span = right - left
-            let fade = if span == 0 { last } else { std.num.max(last / 4, 1) }
+            let fade = if span == 0 { last } else { std.num.max(last * value / 100, 1) }
             let travel = last - fade
             for id in 0..movie.len() {
                 let x = movie.actors[id].sprite.at.x.to_u64() - left
@@ -143,7 +147,7 @@ priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fai
                 let tail: view Actor = movie.actors[end - 1]
                 let right = tail.sprite.at.x + tail.width.to_i64()
                 let dx = if random.below(2) == 0 { movie.columns.to_i64() - first.x } else { -right }
-                let delay = random.below(last / 5 + 1)
+                let delay = random.below(last * value / 100 + 1)
                 for id in row..end {
                     let home = movie.actors[id].sprite.at
                     let start = Point { x: home.x + dx, y: home.y }
@@ -159,7 +163,7 @@ priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fai
         .Expand => {
             // Ease out so dense lettering separates early enough to read.
             let (left, right) = ink_columns(movie)
-            let centre = Point { x: ((left + right) / 2).to_i64(), y: ((top + bottom) / 2).to_i64() }
+            let centre = Point { x: (left + (right - left) * value / 100).to_i64(), y: ((top + bottom) / 2).to_i64() }
             for id in 0..movie.len() {
                 let home = movie.actors[id].sprite.at
                 movie.track(id, .{
@@ -172,17 +176,20 @@ priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fai
         .MiddleOut => {
             // Open a line from its centre, then separate the rows vertically.
             let (left, right) = ink_columns(movie)
-            // Start at the innermost occupied column, even with a gap.
-            let radius = 0u64
+            // Half-column units preserve ties around the centre of even
+            // spans. Start at the nearest occupied column, even with a gap.
+            let axis = 2 * left + (right - left) * value / 50
+            let farthest = std.num.max(axis - 2 * left, 2 * right - axis)
+            let nearest = farthest
             for actor in movie.actors {
-                let x = actor.sprite.at.x.to_u64()
-                radius = std.num.max(radius, std.num.min(x - left, right - x))
+                let distance = (2 * actor.sprite.at.x - axis.to_i64()).unsigned_abs()
+                nearest = std.num.min(nearest, distance)
             }
+            let radius = farthest - nearest
             let split = if radius == 0 { 0u64 } else { last / 3 }
             for id in 0..movie.len() {
                 let home = movie.actors[id].sprite.at
-                let x = home.x.to_u64()
-                let distance = radius - std.num.min(x - left, right - x)
+                let distance = (2 * home.x - axis.to_i64()).unsigned_abs() - nearest
                 if top == bottom {
                     let fade = if radius == 0 { last } else { std.num.max(last / 5, 1) }
                     reveal(mut movie, id, distance * (last - fade) / std.num.max(radius, 1), fade)?
@@ -208,7 +215,7 @@ priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fai
                     y: random.below(movie.rows).to_i64(),
                 }
                 movie.track(id, .{
-                    start: .Some(start), delay: random.below(last / 4 + 1),
+                    start: .Some(start), delay: random.below(last * value / 100 + 1),
                     path: [.{ frame: last, to: home, ease: .InOutQuad }],
                     scenes: [.{ frame: 0, opacity: 0 }, .{ frame: std.num.max(last / 3, 1), ease: .OutQuad }],
                 })?
@@ -216,7 +223,7 @@ priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fai
         },
         .Rain => {
             // Land the lowest drop first so later drops cannot erase it.
-            let flight = fall_frames(movie)
+            let flight = fall_frames(movie, value)
             let wave = if top == bottom { 0u64 } else { (last - flight) / 2 }
             let delays = rain_delays(movie, seed, last - flight - wave)
             for id in 0..movie.len() {
@@ -239,7 +246,7 @@ priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fai
             let spread = (right - left) / 4
             let spout = (left + right) / 2 - spread + random.below(2 * spread + 1)
             let start = Point { x: spout.to_i64(), y: -1 }
-            let flight = fall_frames(movie)
+            let flight = fall_frames(movie, value)
             let reverse = random.below(2) == 0
             let end = movie.len()
             while end > 0 {
@@ -265,40 +272,41 @@ priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fai
             let ranks = Vec.with_capacity<u64>(movie.len())
             for id in 0..movie.len() { ranks.push(id) }
             random.shuffle(mut ranks)
-            let fade = if ranks.len() == 1 { last } else { std.num.max(last / 8, 1) }
+            let batches = (ranks.len() + value - 1) / value
+            let fade = if batches == 1 { last } else { std.num.max(last / 8, 1) }
             for id in 0..ranks.len() {
-                let start = ranks[id] * (last - fade) / std.num.max(ranks.len() - 1, 1)
+                let start = (ranks[id] / value) * (last - fade) / std.num.max(batches - 1, 1)
                 reveal(mut movie, id, start, fade)?
             }
         },
-        .ColorShift => light_text(mut movie, .ColorShift, random.below(1000))?,
-        .Highlight => light_text(mut movie, .Highlight, seed)?,
-        .Sweep => light_text(mut movie, .Sweep, seed)?,
-        .Waves => light_text(mut movie, .Waves, seed)?,
-        .Beams => light_text(mut movie, .Beams, seed)?,
-        .LaserEtch => light_text(mut movie, .LaserEtch(movie.len()), seed)?,
-        .Spotlights => light_text(mut movie, .Spotlights, seed)?,
-        .SynthGrid => light_text(mut movie, .SynthGrid, seed)?,
-        .BinaryPath => light_text(mut movie, .BinaryPath, seed)?,
-        .Decrypt => light_text(mut movie, .Decrypt, seed)?,
-        .ErrorCorrect => light_text(mut movie, .ErrorCorrect(movie.len()), seed)?,
-        .Matrix => light_text(mut movie, .Matrix, seed)?,
-        .Print => light_text(mut movie, .Print(movie.len()), seed)?,
-        .Unstable => light_text(mut movie, .Unstable, seed)?,
-        .VhsTape => light_text(mut movie, .VhsTape, seed)?,
-        .BlackHole => fly_text(mut movie, .BlackHole, seed)?,
-        .BouncyBalls => fly_text(mut movie, .BouncyBalls, seed)?,
-        .Bubbles => fly_text(mut movie, .Bubbles, seed)?,
-        .Crumble => fly_text(mut movie, .Crumble, seed)?,
-        .OrbittingVolley => fly_text(mut movie, .OrbittingVolley, seed)?,
-        .Rings => fly_text(mut movie, .Rings, seed)?,
-        .Swarm => fly_text(mut movie, .Swarm, seed)?,
-        .Overflow => fly_text(mut movie, .Overflow, seed)?,
-        .Slice => fly_text(mut movie, .Slice, seed)?,
-        .Spray => fly_text(mut movie, .Spray, seed)?,
-        .Burn => light_text(mut movie, .Burn, seed)?,
-        .Fireworks => fly_text(mut movie, .Fireworks, seed)?,
-        .Smoke => fly_text(mut movie, .Smoke, seed)?,
-        .Thunderstorm => light_text(mut movie, .Thunderstorm, seed)?,
+        .ColorShift => light_text(mut movie, .ColorShift, random.below(1000), value)?,
+        .Highlight => light_text(mut movie, .Highlight, seed, value)?,
+        .Sweep => light_text(mut movie, .Sweep, seed, value)?,
+        .Waves => light_text(mut movie, .Waves, seed, value)?,
+        .Beams => light_text(mut movie, .Beams, seed, value)?,
+        .LaserEtch => light_text(mut movie, .LaserEtch(movie.len()), seed, value)?,
+        .Spotlights => light_text(mut movie, .Spotlights, seed, value)?,
+        .SynthGrid => light_text(mut movie, .SynthGrid, seed, value)?,
+        .BinaryPath => light_text(mut movie, .BinaryPath, seed, value)?,
+        .Decrypt => light_text(mut movie, .Decrypt, seed, value)?,
+        .ErrorCorrect => light_text(mut movie, .ErrorCorrect(movie.len()), seed, value)?,
+        .Matrix => light_text(mut movie, .Matrix, seed, value)?,
+        .Print => light_text(mut movie, .Print(movie.len()), seed, value)?,
+        .Unstable => light_text(mut movie, .Unstable, seed, value)?,
+        .VhsTape => light_text(mut movie, .VhsTape, seed, value)?,
+        .BlackHole => fly_text(mut movie, .BlackHole, seed, value)?,
+        .BouncyBalls => fly_text(mut movie, .BouncyBalls, seed, value)?,
+        .Bubbles => fly_text(mut movie, .Bubbles, seed, value)?,
+        .Crumble => fly_text(mut movie, .Crumble, seed, value)?,
+        .OrbittingVolley => fly_text(mut movie, .OrbittingVolley, seed, value)?,
+        .Rings => fly_text(mut movie, .Rings, seed, value)?,
+        .Swarm => fly_text(mut movie, .Swarm, seed, value)?,
+        .Overflow => fly_text(mut movie, .Overflow, seed, value)?,
+        .Slice => fly_text(mut movie, .Slice, seed, value)?,
+        .Spray => fly_text(mut movie, .Spray, seed, value)?,
+        .Burn => light_text(mut movie, .Burn, seed, value)?,
+        .Fireworks => fly_text(mut movie, .Fireworks, seed, value)?,
+        .Smoke => fly_text(mut movie, .Smoke, seed, value)?,
+        .Thunderstorm => light_text(mut movie, .Thunderstorm, seed, value)?,
     }
 }

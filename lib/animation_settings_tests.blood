@@ -1,0 +1,98 @@
+namespace glyphbolt
+
+test "built-in settings validate only the documented integer for their own effect" {
+    for effect in TEXT_EFFECTS {
+        let spec = effect.setting()
+        plugin_name(spec.name)?
+        assert !spec.description.is_empty() && spec.minimum < spec.maximum
+        assert spec.minimum <= spec.initial && spec.initial <= spec.maximum
+        assert effect.configure(.{ name: "other", value: "${spec.initial}" }).is_none()
+        for value in ["", "+1", "-1", "1.0", "2e1", " 1", "1 ", "000001", "#ff00ff", "${spec.maximum + 1}"] {
+            assert effect.configure(.{ name: spec.name.clone(), value: value.clone() }).is_none()
+        }
+        if spec.minimum > 0 {
+            assert effect.configure(.{ name: spec.name.clone(), value: "${spec.minimum - 1}" }).is_none()
+        }
+    }
+}
+
+test "built-in settings preserve explicit defaults and vary the motion or appearance of every effect" {
+    let grid = layout("ABCDEFGHIJKLMN\n0123456789", width: 16, height: 7, text_anchor: .S)?
+    for effect in TEXT_EFFECTS {
+        let spec = effect.setting()
+        let .Some(normal) = effect.configure(.{ name: spec.name.clone(), value: "${spec.initial}" }) else { assert false; return }
+        let .Some(low) = effect.configure(.{ name: spec.name.clone(), value: "${spec.minimum}" }) else { assert false; return }
+        let .Some(high) = effect.configure(.{ name: spec.name.clone(), value: "${spec.maximum}" }) else { assert false; return }
+        let direct = grid.animate_effect(effect, 0, frames: 31)?
+        let explicit = grid.animate_configured(normal, 0, 1, frames: 31)?
+        let a = grid.animate_configured(low, 0, 1, frames: 31)?
+        let b = grid.animate_configured(high, 0, 1, frames: 31)?
+        let different = false
+        // Cover the endpoints and each stage within the VM step budget.
+        for i in [0u64, 1, 3, 9, 14, 19, 28, 30] {
+            assert explicit.frame(i)?.grid.to_text(.Truecolour) == direct.frame(i)?.grid.to_text(.Truecolour)
+            if a.frame(i)?.grid.to_text(.Truecolour) != b.frame(i)?.grid.to_text(.Truecolour) {
+                assert i > 0 && i < 30
+                different = true
+            }
+        }
+        assert different
+    }
+}
+
+test "built-in settings keep wide glyphs, colours, margins and exact endpoints on direct seeks and repeats" {
+    let grid = layout("A界é!\nB  C", width: 9, height: 5, text_anchor: .S, viewport_width: 11,
+                      viewport_height: 6, canvas_anchor: .SE, style: .{ fg: .Indexed(2), bg: .Indexed(4) })?
+    let opts = AnimationOptions { frames: 31, fps: 29, gradient: .Some(.{ stops: [0x123456, 0xabcdef] }) }
+    let final = grid.animate(opts)?.frame(0)?.grid.to_text(.Truecolour)
+    for effect in TEXT_EFFECTS {
+        let spec = effect.setting()
+        for value in [spec.minimum, spec.maximum] {
+            let .Some(setting) = effect.configure(.{ name: spec.name.clone(), value: "$value" }) else { assert false; return }
+            opts.frames = 31
+            let seq = grid.animate_configured(setting, std.u64.MAX, 2, opts)?
+            assert seq.frame_count() == 62 && seq.extent() == (11, 6)
+            for i in [46u64, 0, 61, 30, 7, 31, 58] {
+                let frame = seq.frame(i)?
+                assert frame.index == i && frame.time_us == i * 1_000_000 / 29
+                assert frame.grid.to_text(.Truecolour) == seq.frame(i % 31)?.grid.to_text(.Truecolour)
+            }
+            for count in [1u64, 2, 3, MAX_ANIMATION_FRAMES] {
+                opts.frames = count
+                let movie = grid.animate_configured(setting, 7, 1, opts)?
+                assert movie.frame(count - 1)?.grid.to_text(.Truecolour) == final
+                if count > 1 { assert movie.frame(0)?.grid.to_text(.Plain) == "\n\n\n\n\n\n" }
+                assert movie.frame(count / 2)?.grid.height() == 5
+                assert (try movie.frame(count)) is .Err(.InvalidFrame)
+            }
+            assert (try grid.animate_configured(setting, 0, 2, opts)) is .Err(.InvalidClock)
+        }
+    }
+}
+
+test "built-in settings shift the expansion centre and change the size of reveal groups" {
+    let grid = layout("X   Y", width: 5)?
+    let .Some(left) = TextEffect.Expand.configure(.{ name: "origin", value: "0" }) else { assert false; return }
+    let .Some(right) = TextEffect.Expand.configure(.{ name: "origin", value: "100" }) else { assert false; return }
+    let a = grid.animate_configured(left, 0, 1, frames: 5)?
+    let b = grid.animate_configured(right, 0, 1, frames: 5)?
+    assert a.frame(2)?.grid.to_text(.Plain) == "X  Y\n"
+    assert b.frame(2)?.grid.to_text(.Plain) == " X  Y\n"
+    let .Some(all) = TextEffect.ErrorCorrect.configure(.{ name: "group", value: "1" }) else { assert false; return }
+    let line = layout("ABCDEF", width: 6)?
+    let checked = line.animate_configured(all, 0, 1, frames: 21)?
+    assert checked.frame(1)?.grid.to_text(.Plain) == "??????\n"
+    let .Some(batch) = TextEffect.RandomSequence.configure(.{ name: "batch", value: "6" }) else { assert false; return }
+    let together = line.animate_configured(batch, 0, 1, frames: 21)?
+    assert together.frame(1)?.grid.to_text(.Plain) == "ABCDEF\n"
+}
+
+test "a wide highlight keeps the lettering under its halo" {
+    let grid = layout("Glyphbolt", width: 9)?
+    let .Some(wide) = TextEffect.Highlight.configure(.{ name: "width", value: "30" }) else { assert false; return }
+    let movie = grid.animate_configured(wide, 0, 1, frames: 31)?
+    let normal = grid.animate_effect(.Highlight, 0, frames: 31)?
+    assert movie.frame(15)?.grid.to_text(.Plain) == "Glyp*bolt\n"
+    assert movie.frame(29)?.grid.to_text(.Plain) == "Glyphbolt\n"
+    assert movie.frame(15)?.grid.to_text(.Truecolour) != normal.frame(15)?.grid.to_text(.Truecolour)
+}

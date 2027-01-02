@@ -33,6 +33,7 @@ priv fn text_sequence(grid: glyphbolt.Grid, play: Playback, seed: u64)
     -> glyphbolt.TextSequence fails { glyphbolt.AnimationError } {
     let opts = animation_options(play)
     if play.plugin is .Some(plugin) { return grid.animate_plugin(plugin, seed, play.loops, opts)? }
+    if play.configured is .Some(effect) { return grid.animate_configured(effect, seed, play.loops, opts)? }
     grid.animate_sequence(play.effects, seed, play.loops, opts)?
 }
 

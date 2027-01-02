@@ -24,23 +24,24 @@ priv struct CodeRun {
 priv fn code_run(sample: LightFrame, lane: u64) -> Option<CodeRun> {
     let height = sample.bottom - sample.top
     let (word, delay, duration, length, tail) = match sample.projection {
-        .Bits(seed) => {
+        .Bits { seed, trail } => {
             // Fold a single run of bits back and forth over three rows.
             // Start the next run independently, even on a very tall canvas.
             let width = sample.right - sample.left
             let bits = std.rand.splitmix_word(seed, lane)
             let start = if lane == 0 { 0u64 } else { bits % 100_001 }
             let cells = width * std.num.min(3, height - lane * 3)
-            (bits, start, 810_000u64, cells, std.num.clamp((cells + 3) / 4, 2, 20))
+            let size = if trail == 0 { std.num.clamp((cells + 3) / 4, 2, 20) } else { trail }
+            (bits, start, 810_000u64, cells, size)
         },
-        .Matrix(seed) => {
+        .Matrix { seed, trail } => {
             // Separate clocks let a short green trail chase a bright head
             // down each column, including the empty rows above the letters.
             let key = std.rand.splitmix_word(seed, lane)
             let start = if lane == 0 { 0u64 } else { key % 330_001 }
             let travel = 430_000 + (key >> 24) % 150_001
-            let trail = std.num.clamp(height / 3 + 2 + (key >> 48) % 3, 3, 16)
-            (key, start, travel, height, trail)
+            let size = if trail == 0 { std.num.clamp(height / 3 + 2 + (key >> 48) % 3, 3, 16) } else { trail }
+            (key, start, travel, height, size)
         },
         _ => return .None,
     }
@@ -52,14 +53,14 @@ priv fn code_run(sample: LightFrame, lane: u64) -> Option<CodeRun> {
 
 // Rows alternating direction make this mapping its own inverse.
 priv fn code_column(sample: LightFrame, x: u64, y: u64) -> u64 {
-    if sample.projection is .Bits(seed) && (seed & 1) != y % 2 { return sample.right - sample.left - 1 - x }
+    if sample.projection is .Bits { seed, .. } && (seed & 1) != y % 2 { return sample.right - sample.left - 1 - x }
     x
 }
 
 // Mark only the moving digits in the overlap map. The map can
 // extend beyond the streams when the caller adds more sprites.
 priv fn mark_codes(mut slots: [u32], stride: u64, left: u64, top: u64, sample: LightFrame) {
-    let falling = sample.projection is .Matrix(_)
+    let falling = sample.projection is .Matrix { .. }
     let width = sample.right - sample.left
     let count = if falling { width } else { (sample.bottom - sample.top + 2) / 3 }
     for lane in 0..count {
@@ -79,7 +80,7 @@ priv fn mark_codes(mut slots: [u32], stride: u64, left: u64, top: u64, sample: L
 priv fn code_cell(sample: LightFrame, col: u64, line: u64) -> CodeCell {
     let x = col - sample.left
     let y = line - sample.top
-    let falling = sample.projection is .Matrix(_)
+    let falling = sample.projection is .Matrix { .. }
     let .Some(run) = code_run(sample, if falling { x } else { y / 3 }) else { return .Waiting }
     let at = if falling { y } else { y % 3 * (sample.right - sample.left) + code_column(sample, x, y) }
     let head = run.head
@@ -116,7 +117,7 @@ priv fn trace_code(mut ink: FrameGlyph, sample: LightFrame, original: u32) -> bo
             ink.accent = stroke.symbol
         },
         .Settled(age) => {
-            let glow = if sample.projection is .Matrix(_) { 0x63ffa9u32 } else { 0xffac54u32 }
+            let glow = if sample.projection is .Matrix { .. } { 0x63ffa9u32 } else { 0xffac54u32 }
             if age < 60_000 { ink.style.fg = blend_rgb(glow, original, age.to_i64(), 60_000) }
         },
     }
@@ -125,13 +126,13 @@ priv fn trace_code(mut ink: FrameGlyph, sample: LightFrame, original: u32) -> bo
 
 // A visual puzzle. The initial punctuation changes to hex digits before
 // individual letters lock into place. No previous frame is needed.
-priv fn decode_letter(mut ink: FrameGlyph, seed: u64, t: u64, original: u32) -> bool {
-    let key = std.rand.splitmix_word(seed, ink.actor.to_u64())
+priv fn decode_letter(mut ink: FrameGlyph, field: Lighting, t: u64, original: u32) -> bool {
+    let key = std.rand.splitmix_word(field.seed, ink.actor.to_u64())
     let lock = 220 + key % 581
     if t < (key >> 24) % 80 { return false }
     if t < lock {
         let symbols = if lock - t > 180 { "@#$%&*?=:+<>/[]" } else { "0123456789ABCDEF" }
-        let pick = std.rand.splitmix_word(key, t / 32)
+        let pick = std.rand.splitmix_word(key, t / field.setting)
         ink.accent = symbols.byte(pick % symbols.len())
         ink.style.fg = blend_rgb(0x9c67ff, 0x57e3ff, t.to_i64(), lock.to_i64())
     } else if t < lock + 165 {
@@ -140,12 +141,12 @@ priv fn decode_letter(mut ink: FrameGlyph, seed: u64, t: u64, original: u32) -> 
     true
 }
 
-// Mark one fault in each group of three. Keep the other letters legible
-// while a check passes across the text in reading order.
-priv fn correct_letter(mut ink: FrameGlyph, seed: u64, phase: u64, count: u64, original: u32) {
+// Mark one fault per group. Keep the other letters legible while a
+// check passes across the text in reading order.
+priv fn correct_letter(mut ink: FrameGlyph, field: Lighting, phase: u64, count: u64, original: u32) {
     let index = ink.actor.to_u64()
-    let first = index / 3 * 3
-    let fault = index == first + std.rand.splitmix_word(seed, first) % std.num.min(3, count - first)
+    let first = index / field.setting * field.setting
+    let fault = index == first + std.rand.splitmix_word(field.seed, first) % std.num.min(field.setting, count - first)
     let check = 150_000 + (index + 1) * 600_000 / (count + 1)
     if phase < check {
         if fault {

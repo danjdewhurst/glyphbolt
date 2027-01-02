@@ -75,7 +75,7 @@ priv fn plugin_number(text: str, max: u64) -> u64 fails { PluginProblem } {
     value
 }
 
-priv fn plugin_value(text: str, range: Option<(u64, u64)>) -> u64 fails { PluginProblem } {
+priv fn setting_value(text: str, range: Option<(u64, u64)>) -> u64 fails { PluginProblem } {
     if range is .Some((low, high)) {
         let value = plugin_number(text, high)?
         if value < low { fail .Number }
@@ -97,10 +97,10 @@ priv fn declare_setting(mut plugin: EffectPlugin, words: [str], line: u64, overr
         range = .Some((plugin_number(words[3], 16384)?, plugin_number(words[4], 16384)?))
     }
     // Validate the default even if the caller supplies a replacement.
-    let value = plugin_value(words[2], range)?
+    let value = setting_value(words[2], range)?
     for item in overrides {
         if item.name == words[1] {
-            value = plugin_value(item.value, range) ?? fail .InvalidSetting
+            value = setting_value(item.value, range) ?? fail .InvalidSetting
         }
     }
     plugin.settings.push(EffectSetting { name: words[1].clone(), initial: words[2].clone(), range, line, value })
@@ -109,7 +109,7 @@ priv fn declare_setting(mut plugin: EffectPlugin, words: [str], line: u64, overr
 // Check the full declared range at each use. Every advertised setting value
 // works in every instruction that references it, including percentages.
 priv fn plugin_operand(mut plugin: EffectPlugin, word: str, range: Option<(u64, u64)>) -> u64 fails { PluginProblem } {
-    if !word.starts_with("$$") { return plugin_value(word, range)? }
+    if !word.starts_with("$$") { return setting_value(word, range)? }
     for item in mut plugin.settings {
         if item.name != word[1..] { continue }
         if range.is_some() != item.range.is_some() { fail .Reference }

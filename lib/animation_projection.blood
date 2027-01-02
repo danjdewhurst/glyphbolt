@@ -8,8 +8,8 @@ priv enum Projection {
     Beams { column: Option<u64>, row: Option<u64> },
     Laser { id: u64, origin: u64, x: u64, y: u64 },
     Grid { x: u64, y: u64, width: u64, height: u64, dx: u64, dy: u64 },
-    Bits { seed: u64 },
-    Matrix { seed: u64 },
+    Bits { seed: u64, trail: u64 },
+    Matrix { seed: u64, trail: u64 },
     Tape { noise: u64 },
     Storm(Storm),
 }
@@ -27,7 +27,7 @@ priv struct LightFrame {
 
 priv fn grid_pitch(field: Lighting) -> (u64, u64) {
     let width = field.span + 2
-    let divisions = std.num.clamp((width + 5) / 6, 3, 6)
+    let divisions = if field.setting == 0 { std.num.clamp((width + 5) / 6, 3, 6) } else { field.setting }
     (std.num.max(3, (width + divisions / 2) / divisions), std.num.max(3, (field.rise + 4) / 3))
 }
 
@@ -41,9 +41,10 @@ priv fn sample_lights(movie: Animation, frame: u64) -> LightFrame {
     let right = field.left + field.span
     let bottom = field.top + field.rise
     match field.pattern {
-        .Beams if t < 800 => {
-            let x = (field.span * frame * 5 + 2 * last) / (4 * last)
-            let y = (field.rise * frame * 5 + 2 * last) / (4 * last)
+        .Beams if t < field.setting * 10 => {
+            let crossing = last * field.setting
+            let x = (field.span * frame * 100 + crossing / 2) / crossing
+            let y = (field.rise * frame * 100 + crossing / 2) / crossing
             let column: Option<u64> = if field.span == 0 && field.rise > 0 { .None }
                                       else { .Some(if field.seed & 1 == 0 { field.left + x } else { right - x }) }
             let row: Option<u64> = if field.rise == 0 { .None }
@@ -61,8 +62,9 @@ priv fn sample_lights(movie: Animation, frame: u64) -> LightFrame {
             let point = movie.actors[id].sprite.at
             let x = point.x.to_u64()
             let y = point.y.to_u64()
-            let origin = if field.seed & 1 == 0 { std.num.min(x + y, right) }
-                         else { x - std.num.min(x - field.left, y) }
+            let offset = y * field.setting
+            let origin = if field.seed & 1 == 0 { std.num.min(x + offset, right) }
+                         else { x - std.num.min(x - field.left, offset) }
             sample.projection = .Laser { id, origin, x, y }
             sample.left = std.num.min(origin, x)
             sample.top = 0
@@ -81,7 +83,8 @@ priv fn sample_lights(movie: Animation, frame: u64) -> LightFrame {
         },
         .BinaryPath | .Matrix if t < 970 => {
             let falling = field.pattern is .Matrix
-            sample.projection = if falling { .Matrix(field.seed) } else { .Bits(field.seed) }
+            sample.projection = if falling { .Matrix { seed: field.seed, trail: field.setting } }
+                                else { .Bits { seed: field.seed, trail: field.setting } }
             sample.left = field.left
             sample.top = if falling { 0 } else { field.top }
             sample.right = right + 1
@@ -89,7 +92,9 @@ priv fn sample_lights(movie: Animation, frame: u64) -> LightFrame {
         },
         .Print(count) => {
             // A single letter needs only one strike after the cursor.
-            let stop = (if count == 1 { 520 } else { 830 }) + std.rand.splitmix_word(field.seed, 0) % 111
+            let stop = if field.setting == 0 {
+                (if count == 1 { 520 } else { 830 }) + std.rand.splitmix_word(field.seed, 0) % 111
+            } else { field.setting * 10 }
             let tip = frame * count * 1000 / (last * stop)
             if tip < count {
                 let feed = bottom - movie.actors[tip].sprite.at.y.to_u64()
@@ -111,7 +116,7 @@ priv fn light_stroke(sample: LightFrame, col: u64, line: u64) -> Option<LightStr
     if col < sample.left || col >= sample.right || line < sample.top || line >= sample.bottom { return .None }
     let (vertical, horizontal) = match sample.projection {
         .None => return .None,
-        .Bits(_) | .Matrix(_) => {
+        .Bits { .. } | .Matrix { .. } => {
             if code_cell(sample, col, line) is .Moving(stroke) { return .Some(stroke) }
             return .None
         },

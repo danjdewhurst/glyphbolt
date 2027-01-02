@@ -145,6 +145,7 @@ collision. The smush mode uses the font's own rules.
         let examples = if command is .Animate {
             "  glyphbolt animate --list-effects
   gbolt animate Bolt --width 4 --effect waves --frames 24 --record bolt.gbr
+  glyphbolt animate --effect waves --help
   glyphbolt animate --plugin examples/arc.effect --help
   gbolt animate Glyphbolt --picker --effect waves --frames 31 --seed 7
   glyphbolt animate 'Hello!' --effect random --include rain,pour --seed 7
@@ -244,6 +245,31 @@ Exit codes: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout erro
 "
 }
 
+// Generate static cases from the catalogue. Completion never runs a
+// command from the input line and never opens a plugin to discover flags.
+priv fn effect_completions(bash: bool) -> str {
+    let limit = if bash { "COMP_CWORD" } else { "CURRENT" }
+    let word = if bash { "$${COMP_WORDS[i]}" } else { "$$words[i]" }
+    let script = "    if (( animate )); then
+        local effect=''
+        for ((i++; i<$limit; i++)); do
+            case \"$word\" in
+                --) return ;;
+                --plugin|--picker|--list-effects|--include|--exclude|--fx-*) effect=''; break ;;
+                --effect) ((i+=1)); if (( i<$limit )); then effect=\"$word\"; fi ;;
+            esac
+        done
+        case \"$$effect\" in
+"
+    for effect in glyphbolt.TEXT_EFFECTS {
+        let flag = "$SETTING_PREFIX${effect.setting().name}"
+        let add = if bash { "words+=\" $flag\"" } else { "choices+=($flag)" }
+        script.push("            ${effect.name()}) $add ;;\n")
+    }
+    script.push("        esac\n    fi")
+    move script
+}
+
 priv fn completions(shell: str) -> str fails { Usage } {
     let flags = "--format --raster-font --raster-bg --input --encoding --control --paragraphs --blank-lines --filter --output --overwrite --width --height --wrap --tab-width --text-anchor --canvas-anchor --viewport --ignore-terminal --ascii --colour --no-colour --preserve-colour --fg --bg --json-errors --help"
     let effects = effect_names(" ")
@@ -292,6 +318,7 @@ priv fn completions(shell: str) -> str fails { Usage } {
             --help|-h|--version|--export-formats|--) return ;;
         esac
     done
+${effect_completions(true)}
     case \"$${COMP_WORDS[COMP_CWORD-1]}\" in
         --input|--files-from|--plugin|--control|--output|--record|--font|--raster-font|--to|install|list|inspect|validate|preview) paths=2 ;;
         --shuffle) if [[ $$cur != -* ]]; then paths=2; kind=-d; fi ;;
@@ -377,6 +404,7 @@ _glyphbolt() {
             --help|-h|--version|--export-formats|--) return ;;
         esac
     done
+${effect_completions(false)}
     case $$words[CURRENT-1] in
         --input|--files-from|--plugin|--control|--output|--record|--font|--raster-font|--to|install|list|inspect|validate|preview) _files; return ;;
         --shuffle) if [[ $$PREFIX != -* ]]; then _files -/; return; fi ;;

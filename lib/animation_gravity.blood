@@ -4,9 +4,9 @@ priv fn black_hole(f: Flight, field: Lighting) -> GlyphPose {
     let size = std.num.max(8, field.span + 2)
     let disk = orbit_around(f, field.left + field.span / 2, field.top + field.rise / 2,
                             size, std.num.max(4, size / 3))
-    // Wind three arms into the centre of a shrinking disk. The tips
+    // Wind the arms into the centre of a shrinking disk. The tips
     // arrive last, just before the letters burst back out.
-    let arms = std.num.min(3, f.count)
+    let arms = std.num.min(field.setting, f.count)
     let along = (f.id / arms) * TURN / std.num.max(1, (f.count - 1) / arms)
     let gather = slow_stop(flight_stage(f.time, f.key % 85, 290))
     let fall = flight_stage(f.time, 295 + along * 105 / TURN, 205)
@@ -23,7 +23,7 @@ priv fn black_hole(f: Flight, field: Lighting) -> GlyphPose {
                  else if fall > 925_000 { '@' }
                  else if fall > 0 { '*' }
                  else { 0u8 }
-    let tint = if fall > 850_000 { 0xfff1e2u32 } else if f.id % 3 == 0 { 0xff5fb7u32 } else { 0xa881ffu32 }
+    let tint = if fall > 850_000 { 0xfff1e2u32 } else if f.id % arms == 0 { 0xff5fb7u32 } else { 0xa881ffu32 }
     .{ at, accent: symbol, tint, strength: std.num.min(gather, TURN - escape) }
 }
 
@@ -32,7 +32,7 @@ priv fn rebound(phase: u64, height: u64) -> u64 {
     (4 * phase * (TURN - phase) / TURN) * height / TURN
 }
 
-priv fn bouncy_ball(f: Flight) -> GlyphPose {
+priv fn bouncy_ball(f: Flight, rebound_percent: u64) -> GlyphPose {
     let clock = flight_stage(f.time, f.key % 155, 795)
     let floor = f.home
     let start = f.home
@@ -45,8 +45,8 @@ priv fn bouncy_ball(f: Flight) -> GlyphPose {
     }
     let drop = flight_stage(clock, 0, 355)
     let lift = if clock < 355_000 { TURN - drop * drop / TURN }
-               else if clock < 675_000 { rebound(flight_stage(clock, 355, 320), 555_000) }
-               else { rebound(flight_stage(clock, 675, 215), 220_000) }
+               else if clock < 675_000 { rebound(flight_stage(clock, 355, 320), 555_000 * rebound_percent / 100) }
+               else { rebound(flight_stage(clock, 675, 215), 220_000 * rebound_percent / 100) }
     let rest = flight_stage(clock, 890, 110)
     let at = glide(glide(floor, start, lift), f.home, rest)
     let symbol = if clock < 355_000 { 'O' } else if clock < 395_000 { '_' }
@@ -56,10 +56,10 @@ priv fn bouncy_ball(f: Flight) -> GlyphPose {
 }
 
 priv fn bubble(f: Flight, field: Lighting, movie: Animation) -> GlyphPose {
-    // Up to six neighbours share a rising, swaying outline. The outline
+    // Neighbours share a rising, swaying outline. The outline
     // expands at the surface, then releases its letters together.
-    let first = f.id / 6 * 6
-    let n = std.num.min(6, f.count - first)
+    let first = f.id / field.setting * field.setting
+    let n = std.num.min(field.setting, f.count - first)
     let key = std.rand.splitmix_word(field.seed, first)
     let clock = flight_stage(f.time, key % 180, 790)
     let rise = flight_stage(clock, 0, 570)
@@ -85,8 +85,9 @@ priv fn crumble(f: Flight, field: Lighting) -> GlyphPose {
     let crack = along * 230 / std.num.max(1, field.span)
     let fall = flight_stage(f.time, 50 + crack + f.key % 80, 255)
     let rise = flight_stage(f.time, 745 - crack * 3 / 4 + (f.key >> 16) % 40, 190)
+    let drift = ((f.key >> 8) % (2 * field.setting + 1)).to_i64() - field.setting.to_i64()
     let dust = Point {
-        x: bounce_cell(f.home.x + ((f.key >> 8) % 7).to_i64() - 3, f.right),
+        x: bounce_cell(f.home.x + drift, f.right),
         y: std.num.max(f.home.y, (f.bottom - std.num.min(f.bottom, (f.key >> 24) % 2)).to_i64()),
     }
     let at = glide(f.home, dust, std.num.min(fall * fall / TURN, TURN - rise))

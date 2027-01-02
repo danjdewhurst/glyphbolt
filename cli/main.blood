@@ -113,6 +113,9 @@ priv fn run(args: Vec<str>, json: bool) -> u8
         if status != 0 { return status }
         if req.help && req.playback.plugin is .Some(plugin) { return stdout(plugin_help(plugin), json) }
     }
+    if req.help && req.command is .Animate && req.playback.effects.len() == 1 && !req.playback.picker {
+        return stdout(builtin_help(req.playback.effects[0]), json)
+    }
     if req.help { return stdout(help_text(req.command), json) }
     if req.command is .Default | .Version { return stdout(startup_message(), json) }
     if req.command is .Exports {
