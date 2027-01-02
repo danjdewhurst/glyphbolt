@@ -1,0 +1,127 @@
+namespace cli
+
+// Request a throwaway Kitty pixel, extended terminal version, then
+// primary device attributes. A primary response ends the exchange.
+priv const PROBE_QUERY: str = "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[>q\x1b[c"
+priv const PROBE_MS: u64 = 150
+
+@derive(Copy)
+priv enum ProbeError { Interrupted, Terminal }
+
+// Require whole, ordered replies. Never interpret a fragment of an
+// unrelated escape sequence or keyboard input as a capability.
+priv fn probe_reply(reply: str) -> Option<glyphbolt.GraphicsProtocol> {
+    if !reply.ends_with("c") || !std.text.is_ascii(reply) { return .None }
+    let parts = reply[..reply.len() - 1].clone().split("\x1b[?")
+    if parts.len() != 2 { return .None }
+    let fields = parts[1].split(";")
+    // Only VT220-style primary attributes assign feature numbers.
+    // Older VT100-style replies have option bit masks instead.
+    let feature_list = !fields.is_empty() && (fields[0] is "62" | "63" | "64" | "65")
+    let sixel = false
+    for i in 0..fields.len() {
+        let field = fields[i]
+        if field.is_empty() || field.len() > 5 { return .None }
+        for j in 0..field.len() {
+            let byte = field.byte(j)
+            if byte < '0' || byte > '9' { return .None }
+        }
+        // The first field identifies the terminal. Only subsequent
+        // attributes name features (4 is Sixel).
+        if feature_list && i > 0 && field == "4" { sixel = true }
+    }
+    let head = parts[0].clone()
+    let kitty = "\x1b_Gi=31;OK\x1b\\"
+    let accepted = head.starts_with(kitty)
+    let start = if accepted { kitty.len() } else { 0u64 }
+    let info = head[start..]
+    if !info.is_empty() {
+        if !info.starts_with("\x1bP>|") || !info.ends_with("\x1b\\") || info.len() <= 6 { return .None }
+        let name = info[4..info.len() - 2]
+        for j in 0..name.len() {
+            let byte = name.byte(j)
+            if byte < 32 || byte > 126 { return .None }
+        }
+        if name.starts_with("iTerm2") {
+            if accepted { return .None }
+            if iterm_multipart(name[6..].trim()) { return .Some(.ITerm2) }
+        }
+    }
+    if accepted { return .Some(.Kitty) }
+    if sixel { return .Some(.Sixel) }
+    .None
+}
+
+priv fn read_graphics_reply() -> Option<glyphbolt.GraphicsProtocol>
+    needs { std.os.Libc, std.sys.Clock } fails { ProbeError } {
+    // Raw mode also exposes incomplete canonical input. Leave queued
+    // keystrokes alone if they are present before we write the query.
+    if std.os.term_poll(0, std.os.POLLIN, 0) != 0 { return .None }
+    let clock = std.time.Timer.start()
+    if std.os.term_exit_write_bounded(1, PROBE_QUERY, PROBE_MS) != 0 { fail .Terminal }
+    let data = [0u8; 512]
+    let used = 0u64
+    while used < data.len() {
+        let elapsed = clock.elapsed_ns() / 1_000_000
+        if elapsed >= PROBE_MS || std.os.term_exit_take_resumed() != 0 { return .None }
+        let ready = std.os.term_poll(0, std.os.POLLIN, (PROBE_MS - elapsed).to_i32())
+        if ready == -std.os.EINTR { continue }
+        if ready <= 0 { return .None }
+        let (n, owned) = std.os.term_exit_read_owned_once(0, mut data[used..])
+        if n == -std.os.EINTR.to_i64() || n == -std.os.EAGAIN.to_i64() { continue }
+        if n <= 0 || owned == 0 { return .None }
+        let end = used + n.to_u64()
+        for i in used..end {
+            if data[i] == 3 { fail .Interrupted }
+            // The terminal sends Ctrl+Z as a byte during raw input.
+            // Let the runtime restore cooked input before suspension.
+            if data[i] == 26 {
+                let pid = std.os.current_pid().to_i32()
+                if pid > 0 {
+                    provide { std.sys.ProcSys } {
+                        let _ = std.sys.ProcSys.send_signal(pid, std.os.SIGTSTP) ?? fail .Terminal
+                    }
+                }
+                return .None
+            }
+        }
+        used = end
+        if data[used - 1] == 'c' {
+            let reply = std.text.from_utf8_slice(data[..used]) ?? return .None
+            if reply.contains("\x1b[?") { return probe_reply(reply) }
+        }
+    }
+    .None
+}
+
+// Only the explicit probe may read terminal replies. Skip separate
+// terminals and redirected input. Restore input before printing artwork.
+priv fn probe_graphics() -> Option<glyphbolt.GraphicsProtocol>
+    needs { std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ProbeError } {
+    if !std.sys.Stdio.is_tty(0) { return .None }
+    let .Some(input) = std.sys.stdin_stat() else { return .None }
+    let .Some(output) = std.sys.stdout_stat() else { return .None }
+    let .Some(id) = input.file_id() else { return .None }
+    if output.file_id() != .Some(id) || std.os.term_poll(0, std.os.POLLIN, 0) != 0 { return .None }
+    if std.os.term_exit_enter_raw(0, 1) != 0 { return .None }
+    let reply = try read_graphics_reply()
+    if std.os.term_exit_finish_for(1, 1) != 0 { fail .Terminal }
+    match reply {
+        .Ok(protocol) => protocol,
+        .Err(error) => fail error,
+    }
+}
+
+test "image probe accepts ordered complete terminal replies" {
+    assert probe_reply("\x1b[?63;4c") == .Some(.Sixel)
+    assert probe_reply("\x1bP>|XTerm(407)\x1b\\\x1b[?63;1;2;4;6;9;15;17;22;28c") == .Some(.Sixel)
+    assert probe_reply("\x1b_Gi=31;OK\x1b\\\x1b[?62;4c") == .Some(.Kitty)
+    assert probe_reply("\x1bP>|iTerm2 3.5.0\x1b\\\x1b[?62;4c") == .Some(.ITerm2)
+    assert probe_reply("\x1b_Gi=31;OK\x1b\\\x1b[?1;2c") == .Some(.Kitty)
+    for reply in ["\x1b[?1;4c", "\x1b[?6;4c", "\x1b[?99;4c", "", "\x1b[?4c", "\x1b[?63;14c",
+                  "\x1b[?63;;4c", "\x1b[?63;4", "\x1b[?63;4cc",
+                  "x\x1b[?63;4c", "\x1b_Gi=32;OK\x1b\\\x1b[?63;4c", "\x1b_Gi=31;OK\x1b\\",
+                  "\x1bP>|iTerm2 3.4.5\x1b\\\x1b[?63c", "\x1bP>|\x07\x1b\\\x1b[?63;4c"] {
+        assert probe_reply(reply).is_none()
+    }
+}

@@ -191,6 +191,21 @@ file. The first run is a standalone baseline.
 ./gbolt image examples/flight.png --graphics sixel | python3 -c 'import base64, sys; print(base64.b64encode(sys.stdin.buffer.read()).decode())' | cmp - benchmarks/sixel.b64
 ```
 
+The CLI comparison redirects stdout and cannot exercise interactive
+detection. On Linux or macOS, measure the delay to the first artwork byte
+on a private pseudo-terminal with the [probe benchmark](terminal_probe.py).
+
+```sh
+python3 -B benchmarks/terminal_probe.py ./glyphbolt --runs 31
+```
+
+Each run renders Ridge at 80 × 24 cells with 640 × 384 reported pixels.
+The benchmark simulates Kitty, iTerm2 and Sixel replies, plus a silent
+terminal. It checks the entire result against an explicit render each time.
+The median includes launching Glyphbolt, image decoding and the simulated
+round trip. A silent terminal adds the 150 ms reply budget. No real terminal
+reads the query.
+
 Run `blood bench -k bench_graphics --samples 11` for the
 [library encoders](../lib/graphics_bench.blood). Each uses the image
 gradient, sharp edges and partial alpha described above. Compare the

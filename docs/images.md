@@ -119,13 +119,23 @@ Use at most 4096 pixels on either side and 2,097,152 pixels in total. The comple
 ./gbolt image examples/ridge.png --graphics sixel --passthrough screen
 ```
 
-**Compression.** Use `--escape-compression on` or `off`. Kitty tries zlib and keeps it only if smaller. Sixel uses repeat counts. Both default to on. Omit this option with `auto` and `iterm2`. PNG compression is inherent to the iTerm2 encoder.
+**Compression.** Use `--escape-compression on` or `off`. Kitty tries zlib and keeps it only if smaller. Sixel uses repeat counts. Both default to on. Omit this option with `auto`, `probe` and `iterm2`. PNG compression is inherent to the iTerm2 encoder.
 
 For characters, compression is off by default. It works for stills and sheets on stdout. Omit `--format` and playback options. Opt in only for a terminal that implements [REP](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html). Use `--colour 16`, `256` or `rgb` on stdout. REP shortens repeated one-column characters within the same style. Wide characters and combining sequences stay literal.
 
 ```sh
 ./gbolt image examples/ridge.png --width 80 --symbols half --colour 256 --escape-compression on
 ```
+
+### Interactive probe
+
+Run `./gbolt image examples/ridge.png --graphics probe` at a local prompt when the environment does not identify your terminal. Use one still image from a file. Keep stdin and stdout on the same direct terminal. Give the picture enough room for its native pixels and one prompt row.
+
+This is the only graphics mode that sends queries. Glyphbolt asks for a [Kitty test pixel](https://sw.kovidgoyal.net/kitty/graphics-protocol/#querying-support-and-available-transmission-mediums), [terminal version](https://iterm2.com/documentation-escape-codes.html) and [primary device attributes](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html). A complete reply selects Kitty, iTerm2 3.5+ or Sixel, in that order. Missing or malformed replies give character output.
+
+Glyphbolt reads up to 512 bytes for up to 150 ms. Avoid typing during that interval. Keystrokes can be consumed as replies and late replies on slow connections can reach the shell. Use `auto` or select a protocol explicitly when working remotely. A failed query write or terminal restore reports `output_error` and exits with 1.
+
+Glyphbolt skips the query for pipes on either side, pending input, missing pixel dimensions, non-empty `NO_COLOR` and detected multiplexers. It also skips an unset or empty `TERM`, `TERM=dumb`, `TERM=unknown` and `TERM=linux`. The same file, batch and character-option rules apply as for `auto`. Redirection never includes a query.
 
 ## Choosing colours
 

@@ -367,6 +367,7 @@ class RenderTests(unittest.TestCase):
             [[ $(suggestions draw --step-ms) != *"--"* ]] || exit 35
             [[ $(suggestions image --symbols) == *" braille "* ]] || exit 16
             [[ $(suggestions image --graphics) == *" kitty "* ]] || exit 40
+            [[ $(suggestions image --graphics) == *" probe "* ]] || exit 45
             [[ $(suggestions image --graphics) == *" iterm2 "* ]] || exit 41
             [[ $(suggestions image --graphics) == *" sixel "* ]] || exit 42
             [[ $(suggestions image --passthrough) == *" screen "* ]] || exit 43
@@ -427,6 +428,7 @@ class RenderTests(unittest.TestCase):
                 [[ $(suggestions draw --step-ms) != *"--"* ]] || exit 35
                 [[ $(suggestions image --symbols) == *" half "* ]] || exit 14
                 [[ $(suggestions image --graphics) == *" kitty "* ]] || exit 40
+                [[ $(suggestions image --graphics) == *" probe "* ]] || exit 45
                 [[ $(suggestions image --graphics) == *" iterm2 "* ]] || exit 41
                 [[ $(suggestions image --graphics) == *" sixel "* ]] || exit 42
                 [[ $(suggestions image --passthrough) == *" screen "* ]] || exit 43

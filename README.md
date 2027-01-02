@@ -68,7 +68,7 @@ Recreate the sunset with the supplied [Ridge landscape](examples/ridge.png) in a
 ./gbolt image examples/ridge.png --width 80 --symbols half --colour rgb
 ```
 
-To display the original pixels, try `./gbolt image examples/ridge.png --graphics auto`. It uses [terminal graphics](docs/images.md#terminal-graphics) on a matching Kitty or iTerm2 3.5+ terminal with enough room. A pipe still gets plain characters.
+To display the original pixels, try `./gbolt image examples/ridge.png --graphics auto`. It uses [terminal graphics](docs/images.md#terminal-graphics) on a matching Kitty or iTerm2 3.5+ terminal with enough room. A pipe still gets plain characters. On a direct terminal, use `--graphics probe` to [ask the terminal](docs/images.md#interactive-probe) which protocols it supports.
 
 To [compare several images](docs/images.md#image-batches-and-layout), pass the paths in order. Try a two-column grid with filename labels.
 
