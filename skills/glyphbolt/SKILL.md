@@ -91,6 +91,8 @@ For a still file, choose a name from `glyphbolt --export-formats` and pass `--fo
 
 To save a finite animation, omit `--snapshot` and terminal controls. For example, `glyphbolt animate Bolt --width 8 --frames 12 --format gif --output bolt.gif`. Use `--format webp` for lossless RGBA. Keep each frame at least 10 ms for GIF or 1 ms for WebP. Use `--plays N` to set the file play count (default 1, zero for infinite). Check the frame count, delays and play count in an independent reader.
 
+To keep the terminal cells and timing, use `glyphbolt animate Bolt --width 8 --frames 12 --record bolt.gbr`. Verify a frame with `glyphbolt replay bolt.gbr --snapshot 6 --colour rgb`. For a reproducible playlist use `glyphbolt replay --shuffle DIR --seed 7 --frames 12`. Use a directory containing only the intended `.gbr` recordings.
+
 Check the exit status and keep stderr separate. For automation, add `--json-errors` and read the `code` field on failure. Use `--output FILE` for a new file. This sends the art to the file instead of stdout. Only use `--overwrite` when replacement is authorised.
 
 Verify the final artifact. For strict ASCII, allow only printable ASCII and newlines. For Unicode, count display columns. For ANSI, measure visible cells after excluding styling. In Markdown, preserve leading spaces inside a fenced text block and keep ANSI escapes out. When editing an existing document, change only the requested section.

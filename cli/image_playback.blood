@@ -59,7 +59,7 @@ priv fn check_image_playback(mut req: Request, seen: Set<str>) fails { Usage } {
         }
         return
     }
-    if !req.output.is_empty() && req.animation_format.is_none() {
+    if !req.output.is_empty() && !saving_frames(req) {
         fail Usage { message: "Use --snapshot with --output or redirect the frame stream." }
     }
     if req.playback.continuous && (seen.contains("--loops") || seen.contains("--frames") ||
@@ -162,7 +162,7 @@ priv fn image_animation(req: Request, move options: glyphbolt.ImageOptions, mode
     if count * info.pixels_per_frame() > glyphbolt.MAX_ANIMATION_PIXELS ||
        passes * bytes.len() > 512 * 1024 * 1024 { return playback_limit(json) }
     if count * cols * rows > MAX_PLAYBACK_WORK { return playback_limit(json) }
-    if req.animation_format.is_some() {
+    if saving_frames(req) {
         return publish_movie(req, count, mode, raster, json, []) { index =>
             match try rendered_frame(req, mut reader, renderer, index) {
                 .Ok(frame) => .Some(move frame),
@@ -224,7 +224,7 @@ priv fn slideshow(req: Request, sheet: glyphbolt.ImageSheet, paths: [str], mode:
         return 2
     } }
     if count * cols * rows > MAX_PLAYBACK_WORK { return playback_limit(json) }
-    if req.animation_format.is_some() {
+    if saving_frames(req) {
         return publish_movie(req, count, mode, raster, json, paths) { index =>
             match try sheet.slide_grid(index % length) {
                 .Ok(grid) => .Some(FileFrame { grid: move grid, delay_ns: req.motion.slides_ms * 1_000_000 }),

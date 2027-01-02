@@ -1,0 +1,229 @@
+namespace glyphbolt
+
+// GBR1 stores complete, independently decodable terminal grids. There are
+// no fields for commands, terminal controls or external resources.
+pub const MAX_RECORDING_BYTES: u64 = 16 * 1024 * 1024
+pub const MAX_RECORDING_FRAMES: u64 = 65_536
+pub const MAX_RECORDING_CELLS: u64 = 128 * MAX_CELLS
+pub const MAX_RECORDING_RUNS: u64 = 65_536
+
+@derive(Copy, Eq)
+pub enum RecordingError { Invalid, Limit, InvalidFrame }
+
+pub fn RecordingError.message(error: RecordingError) -> str {
+    match error {
+        .Invalid => "Expected a complete GBR1 recording with safe text, valid colours, dimensions and timing.",
+        .Limit => "Reduce the recording size, dimensions, number of files or frame count.",
+        .InvalidFrame => "Use a frame index within the recording, starting at zero.",
+    }
+}
+
+priv fn recording_size(width: u64, height: u64, count: u64) fails { RecordingError } {
+    if width == 0 || height == 0 || count == 0 { fail .Invalid }
+    if width > MAX_WIDTH || height > MAX_HEIGHT || width * height > MAX_CELLS ||
+       count > MAX_RECORDING_FRAMES || width * height * count > MAX_RECORDING_CELLS { fail .Limit }
+}
+
+// Validate every scalar, including those inside a grapheme. Never repair
+// malformed text or pass a recorded control sequence through to the writer.
+priv fn run_width(text: str) -> u64 fails { RecordingError } {
+    if text.is_empty() { fail .Invalid }
+    let width = 0u64
+    let at = 0u64
+    let unused = Style {}
+    while at < text.len() {
+        let b = text.byte(at)
+        if b >= 32 && b < 127 && (at + 1 == text.len() || text.byte(at + 1) < 128) {
+            width += 1
+            at += 1
+            continue
+        }
+        let end = std.text.next_grapheme(text, at)
+        if end - at > MAX_MARK_BYTES { fail .Limit }
+        let cells = std.text.grapheme_width(text[at..end])
+        if cells == 0 || cells > 2 { fail .Invalid }
+        while at < end {
+            if skip_control(text, at, false, mut unused) != at { fail .Invalid }
+            at += std.text.decode_char(text, at).len
+        }
+        width += cells
+    }
+    width
+}
+
+priv fn colour_word(colour: Colour) -> u32 {
+    match colour {
+        .Default => 0xffff_ffff,
+        .Indexed(n) => 0x0100_0000 + n.to_u32(),
+        .Rgb { r, g, b } => (r.to_u32() << 16) | (g.to_u32() << 8) | b.to_u32(),
+    }
+}
+
+priv fn recorded_colour(word: u32) -> Colour fails { RecordingError } {
+    if word == 0xffff_ffff { return .Default }
+    if word > 0x0100_00ff { fail .Invalid }
+    if word >= 0x0100_0000 { return .Indexed((word & 255).to_u8()) }
+    .Rgb { r: (word >> 16).to_u8(), g: ((word >> 8) & 255).to_u8(), b: (word & 255).to_u8() }
+}
+
+/// Append grids of equal display extent. Only the encoded bytes accumulate.
+pub struct Recorder {
+    priv data: std.bytes.Bytes
+    priv width: u64 = 0
+    priv height: u64 = 0
+    priv frames: u64 = 0
+}
+
+pub fn Recorder.new() -> Recorder { Recorder { data: std.bytes.Bytes.new() } }
+
+/// Capture the visible runs, including painted spaces and viewport margins.
+/// A failed append leaves earlier frames intact.
+pub fn Recorder.add(mut rec: Recorder, grid: Grid, duration_us: u64, mode: ColourMode = .Truecolour,
+                    quantisation: Quantisation = .Rgb) fails { RecordingError } {
+    let width = grid.left + grid.columns
+    let height = grid.above + grid.lines
+    recording_size(width, height, rec.frames + 1)?
+    if duration_us < 1000 || duration_us > 60_000_000 || grid.top + grid.rows.len() > grid.lines { fail .Invalid }
+    let start = rec.data.len()
+    errdefer rec.data.truncate(start)
+    if rec.frames == 0 {
+        rec.data.push_str("GBR1")
+        rec.data.push_u32_le(width.to_u32())
+        rec.data.push_u32_le(height.to_u32())
+        rec.data.push_u32_le(0)
+    } else if rec.width != width || rec.height != height { fail .Invalid }
+    if rec.data.len() + 8 > MAX_RECORDING_BYTES { fail .Limit }
+    rec.data.push_u32_le(duration_us.to_u32())
+    let rows_at = rec.data.len()
+    rec.data.push_u32_le(0)
+    let rows = 0u32
+    let runs = 0u64
+    for y in 0..grid.rows.len() {
+        let row: view Row = grid.rows[y]
+        let (count, end) = visible_end(row, mode)
+        if count == 0 { continue }
+        runs += count
+        if runs > MAX_RECORDING_RUNS || rec.data.len() + 12 > MAX_RECORDING_BYTES { fail .Limit }
+        let x = grid.left + row.left
+        rec.data.push_u32_le((grid.above + grid.top + y).to_u32())
+        rec.data.push_u32_le(x.to_u32())
+        rec.data.push_u32_le(count.to_u32())
+        rows += 1
+        for i in 0..count {
+            let run: view Run = row.runs[i]
+            let n = if i + 1 == count { end } else { run.text.len() }
+            if rec.data.len() + 12 + n > MAX_RECORDING_BYTES { fail .Limit }
+            x += run_width(run.text[..n])?
+            if x > width { fail .Invalid }
+            let style = if mode is .Plain { Style {} } else { terminal_style(run.style, mode, quantisation) }
+            rec.data.push_u32_le(colour_word(style.fg))
+            rec.data.push_u32_le(colour_word(style.bg))
+            rec.data.push_u32_le(n.to_u32())
+            rec.data.push_str(run.text[..n])
+        }
+    }
+    rec.data.put_u32_le(rows_at, rows)
+    rec.width = width
+    rec.height = height
+    rec.frames += 1
+}
+
+pub fn Recorder.finish(move rec: Recorder) -> std.bytes.Bytes fails { RecordingError } {
+    if rec.frames == 0 { fail .Invalid }
+    rec.data.put_u32_le(12, rec.frames.to_u32())
+    move rec.data
+}
+
+@derive(Copy)
+priv struct RecordedPosition { offset: u64, time_us: u64 }
+
+/// Immutable validated data with an index of frame offsets and deadlines.
+pub struct Recording {
+    priv data: std.bytes.Bytes
+    priv positions: Vec<RecordedPosition>
+    priv width: u64
+    priv height: u64
+    priv duration: u64
+}
+
+pub fn Recording.extent(clip: Recording) -> (u64, u64) { (clip.width, clip.height) }
+pub fn Recording.frame_count(clip: Recording) -> u64 { clip.positions.len() }
+pub fn Recording.duration_us(clip: Recording) -> u64 { clip.duration }
+
+// Read untrusted lengths only after checking the containing header. During
+// indexing, validate one run at a time without constructing a grid. During
+// replay the bytes are immutable, so no second width/control scan is needed.
+priv fn read_recorded_frame(data: [u8], mut at: u64, width: u64, height: u64, decode: bool)
+    -> (Grid, u64) fails { RecordingError } {
+    if data.len() - at < 8 { fail .Invalid }
+    let duration = std.bytes.load_u32_le(data, at).to_u64()
+    let rows = std.bytes.load_u32_le(data, at + 4).to_u64()
+    if duration < 1000 || duration > 60_000_000 || rows > height { fail .Invalid }
+    at += 8
+    let grid = Grid { columns: width, lines: height }
+    let next = 0u64
+    let runs = 0u64
+    for _ in 0..rows {
+        if data.len() - at < 12 { fail .Invalid }
+        let y = std.bytes.load_u32_le(data, at).to_u64()
+        let x = std.bytes.load_u32_le(data, at + 4).to_u64()
+        let count = std.bytes.load_u32_le(data, at + 8).to_u64()
+        if y < next || y >= height || count == 0 || x + count > width { fail .Invalid }
+        next = y + 1
+        runs += count
+        if runs > MAX_RECORDING_RUNS { fail .Limit }
+        at += 12
+        let row = Row { left: x }
+        for _ in 0..count {
+            if data.len() - at < 12 { fail .Invalid }
+            let fg = recorded_colour(std.bytes.load_u32_le(data, at))?
+            let bg = recorded_colour(std.bytes.load_u32_le(data, at + 4))?
+            let n = std.bytes.load_u32_le(data, at + 8).to_u64()
+            at += 12
+            if n > data.len() - at || n > width * MAX_MARK_BYTES { fail .Invalid }
+            let text = std.text.from_utf8_slice(data[at..at + n]) ?? fail .Invalid
+            at += n
+            if decode { row.runs.push(Run { text: move text, style: Style { fg, bg } }) }
+            else {
+                x += run_width(text)?
+                if x > width { fail .Invalid }
+            }
+        }
+        if decode {
+            if grid.rows.is_empty() { grid.top = y }
+            while grid.top + grid.rows.len() < y { grid.rows.push(.{}) }
+            grid.rows.push(move row)
+        }
+    }
+    (move grid, duration)
+}
+
+/// Reject the entire input on any invalid frame, truncation or trailing data.
+pub fn Recording.open(move data: std.bytes.Bytes) -> Recording fails { RecordingError } {
+    if data.len() > MAX_RECORDING_BYTES { fail .Limit }
+    let src = data.view_of()
+    if src.len() < 16 || !src[..4].eq(b"GBR1") { fail .Invalid }
+    let width = std.bytes.load_u32_le(src, 4).to_u64()
+    let height = std.bytes.load_u32_le(src, 8).to_u64()
+    let count = std.bytes.load_u32_le(src, 12).to_u64()
+    recording_size(width, height, count)?
+    let positions: Vec<RecordedPosition> = []
+    let duration = 0u64
+    let at = 16u64
+    for _ in 0..count {
+        positions.push(RecordedPosition { offset: at, time_us: duration })
+        let (_, delay) = read_recorded_frame(src, mut at, width, height, false)?
+        duration += delay
+    }
+    if at != src.len() { fail .Invalid }
+    Recording { data: move data, positions: move positions, width, height, duration }
+}
+
+/// Direct access to any validated frame. Only the requested grid is decoded.
+pub fn Recording.frame(clip: Recording, index: u64) -> AnimationFrame fails { RecordingError } {
+    if index >= clip.frame_count() { fail .InvalidFrame }
+    let pos = clip.positions[index]
+    let at = pos.offset
+    let (grid, duration_us) = read_recorded_frame(clip.data.view_of(), mut at, clip.width, clip.height, true)?
+    AnimationFrame { index, time_us: pos.time_us, duration_us, grid: move grid }
+}

@@ -65,7 +65,7 @@ priv fn animate_command(req: Request, grid: glyphbolt.Grid, mode: glyphbolt.Colo
         report(json, "animation_error", "Reduce the frame count, dimensions or input size, or use --snapshot.")
         return 2
     }
-    if req.animation_format.is_some() {
+    if saving_frames(req) {
         let count = movie.frame_count()
         return publish_movie(req, count, mode, raster, json, []) { index =>
             match try movie.frame(index) {

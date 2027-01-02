@@ -8,7 +8,7 @@ priv const MAX_PLAYBACK_WORK: u64 = 128 * glyphbolt.MAX_CELLS
 priv const FRAME_WRITE_MS: u64 = 60_000
 
 priv fn playback_terminal(play: Playback, tty: bool) -> bool needs { std.sys.Stdio, std.sys.Env } fails { Usage } {
-    if play.snapshot.is_some() { return false }
+    if play.snapshot.is_some() || play.record { return false }
     let terminal = tty && std.sys.Env.var("TERM") != .Some("dumb")
     if play.picker && (!terminal || !std.sys.Stdio.is_tty(0) || (std.sys.Env.var("TERM") ?? "").is_empty()) {
         fail Usage { message: "Use --picker with ANSI terminal stdin and stdout. For scripts use --effect and --snapshot." }
@@ -40,11 +40,20 @@ priv fn fits_terminal(columns: u64, rows: u64) -> bool needs { std.os.Libc } {
 priv fn redraw(text: str, up: u64) -> str {
     let out = if up == 0 { "\r" } else { "\r\x1b[${up}A" }
     let next = 0u64
+    let rows = 0u64
     while next < text.len() {
         let start = next
         let end = std.bytes.next_line(text, mut next)
         if start > 0 { out.push("\n\r") }
         out.push("\x1b[2K")
+        rows += 1
+        // A shuffled clip can be shorter than its predecessor. Erase the
+        // exposed rows before writing the last line to preserve its cursor.
+        if next == text.len() && up + 1 > rows {
+            let extra = up + 1 - rows
+            for _ in 0..extra { out.push("\n\r\x1b[2K") }
+            out.push("\r\x1b[${extra}A")
+        }
         out.push(text[start..end])
     }
     move out
@@ -98,6 +107,7 @@ priv struct FrameWriter {
     clock: std.time.Timer
     active: bool = false
     epoch_us: u64 = 0
+    previous_cols: u64 = 0
     up: u64 = 0
     reposition: bool = false
     relative: bool = false
@@ -166,6 +176,9 @@ priv fn write_frame(mut writer: FrameWriter, text: str, cols: u64, rows: u64,
     let hold_us = if last { writer.hold_us } else { 0u64 }
     // A resized terminal may reflow the previous frame. Start a fresh
     // inline region below it. Only the alternate screen belongs to us.
+    // Only an in-place redraw needs the previous footprint to fit.
+    // A resized simulation starts a new region at the new dimensions.
+    let in_place = !writer.reposition && !writer.clear
     let bytes = if writer.relative {
         relative_rows(text, writer.up, cols, last && !writer.newline)
     } else if writer.clear {
@@ -184,6 +197,7 @@ priv fn write_frame(mut writer: FrameWriter, text: str, cols: u64, rows: u64,
             // The shell may have written a prompt. Resume below it and
             // exclude the time spent suspended from playback.
             if std.os.term_exit_resume_err_for(1) != 0 { return .WriteFailed }
+            in_place = false
             if writer.relative {
                 bytes = relative_rows(text, 0, cols, last && !writer.newline)
             } else if writer.up > 0 || writer.clear { bytes = redraw(text, 0) }
@@ -192,7 +206,9 @@ priv fn write_frame(mut writer: FrameWriter, text: str, cols: u64, rows: u64,
         }
         // Stop before a smaller terminal can wrap a line and make
         // relative cursor movement overwrite unrelated rows.
-        if !fits_terminal(cols, rows) { return .TooSmall }
+        let required_cols = if in_place { std.num.max(cols, writer.previous_cols) } else { cols }
+        let required_rows = if in_place { std.num.max(rows, writer.up + 1) } else { rows }
+        if !fits_terminal(required_cols, required_rows) { return .TooSmall }
         let write_start = writer.clock.elapsed_ns()
         if writer.keys.enabled {
             resumed = write_with_keys(mut writer.keys, bytes) catch { result => return result }
@@ -222,6 +238,7 @@ priv fn write_frame(mut writer: FrameWriter, text: str, cols: u64, rows: u64,
         start_us = std.num.min(due_us, writer.epoch_us + paused)
         resumed = true
     }
+    writer.previous_cols = cols
     writer.up = rows - 1
     .Done
 }

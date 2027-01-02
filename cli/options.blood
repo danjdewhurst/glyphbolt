@@ -1,7 +1,7 @@
 namespace cli
 
 @derive(Copy, Eq)
-priv enum Command { Default, Version, Exports, Text, Banner, Diagram, Draw, Fonts, Image, Animate, Simulate, Completions }
+priv enum Command { Default, Version, Exports, Text, Banner, Diagram, Draw, Fonts, Image, Animate, Simulate, Replay, Completions }
 
 @derive(Copy, Eq)
 priv enum FontAction { List, Inspect, Preview, Validate, Install }
@@ -112,9 +112,9 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
     }
     match key {
         "--seed" => {
-            if req.command is .Animate | .Simulate { req.seed = animation_number(key, value, 0, std.u64.MAX)? }
+            if req.command is .Animate | .Simulate | .Replay { req.seed = animation_number(key, value, 0, std.u64.MAX)? }
             else if req.command is .Image { req.seed = image_amount(value, std.u64.MAX)? }
-            else { fail Usage { message: "Use --seed with animate, simulate or image." } }
+            else { fail Usage { message: "Use --seed with animate, simulate, image or replay --shuffle." } }
         },
         "--input" => { req.input = value.clone() },
         "--control" => { req.control = value.clone() },
@@ -159,6 +159,13 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
         "--raster-font" => { req.raster_font = value.clone() },
         "--raster-bg" => { req.raster_bg = .Some(raster_background(value)?) },
         "--output" => { req.output = value.clone() },
+        "--record" => {
+            if !(req.command is .Animate | .Image | .Simulate | .Draw) {
+                fail Usage { message: "Use --record with animate, simulate, image playback or timed drawing." }
+            }
+            req.playback.record = true
+            req.output = value.clone()
+        },
         "--width" => { req.options.width = number(value, glyphbolt.MAX_WIDTH)? },
         "--height" => { req.options.height = number(value, glyphbolt.MAX_HEIGHT)? },
         "--tab-width" => { req.options.tab_width = number(value, glyphbolt.MAX_TAB)? },
@@ -186,7 +193,9 @@ priv fn set_value(mut req: Request, key: str, value: str) fails { Usage } {
             }
         },
         _ => {
-            if req.command is .Animate { return set_animation_value(mut req.playback, key, value)? }
+            if req.command is .Animate || (req.command is .Replay && (key is "--frames" | "--fps" | "--snapshot" | "--hold-ms")) {
+                return set_animation_value(mut req.playback, key, value)?
+            }
             if req.command is .Draw {
                 if key == "--step-ms" {
                     req.draw_timing = .Some(.Step(animation_number(key, value, 1, 60_000)?))
@@ -309,6 +318,10 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
                 "--preserve-colour" => { req.options.preserve_colour = true },
                 "--show-hardblank" => { req.fig.show_hardblank = true },
                 "--overwrite" => { req.overwrite = true },
+                "--shuffle" => {
+                    if !(req.command is .Replay) { fail Usage { message: "Use --shuffle with replay." } }
+                    req.playback.shuffle = true
+                },
                 "--list-effects" => {
                     if !(req.command is .Animate) { fail Usage { message: "Use --list-effects with animate." } }
                     req.playback.list_effects = true
@@ -322,7 +335,7 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
                     req.playback.picker = true
                 },
                 "--continuous" | "--alternate-screen" | "--no-newline" => {
-                    if !(req.command is .Animate | .Simulate | .Image | .Draw) {
+                    if !(req.command is .Animate | .Simulate | .Replay | .Image | .Draw) {
                         fail Usage { message: "Use this option with animation playback." }
                     }
                     match arg {
@@ -366,8 +379,8 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
             req.command = match arg {
                 "text" => .Text, "banner" => .Banner, "draw" => .Draw, "fonts" => .Fonts,
                 "image" => .Image, "diagram" => .Diagram, "animate" => .Animate,
-                "simulate" => .Simulate, "completions" => .Completions,
-                _ => fail Usage { message: "Expected text, banner, diagram, draw, fonts, image, animate, simulate or completions." },
+                "simulate" => .Simulate, "replay" => .Replay, "completions" => .Completions,
+                _ => fail Usage { message: "Expected text, banner, diagram, draw, fonts, image, animate, simulate, replay or completions." },
             }
         } else if req.command is .Image {
             if req.batch.files.len() >= glyphbolt.MAX_SHEET_IMAGES || arg.is_empty() ||
@@ -391,7 +404,14 @@ priv fn parse(args: Vec<str>) -> Request fails { Usage } {
     if req.command is .Exports && (!seen.is_empty() || req.operand.is_some()) {
         fail Usage { message: "Use --export-formats on its own." }
     }
-    if !req.help { check_export_options(mut req)? }
+    if !req.help {
+        if req.playback.record { check_record_options(mut req, seen)? }
+        check_export_options(mut req)?
+    }
+    if req.command is .Replay {
+        if !req.help { check_replay_options(mut req, seen)? }
+        return req
+    }
     if req.command is .Version && req.help {
         fail Usage { message: "Use --help or --version separately." }
     }

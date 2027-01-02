@@ -1,0 +1,52 @@
+namespace glyphbolt
+
+// Keep motion and host I/O out of these measurements. Use the same RGB
+// frames for capture, full validation and direct access.
+priv fn recording_frames() -> Vec<AnimationFrame> fails { RenderError, AnimationError } {
+    let grid = layout("Glyphbolt", font: .Banner, width: 80, height: 24, text_anchor: .Centre)?
+    let movie = grid.animate_sequence([.Waves, .Beams], 7, 1, frames: 9, fps: 12)?
+    let frames: Vec<AnimationFrame> = []
+    for i in 0..movie.frame_count() { frames.push(movie.frame(i)?) }
+    move frames
+}
+
+priv fn recording_bytes(frames: [AnimationFrame]) -> std.bytes.Bytes fails { RecordingError } {
+    let rec = Recorder.new()
+    for frame in frames { rec.add(frame.grid, frame.duration_us)? }
+    rec.finish()?
+}
+
+pub fn bench_recording_save(mut b: std.perf.Bencher) -> u64 {
+    let frames = recording_frames() ?? return 0
+    let total = 0u64
+    while b.step() {
+        let data = recording_bytes(frames) ?? return 0
+        total += data.len().black_box()
+    }
+    total
+}
+
+pub fn bench_recording_open(mut b: std.perf.Bencher) -> u64 {
+    let frames = recording_frames() ?? return 0
+    let data = recording_bytes(frames) ?? return 0
+    let total = 0u64
+    while b.step() {
+        let copy = std.bytes.Bytes.from_vec(data.view_of().to_vec())
+        let clip = Recording.open(move copy) ?? return 0
+        let frame = clip.frame(0) ?? return 0
+        total += (clip.duration_us() + frame.grid.to_text(.Truecolour).len()).black_box()
+    }
+    total
+}
+
+pub fn bench_recording_seek(mut b: std.perf.Bencher) -> u64 {
+    let frames = recording_frames() ?? return 0
+    let data = recording_bytes(frames) ?? return 0
+    let clip = Recording.open(move data) ?? return 0
+    let total = 0u64
+    while b.step() {
+        let frame = clip.frame(13) ?? return 0
+        total += frame.grid.to_text(.Truecolour).len().black_box()
+    }
+    total
+}

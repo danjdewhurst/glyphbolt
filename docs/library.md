@@ -13,7 +13,7 @@ assert grid.width() == 2
 assert grid.cell(2, 0).is_none()
 ```
 
-[Animate a grid](animation.md#blood-library) with `grid.animate_effect(.Wipe, 7, frames: 30)?`. Iterate or sample owned frames without a terminal. For custom motion, set waypoints and scene keys on a sprite.
+[Animate a grid](animation.md#blood-library) with `grid.animate_effect(.Wipe, 7, frames: 30)?`. Iterate or sample owned frames without a terminal. For custom motion, set waypoints and scene keys on a sprite. Use [`Recorder` and `Recording`](recordings.md#blood-library) to save and replay completed frames with their timing.
 
 [Save GIF or lossless WebP](animation-encoding.md#blood-library) with `glyphbolt.AnimationEncoder`. It accepts borrowed RGBA pixels. Use `glyphbolt.Rasterizer` to paint a series of grids with a shared font cache.
 

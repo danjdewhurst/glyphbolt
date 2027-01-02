@@ -22,7 +22,7 @@ printf 'A & B\n' | ./gbolt text --fg bright-blue --format bbcode
 
 Use `--format NAME` with `text`, `banner`, `diagram`, `image` or a `draw` script. An image batch produces one file with all margins, frames and labels. The live REPL displays terminal text only.
 
-To export a single frame, use `--snapshot N` with `animate`, `image`, [`simulate`](simulations.md), `draw --play` or `draw --step-ms N`. Count from zero. For an image, omit `--play` and `--slideshow-ms`. For a [timed drawing](drawing.md#timed-drawing), the snapshot keeps the common bounds of the full pass.
+To export a single frame, use `--snapshot N` with `animate`, [`replay`](recordings.md), `image`, [`simulate`](simulations.md), `draw --play` or `draw --step-ms N`. Count from zero. For an image, omit `--play` and `--slideshow-ms`. For a [timed drawing](drawing.md#timed-drawing), the snapshot keeps the common bounds of the full pass.
 
 For [animated GIF and WebP](animation-encoding.md), use finite playback and omit `--snapshot`. Omit `--no-newline` and `--links` with explicit formats. Run `glyphbolt --export-formats` for output names and `glyphbolt image --formats` for image decoders.
 

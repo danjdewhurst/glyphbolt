@@ -44,7 +44,7 @@ priv fn simulation_command(req: Request, opts: glyphbolt.Options, terminal: bool
         return publish(req, frame_text(frame.grid, opts.colour, play.newline), json)
     }
 
-    if req.animation_format.is_some() {
+    if saving_frames(req) {
         return publish_movie(req, frames, opts.colour, raster, json, []) { index =>
             if index != 0 { sim.advance() }
             let frame = sim.frame()
