@@ -81,6 +81,35 @@ test "escaped graph separators keep label rows separate from physical source lin
     assert (try parse_flowchart("graph LR\\nA --> B\\nC -->")) is .Err(e) && e.line == 1 && e.kind == .Edge
 }
 
+test "escaped breaks inside a compound shape need its full closing delimiter" {
+    for (form, first) in [("((Build (CI)\\nstep))", "Build (CI)"),
+                          ("(((End (x)\\nstep)))", "End (x)"),
+                          ("{{Use {x}\\nstep}}", "Use {x}"),
+                          (">x -> y\\nstep]", "x -> y")] {
+        let chart = parse_flowchart("graph LR; A$form --> B\\nC")?
+        assert chart.items[1].label.lines == [first.clone(), "step"].to_vec()
+        assert chart.node_count() == 3 && chart.edge_count() == 1
+    }
+    let group = parse_flowchart("graph\\nsubgraph A > B\\nX\\nend")?
+    assert group.items[1].label.lines[0] == "A > B"
+    assert group.items[2].parent == 1
+}
+
+test "flowchart edge text cannot open a node or borrow a later arrow" {
+    for (begin, end) in [("--", "-->"), ("==", "==>"), ("-.", ".->")] {
+        for range in ["[0, 10)", "(a, b]", "{n", "v > 2"] {
+            let graph = parse_flowchart("graph LR\nA $begin $range $end B\nC[Next]")?
+            assert graph.edges[0].label == range && graph.items[3].line == 3
+        }
+        for divider in [";", "%%", "\\n"] {
+            let src = "graph\nA $begin text $divider B $end C"
+            assert (try parse_flowchart(src)) is .Err(e) && e.line == 2 && e.kind == .Label
+        }
+        let quoted = parse_flowchart("graph\nA $begin \"[a; %%]\" $end C")?
+        assert quoted.edges[0].label == "[a; %%]"
+    }
+}
+
 test "multiline flowchart diagnostics identify the opening label or the failing physical line" {
     let errors: Vec<(str, u64, DiagramProblem)> = [
         ("A[one\ntwo", 2, .Label), ("A[one\nB[next]", 2, .Label),

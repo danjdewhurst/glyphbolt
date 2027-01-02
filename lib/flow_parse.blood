@@ -110,7 +110,8 @@ priv fn flow_slant_quote(input: str, start: u64) -> bool {
 }
 
 // Delimiters, comments and link operators in quoted labels are literal.
-priv fn flow_label_end(src: str, start: u64, close: str, mut quoted: bool) -> Option<u64> {
+priv fn flow_label_end(src: str, start: u64, close: str, mut quoted: bool,
+                       inline_edge: bool = false) -> Option<u64> {
     let at = start
     while at < src.len() {
         let b = src.byte(at)
@@ -119,6 +120,10 @@ priv fn flow_label_end(src: str, start: u64, close: str, mut quoted: bool) -> Op
             continue
         }
         if b == '"' { quoted = !quoted }
+        // Bare edge text ends at a statement or comment boundary. A later
+        // arrow in another statement must never close an unfinished edge.
+        if inline_edge && !quoted && (b == ';' || (b == '%' && src[at..].starts_with("%%")) ||
+                                     (b == '\\' && src[at..].starts_with("\\n"))) { return .None }
         if !quoted && b == close.byte(0) && (close.len() == 1 || src[at..].starts_with(close)) {
             return .Some(at)
         }
@@ -269,11 +274,11 @@ priv fn flow_endpoints(mut parser: FlowParser, src: str, mut at: u64, mut line: 
     }
 }
 
-priv fn flow_arrow(src: str, mut at: u64, line: u64) -> (FlowArrow, str) fails { DiagramError } {
-    let invalid = diagram_error(line, .Edge)
+// Recognise a whole connector in both passes. In a labelled edge like
+// -- [0, 10) -->, the bracket belongs to the edge, not the next node.
+priv fn flow_connector(src: str, mut at: u64) -> Option<(FlowArrow, str)> {
     let tail: view str = src[at..]
     let arrow = FlowArrow {}
-    let label = ""
     if tail.starts_with("<-->") {
         arrow.both = true
         at += 4
@@ -293,9 +298,19 @@ priv fn flow_arrow(src: str, mut at: u64, line: u64) -> (FlowArrow, str) fails {
         if stop == ".->" { arrow.stroke = .Dotted }
         if stop == "==>" { arrow.stroke = .Thick }
         at += 2
+        return .Some((arrow, stop))
+    } else { return .None }
+    .Some((arrow, ""))
+}
+
+priv fn flow_arrow(src: str, mut at: u64, line: u64) -> (FlowArrow, str) fails { DiagramError } {
+    let invalid = diagram_error(line, .Edge)
+    let .Some((arrow, stop)) = flow_connector(src, mut at) else { fail invalid }
+    let label = ""
+    if !stop.is_empty() {
         let words = flow_delimited(src, mut at, stop, line)?
         label = words.lines[0].clone()
-    } else { fail invalid }
+    }
     diagram_gap(src, mut at)
     if at < src.len() && src.byte(at) == '|' {
         if !label.is_empty() { fail invalid }
@@ -477,17 +492,20 @@ priv fn flow_single_line(src: view str) -> bool {
     false
 }
 
-// Continue a square-bracketed field only. Retain its original source
-// slice so punctuation inside a quoted label never starts a statement.
-priv fn flow_bracket_end(src: str, start: u64, mut rows: FlowLines) -> u64 fails { DiagramError } {
+// Skip the same full delimiter as flow_node. A single ')' in a circle
+// or '}' in a hexagon is ordinary label text. Only a square-bracketed
+// node can continue on another physical line.
+priv fn flow_shape_end(src: str, start: u64, mut rows: FlowLines) -> u64 fails { DiagramError } {
     let first = rows.number
     let (open, close, _) = flow_shape_delimiters(src[start..rows.end])
+    let multiline = src.byte(start) == '[' || close == "])"
     let label = start + open
     let at = label
     let quoted = false
     if close == "]" && flow_slant_quote(src, label) { at += 1 }
     loop {
         if flow_label_end(src[..rows.end], at, close, mut quoted) is .Some(end) { return end + close.len() }
+        if !multiline { fail diagram_error(first, .Label) }
         // Allow the slash markers and one extra byte per CRLF.
         let breaks = rows.number - first
         if rows.end - label > MAX_DIAGRAM_LABEL + 2 + breaks { fail diagram_error(first, .Limit) }
@@ -506,7 +524,6 @@ priv fn flow_statements(mut parser: FlowParser, src: str, mut rows: FlowLines) f
     let quoted = false
     let closer = 0u8
     let attributes = false
-    let asymmetric = false
     // A physical comment stays intact unless this line already uses
     // escaped separators, including the one just after a graph header.
     let escaped = start >= 2 && src.byte(start - 2) == '\\' && src.byte(start - 1) == 'n'
@@ -529,7 +546,7 @@ priv fn flow_statements(mut parser: FlowParser, src: str, mut rows: FlowLines) f
         if !quoted {
             if closer != 0 {
                 if b == closer { closer = 0; attributes = false }
-            } else if b == ';' || (!asymmetric && b == '\\' && raw[at..].starts_with("\\n")) ||
+            } else if b == ';' || (b == '\\' && raw[at..].starts_with("\\n")) ||
                       (b == '%' && raw[at..].starts_with("%%")) {
                 let statement = std.text.trim_view(raw[start..at])
                 if !statement.is_empty() { flow_statement(mut parser, statement, line)? }
@@ -543,19 +560,26 @@ priv fn flow_statements(mut parser: FlowParser, src: str, mut rows: FlowLines) f
                 }
                 start = at + 1
                 line = rows.number
-                asymmetric = false
                 single_line = flow_single_line(raw[start..])
-            } else if !single_line && (b == '[' || (b == '(' && raw[at..].starts_with("(["))) {
+            } else if !single_line && (b is '-' | '=' | '<') {
+                if flow_connector(raw, mut at) is .Some((_, stop)) {
+                    if !stop.is_empty() {
+                        let end = flow_label_end(raw, at, stop, mut quoted, true) ?? fail diagram_error(rows.number, .Label)
+                        at = end + stop.len()
+                    }
+                    continue
+                }
+            } else if b == '{' && at > start && raw.byte(at - 1) == '@' {
+                attributes = true
+                closer = '}'
+            } else if !single_line && (b is '[' | '(' | '{' | '>') {
                 let opening = rows.number
-                at = flow_bracket_end(src, at, mut rows)?
+                at = flow_shape_end(src, at, mut rows)?
                 if rows.number != opening { escaped = false }
                 raw = src[..rows.end]
                 continue
             } else {
                 closer = match b { '[' => ']', '(' => ')', '{' => '}', '|' => '|', _ => 0 }
-                attributes = b == '{' && at > start && raw.byte(at - 1) == '@'
-                if b == '>' { asymmetric = at > start && !(raw.byte(at - 1) is '-' | '=') }
-                if b == ']' { asymmetric = false }
             }
         }
         at += 1

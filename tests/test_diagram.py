@@ -105,6 +105,20 @@ class DiagramCLI(unittest.TestCase):
             self.assertIn(b"] ; %%", actual)
             self.assertIn(b"???" if "--ascii" in flags else "界é".encode(), actual)
 
+    def test_flowchart_brackets_and_angles_are_scoped_to_their_field(self):
+        for source, label in [(r"A((Build (CI)\nstep))", b"Build (CI)"), (r"A(((End (x)\nstep)))", b"End (x)"),
+                              (r"A{{Use {x}\nstep}}", b"Use {x}"), (r"A>x -> y\nstep]", b"x -> y")]:
+            art = self.render("graph LR; " + source + " --> B", "--ascii")
+            self.assertIn(label, art)
+            self.assertIn(b"step", art)
+        src = "graph LR\nA -- [0, 10) --> B\nC[Next]"
+        art = self.render(data=src.encode())
+        self.assertIn(b"[0, 10)", art)
+        self.assertIn(b"Next", art)
+        self.assertEqual(art, self.render(src.replace("\n", r"\n")))
+        self.assertEqual(self.render(r"graph\nsubgraph A > B\nX\nend"),
+                         self.render("graph\nsubgraph A > B\nX\nend"))
+
     def test_bracketed_label_errors_keep_physical_lines_after_frontmatter(self):
         for bad, line, kind in (
             ('A["one\ntwo]', 5, "label"), ("A[one\nB[other]", 5, "label"),

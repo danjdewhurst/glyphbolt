@@ -22,7 +22,7 @@ set -eu
   --ascii --no-colour --json-errors | cmp benchmarks/orders.txt -
 ```
 
-For generated sources, use a [supported shape name](diagrams.md#shape-and-label-attributes). Quote labels that contain punctuation. A rejected attribute block exits with 2. Read `line` and `kind` from stderr. For example, `node` can mean an unknown shape or repeated field, and `label` can mean an unclosed quote.
+For generated sources, use a [supported shape name](diagrams.md#shape-and-label-attributes). Quote labels that contain punctuation. A rejected attribute block exits with 2. Read `line` and `kind` from stderr. For example, `node` can mean an unknown shape or repeated field, and `label` can mean an unclosed quote. A label that exceeds the row or byte limit can report `limit` before its closing delimiter.
 
 To check [multiline labels](diagrams.md#multiline-node-labels), preserve physical line breaks when passing the source. Compare the 40-column output with the stored rendering.
 

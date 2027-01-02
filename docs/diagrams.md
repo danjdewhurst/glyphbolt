@@ -84,7 +84,7 @@ You can also pass a graph as one shell argument with literal `\n` between statem
 ./gbolt diagram 'graph LR\nA["Read\norder"] --> B\nB --> C' --padding 0
 ```
 
-An escaped statement separator also lets the next `\n` end a `%%` comment on that source line. Otherwise a comment runs to the physical line end. Escaped breaks never change the source line in a diagnostic. An unclosed label reports its opening line. A bad edge after the closing bracket reports the line with the operator.
+An escaped statement separator also lets the next `\n` end a `%%` comment on that source line. Otherwise a comment runs to the physical line end. Escaped breaks never change the source line in a diagnostic. An unclosed label reports its opening line. If it exceeds 32 rows or 1,024 bytes before the closing delimiter, the diagnostic kind is `limit`. A bad edge after the closing bracket reports the line with the operator.
 
 ### Links to named subgraphs
 
