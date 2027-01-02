@@ -38,7 +38,7 @@ AIC = ascii-image-converter. TTE = TerminalTextEffects. Mermaid = mermaid-ascii.
 
 | Feature | Glyphbolt | FIGlet.js | pyfiglet | FIGlet | TOIlet | Charcoal |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Render arbitrary text as large banners | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| Render arbitrary text in large banners | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Load external FIGlet (.flf) fonts | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Load TOIlet (.tlf) fonts | ✓ | ◐ | ✓ | ✓ | ✓ | ✗ |
 | Read ZIP-compressed font files directly | ✓ | ✗ | ✓ | ✓ | ✓ | ✗ |

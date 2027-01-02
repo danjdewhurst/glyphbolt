@@ -87,14 +87,14 @@ priv fn add_row(mut grid: Grid, letters: [Cell], opts: Options) fails { RenderEr
     }
 }
 
-// Plain ASCII and single box-drawing characters cannot join one another.
+// ASCII, box drawing and block elements cannot join one another.
 // Avoid building and segmenting a temporary string for each stroke of a
 // FIGfont or border. Still check either next to a modifier or a Prepend.
 priv fn simple_stroke(glyph: str) -> bool {
     if glyph.len() == 1 { return true }
     if glyph.len() != 3 { return false }
     let code = std.text.decode_char(glyph, 0).c
-    code >= 0x2500 && code <= 0x257f
+    code >= 0x2500 && code <= 0x259f
 }
 
 // Adjacent regional indicators, among others, can turn into a different

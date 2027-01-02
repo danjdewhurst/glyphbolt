@@ -91,6 +91,10 @@ test "short FIGfonts place missing graphemes on the baseline and preserve bounda
     let aligned = Options { width: 4, text_anchor: .E }
     let padded = render_figfont("🏽", one, aligned)?
     assert padded == "  \u{200b}🏽\n" && std.text.str_width(padded) == 4
+    let grid_padded = layout_figfont("🏽", one, aligned)?
+    assert exported(grid_padded, .Irc)? == padded
+    assert exported(grid_padded, .BBCode)? == "[font=monospace]${padded}[/font]\n"
+    assert exported(grid_padded, .Troff)?.contains("  \\[u200B]\\[u1F3FD]")
     let shifted = Options { width: 2, viewport_width: 4, canvas_anchor: .E }
     assert render_figfont("🏽", one, shifted)? == padded
     assert render_figfont("␡", one, opts)? == "␡\n"
@@ -133,4 +137,11 @@ test "a shared FIGlet budget includes work in earlier renders" {
     assert grid.to_text(.Plain) == "AB\n"
     assert work == 3
     assert (try layout_figfont_bounded("AB", font, .{}, .{}, mut work)) is .Err(.Limit)
+}
+
+test "mapped block elements keep their width next to a modifier" {
+    let source = "flf2a$ 1 1 8 -1 0\n"
+    for _ in 0..95 { source.push("█▀▄▌░@@\n") }
+    let font = parse_figfont(source)?
+    assert render_figfont("AA\u{200b}🏽", font, Options {})? == "█▀▄▌░█▀▄▌░\u{200b}🏽\n"
 }

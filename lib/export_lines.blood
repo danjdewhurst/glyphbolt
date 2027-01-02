@@ -129,7 +129,11 @@ priv fn export_lines(grid: Grid, format: ExportFormat, opts: ExportOptions)
             out.push_str("\\&")
         }
         if count > 0 {
-            for _ in 0..grid.left + row.left { out.push_byte(' ') }
+            let padding = grid.left + row.left
+            for _ in 0..padding { out.push_byte(' ') }
+            if padding_boundary(row, padding) {
+                out.push_str(if format is .Troff { "\\[u200B]" } else { "\u{200b}" })
+            }
         }
         for i in 0..count {
             let run: view Run = row.runs[i]

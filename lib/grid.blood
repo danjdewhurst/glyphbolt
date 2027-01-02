@@ -160,6 +160,15 @@ priv fn repeat_cells(mut out: str, text: str) {
     out.push(text[literal..])
 }
 
+// Stored rows omit indentation. Keep a leading modifier separate from
+// the last space when a line writer materialises the padding.
+priv fn padding_boundary(row: Row, padding: u64) -> bool {
+    if padding == 0 { return false }
+    let first: view str = row.runs[0].text
+    !first.is_empty() && first.byte(0) >= 128 &&
+        joins_glyphs(" ", first[..std.text.next_grapheme(first, 0)])
+}
+
 // A row restores the default style before another image or a line break.
 priv fn write_row(mut out: str, row: Row, left: u64, mode: ColourMode, quantisation: Quantisation,
                   compress: bool) {
@@ -168,15 +177,7 @@ priv fn write_row(mut out: str, row: Row, left: u64, mode: ColourMode, quantisat
     if count == 0 { return }
     let padding = left + row.left
     std.text.push_pad_start(mut out, "", padding, std.text.Char(32))
-    // Stored rows omit indentation. A leading modifier in a short font
-    // must not attach to its final space when we materialise the padding.
-    if padding > 0 {
-        let first: view str = row.runs[0].text
-        if !first.is_empty() && first.byte(0) >= 128 &&
-           joins_glyphs(" ", first[..std.text.next_grapheme(first, 0)]) {
-            out.push("\u{200b}")
-        }
-    }
+    if padding_boundary(row, padding) { out.push("\u{200b}") }
     for i in 0..count {
         let run: view Run = row.runs[i]
         let next = terminal_style(run.style, mode, quantisation)
