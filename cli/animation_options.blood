@@ -172,6 +172,8 @@ One frame shows the finished text. Use --output with --snapshot or --format gif 
   --fx-NAME VALUE    Set a declared number or quoted #RRGGBB colour.
                      Run animate --plugin FILE --help for names, bounds
                      and defaults. No plugins are loaded automatically.
+                     With --json-errors, invalid_plugin includes line
+                     (1-based, or 0 if no source line applies).
   --picker           Browse effects on an ANSI terminal (stdin and stdout,
                      40x8 or larger). Start with TEXT, --input FILE or
                      Glyphbolt, one named effect and the middle frame.

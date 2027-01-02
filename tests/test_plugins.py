@@ -49,6 +49,7 @@ class PluginTests(unittest.TestCase):
         self.assertIn(b"Custom effect arc\n", help_text)
         self.assertIn(b"--fx-rise N  0..24 (default 9)", help_text)
         self.assertIn(b"--fx-glow HEX  #RRGGBB (default #ffac42)", help_text)
+        self.assertIn(b"invalid_plugin includes line", help_text)
         self.path.write_text("effect new\nnumber frames 2 0 4\noffset $frames 0")
         custom = self.both(*self.plugin, "--help", **closed)
         self.assertIn(b"--fx-frames N  0..4 (default 2)", custom)
