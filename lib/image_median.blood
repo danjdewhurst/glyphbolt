@@ -33,7 +33,7 @@ priv fn median_channel(mut bins: [u32], used: view [u64; 12], channel: u64, tota
     pair * total / 2
 }
 
-priv fn median_sample(src: view PixelImage, opts: ImageOptions, horizontal: SampleSpan,
+priv fn median_sample(src: PixelView, opts: ImageOptions, horizontal: SampleSpan,
                       vertical: SampleSpan, w: u64, h: u64, mut bins: [u32]) -> ImageSample {
     let used = [0u64; 12]
     let total = 0u64
@@ -61,7 +61,7 @@ priv fn median_sample(src: view PixelImage, opts: ImageOptions, horizontal: Samp
 // One axis can shrink while the other grows by thousands. Reuse any
 // repeated single-row or single-column footprint. A source interval then
 // participates in at most two boundary spans and one interior span per axis.
-priv fn median_row(src: view PixelImage, opts: ImageOptions, mut plan: ImageSampler,
+priv fn median_row(src: PixelView, opts: ImageOptions, mut plan: ImageSampler,
                    y: u64, mut band: Vec<ImageSample>, offset: u64) {
     let vertical = sample_span(y, src.height, plan.height, opts.flip_y)
     let one_row = vertical.end == vertical.first + 1

@@ -42,13 +42,13 @@ test "GIF animation reads timing, partial images, previous and background dispos
         let .Some(frame) = reader.next()? else { assert false; return }
         assert frame.index == i && frame.delay_ms == delays[i]
         assert frame.delay_ns == delays[i] * 1_000_000
-        assert frame.pixels.rgba.view_of().eq(expected[i])
+        assert frame.pixels.rgba.eq(expected[i])
         frame.pixels.validate()?
     }
     assert reader.next()? is .None && reader.next()? is .None
     reader.rewind()?
     let .Some(first) = reader.next()? else { assert false; return }
-    assert first.index == 0 && first.pixels.rgba.view_of().eq(decode_image(data)?.rgba.view_of())
+    assert first.index == 0 && first.pixels.rgba.eq(decode_image(data)?.rgba.view_of())
     let grid = first.pixels.to_grid(ImageOptions { width: 2, symbols: .Blocks, palette: .Rgb })?
     assert grid.width() == 2 && grid.height() == 1
     assert grid.cell(0, 0) is .Some(c) && c.style.fg is .Rgb { r: 255, g: 0, b: 0 }
@@ -67,7 +67,7 @@ test "GIF animation seeks in either direction and leaves the next frame ready" {
     assert reader.select(1)? is .Some(blue) && blue.pixels.rgba[2] == 255
     assert reader.select(1)? is .Some(same) && same.delay_ms == 30
     let .Some(again) = reader.next()? else { assert false; return }
-    assert again.pixels.rgba.view_of().eq(copy.rgba.view_of())
+    assert again.pixels.rgba.eq(copy.rgba.view_of())
     let forever = animation_gif(.Some(0))
     assert open_animation(forever)?.info().plays() == 0
 }
@@ -105,7 +105,7 @@ test "GIF animation clips offscreen updates and skips unrelated extension sub-bl
     let reader = open_animation(data)?
     assert reader.info().plays() == 5
     let .Some(frame) = reader.select(1)? else { assert false; return }
-    assert frame.pixels.rgba.view_of().eq(b"\xff\x00\x00\xff\x00\x00\x00\x00")
+    assert frame.pixels.rgba.eq(b"\xff\x00\x00\xff\x00\x00\x00\x00")
     assert reader.next()? is .Some(third) && third.pixels.rgba[5] == 255
     let hints = animation_gif()
     hints[40] = 2

@@ -22,7 +22,7 @@ test "WebP animation reads VP8L, half-unit offsets, explicit source, alpha over 
     assert info.format is .Webp && info.width == 5 && info.height == 1
     assert info.frame_count == 4 && info.loop_count == .Some(2) && info.plays() == 2
     let .Some(first) = reader.next()? else { assert false; return }
-    assert first.delay_ms == 12 && first.pixels.rgba.view_of().eq(decode_image(data)?.rgba.view_of())
+    assert first.delay_ms == 12 && first.pixels.rgba.eq(decode_image(data)?.rgba.view_of())
     let .Some(second) = reader.next()? else { assert false; return }
     assert second.delay_ms == 40
     assert second.pixels.rgba[8..16].eq(b"\x00\xa9\x54\xc0\x7e\x7f\x00\xff")
@@ -89,7 +89,7 @@ test "WebP animation skips blending only inside a cleared rectangle" {
     webp_test_frame(mut data, 0, 0, 3, 1, 30, 0, top[12..])
     let reader = open_animation(data)?
     let .Some(last) = reader.select(2)? else { assert false; return }
-    assert last.pixels.rgba.view_of().eq(b"\x86\x41\x8e\xff\x86\x41\x8e\xff\xff\x7b\x37\x87")
+    assert last.pixels.rgba.eq(b"\x86\x41\x8e\xff\x86\x41\x8e\xff\xff\x7b\x37\x87")
 }
 
 test "WebP animation bounds the complete container including chunks after the first frame" {

@@ -41,7 +41,7 @@ pub struct ImageAnimationFrame {
     pub index: u64
     pub delay_ms: u64
     pub delay_ns: u64
-    pub pixels: view PixelImage
+    pub pixels: PixelView
 }
 
 /// Borrows one immutable source. Never stores a decoded frame sequence.
@@ -148,18 +148,13 @@ pub fn ImageAnimation.rewind(mut reader: ImageAnimation) fails { ImageError } {
     reader.error = .None
 }
 
-priv fn advance_gif(data: [u8], mut gif: image.GifReader, count: u64, mut rgba: Vec<u8>)
-    -> u64 fails { ImageError } {
+priv fn advance_gif(data: [u8], mut gif: image.GifReader, count: u64) -> u64 fails { ImageError } {
     let delay = 0u64
     for _ in 0..count {
         let frame = image.gif_next(data, mut gif) catch { e => fail image_error(e) }
         let .Some(timing) = frame else { fail .Invalid }
         delay = timing.delay_ms.to_u64() * 1_000_000
     }
-    // GifReader lends its own image.Image. Reuse a single PixelImage
-    // buffer and skip the copy entirely for intermediate frames of a seek.
-    rgba.clear()
-    rgba.push_bytes(gif.frame().pixels.view_of())
     delay
 }
 
@@ -167,7 +162,7 @@ priv fn advance_animation(mut reader: ImageAnimation, index: u64) -> u64 fails {
     if reader.info.format is .Gif {
         let count = index + 1 - reader.cursor
         let .Some(gif) = std.mem.replace<Option<image.GifReader>>(mut reader.gif, .None) else { fail .Invalid }
-        let delay = advance_gif(reader.data, mut gif, count, mut reader.canvas.rgba)?
+        let delay = advance_gif(reader.data, mut gif, count)?
         reader.gif = .Some(move gif)
         return delay
     }
@@ -192,9 +187,12 @@ pub fn ImageAnimation.select(mut reader: ImageAnimation, index: u64)
         } }
         reader.cursor = index + 1
     }
+    let pixels = if reader.gif.view_of() is .Some(gif) {
+        PixelView { width: reader.info.width, height: reader.info.height, rgba: gif.frame().pixels.view_of() }
+    } else { reader.canvas.pixels() }
     .Some(ImageAnimationFrame {
         index, delay_ms: (reader.delay_ns + 500_000) / 1_000_000,
-        delay_ns: reader.delay_ns, pixels: reader.canvas,
+        delay_ns: reader.delay_ns, pixels,
     })
 }
 

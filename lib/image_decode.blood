@@ -24,6 +24,24 @@ pub struct PixelImage {
     pub rgba: Vec<u8>
 }
 
+/// A read-only RGBA8 canvas with the same row order as PixelImage.
+/// Borrowing the decoder's canvas avoids a second copy of each GIF frame.
+@derive(Copy)
+pub struct PixelView {
+    pub width: u64
+    pub height: u64
+    pub rgba: [u8]
+}
+
+pub fn PixelImage.pixels(src: view PixelImage) -> PixelView from { src } {
+    PixelView { width: src.width, height: src.height, rgba: src.rgba.view_of() }
+}
+
+/// Copy the pixels when the result must outlive its source.
+pub fn PixelView.to_owned(src: PixelView) -> PixelImage {
+    PixelImage { width: src.width, height: src.height, rgba: src.rgba.to_vec() }
+}
+
 priv fn check_image_size(width: u64, height: u64, max_pixels: u64 = MAX_IMAGE_PIXELS) fails { ImageError } {
     if width == 0 || height == 0 { fail .Invalid }
     if width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE || width * height > max_pixels {
@@ -33,6 +51,10 @@ priv fn check_image_size(width: u64, height: u64, max_pixels: u64 = MAX_IMAGE_PI
 
 /// Validate caller-supplied pixels before indexing or allocating by size.
 pub fn PixelImage.validate(src: view PixelImage) fails { ImageError } {
+    src.pixels().validate()?
+}
+
+pub fn PixelView.validate(src: PixelView) fails { ImageError } {
     check_image_size(src.width, src.height)?
     if src.rgba.len() != src.width * src.height * 4 { fail .Invalid }
 }

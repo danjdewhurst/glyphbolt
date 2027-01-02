@@ -88,7 +88,7 @@ priv struct ImageSampler {
     median_y: u64 = MAX_IMAGE_SIDE
 }
 
-priv fn image_sampler(src: view PixelImage, shape: ImageShape, opts: ImageOptions) -> ImageSampler {
+priv fn image_sampler(src: PixelView, shape: ImageShape, opts: ImageOptions) -> ImageSampler {
     let width = shape.columns * shape.across
     let height = shape.rows * shape.down
     // Usually reduce source columns vertically, then combine horizontally.
@@ -109,7 +109,7 @@ priv fn image_sampler(src: view PixelImage, shape: ImageShape, opts: ImageOption
     move plan
 }
 
-priv fn sample_row(src: view PixelImage, opts: ImageOptions, mut plan: ImageSampler,
+priv fn sample_row(src: PixelView, opts: ImageOptions, mut plan: ImageSampler,
                    y: u64, mut band: Vec<ImageSample>, offset: u64) {
     let vertical = sample_span(y, src.height, plan.height, opts.flip_y)
     for sum in mut plan.sums { sum = .{} }

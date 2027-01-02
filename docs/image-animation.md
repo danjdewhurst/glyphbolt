@@ -20,10 +20,12 @@ fn snapshot(data: [u8], index: u64) -> Option<glyphbolt.Grid>
 }
 ```
 
-`ImageAnimationFrame.pixels` borrows a [straight RGBA8 image](images.md) with
-four bytes per pixel in row order. The borrow lasts until you change the
-reader. Use `frame.pixels.to_owned()` to keep a copy. The reader itself
-borrows the original bytes. Keep them alive and unchanged while reading.
+`ImageAnimationFrame.pixels` is a `PixelView` with pixel dimensions
+`width` and `height`. Its `rgba` slice holds four straight RGBA8 bytes
+per pixel in row order. The view borrows the decoder's canvas until you
+change the reader. Use `frame.pixels.to_owned()` to keep a `PixelImage`
+copy. The reader itself borrows the original bytes. Keep them alive and
+unchanged while reading.
 
 ## Read one pass
 

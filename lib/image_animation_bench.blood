@@ -58,7 +58,7 @@ test "animation benchmark compares identical first frames and reaches the last r
     let reader = open_animation(data)?
     assert reader.info().frame_count == 24
     let .Some(first) = reader.next()? else { assert false; return }
-    assert first.pixels.rgba.view_of().eq(decode_image(data)?.rgba.view_of())
+    assert first.pixels.rgba.eq(decode_image(data)?.rgba.view_of())
     let at = (162u64 * 320 + 294) * 4
     assert first.pixels.rgba[at..at + 4].eq(b"\x26\xa2\x32\xff")
     let .Some(last) = reader.select(23)? else { assert false; return }

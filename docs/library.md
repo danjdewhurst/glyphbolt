@@ -45,7 +45,7 @@ let matched = pixels.to_grid(width: 72, symbols: .Match(move shapes))?.to_text(.
 let words = pixels.to_grid(width: 72, symbols: .Repeat("Glyphbolt"), threshold: 96)?.to_text(.Plain)
 ```
 
-For animated input, [open an animation](image-animation.md) and use `select` or `next` to borrow a composited frame. For repeated renders prepare an `ImageRenderer` once to reuse the validated ramp.
+For animated input, [open an animation](image-animation.md) and use `select` or `next` to borrow a composited frame. For repeated renders prepare an `ImageRenderer` once to reuse the validated ramp. Pass a `PixelView` to `renderer.render`. Use `image.pixels()` to borrow the pixels of a `PixelImage`.
 
 Choose [image colours](images.md#choosing-colours) before sampling. Then encode the same grid with `.Ansi` (16 colours), `.Indexed` (256), `.Truecolour` or `.Plain`. The optional second argument to `to_text` defaults to `.Rgb`. It affects only 16- and 256-colour output.
 

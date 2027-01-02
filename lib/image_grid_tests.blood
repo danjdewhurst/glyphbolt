@@ -166,13 +166,27 @@ test "prepared image renderer fits the next source and checks its pixel buffer" 
     let renderer = ImageRenderer.new(options.clone())?
     for src in [still(2, 1, [255, 0]), still(1, 2, [0, 255])] {
         let (width, height) = renderer.size(src.width, src.height)?
-        let grid = renderer.render(src)?
+        let grid = renderer.render(src.pixels())?
         assert grid.width() == width && grid.height() == height
         assert grid.to_text(.Plain) == src.to_grid(options)?.to_text(.Plain)
     }
     let short = PixelImage { width: 1, height: 1, rgba: [] }
-    assert (try renderer.render(short)) is .Err(.InvalidImage)
+    assert (try renderer.render(short.pixels())) is .Err(.InvalidImage)
     assert (try renderer.size(0, 1)) is .Err(.InvalidImage)
     assert (try renderer.size(1, 16_384)) is .Err(.Limit)
     assert (try ImageRenderer.new(ImageOptions { symbols: .Custom("x") })) is .Err(.InvalidRamp)
+}
+
+test "image grids accept borrowed slices with strict RGBA dimensions" {
+    let src = PixelView { width: 2, height: 1, rgba: b"\xff\x00\x00\xff\x00\xff\x00\xff" }
+    let opts = ImageOptions { width: 2, symbols: .Blocks, palette: .Rgb }
+    let owned = src.to_owned()
+    assert owned.pixels().rgba.eq(src.rgba)
+    owned.rgba[0] = 0
+    assert src.rgba[0] == 255
+    assert src.to_grid(opts)?.to_text(.Truecolour) != owned.to_grid(opts)?.to_text(.Truecolour)
+    let short = PixelView { width: 3, height: 1, rgba: src.rgba }
+    assert (try short.to_grid(opts)) is .Err(.InvalidImage)
+    let extra = PixelView { width: 1, height: 1, rgba: src.rgba }
+    assert (try extra.validate()) is .Err(.Invalid)
 }

@@ -59,7 +59,7 @@ pub fn ImageRenderError.message(error: ImageRenderError) -> str {
 @derive(Copy)
 priv struct ImageShape { columns: u64, rows: u64, across: u64, down: u64 }
 
-priv fn image_shape(src: view PixelImage, opts: ImageOptions) -> ImageShape fails { ImageRenderError } {
+priv fn image_shape(src: PixelView, opts: ImageOptions) -> ImageShape fails { ImageRenderError } {
     if (try src.validate()).is_err() { fail .InvalidImage }
     fit_image(src.width, src.height, opts)?
 }
@@ -203,6 +203,11 @@ priv fn image_mark(band: [ImageSample], x: u64, y: u64, width: u64, ramp: [str],
 /// keeps average brightness for glyphs. Fixed ink uses monochrome shapes.
 pub fn PixelImage.to_grid(src: view PixelImage, opts: ImageOptions = ImageOptions {})
     -> Grid fails { ImageRenderError } {
+    src.pixels().to_grid(opts)?
+}
+
+pub fn PixelView.to_grid(src: PixelView, opts: ImageOptions = ImageOptions {})
+    -> Grid fails { ImageRenderError } {
     let shape = image_shape(src, opts)?
     check_effects(opts)?
     render_image_grid(src, opts, shape, image_ramp(opts.symbols)?)
@@ -229,19 +234,19 @@ pub fn ImageRenderer.size(renderer: ImageRenderer, width: u64, height: u64)
     (shape.columns, shape.rows)
 }
 
-pub fn ImageRenderer.render(renderer: ImageRenderer, src: view PixelImage) -> Grid fails { ImageRenderError } {
+pub fn ImageRenderer.render(renderer: ImageRenderer, src: PixelView) -> Grid fails { ImageRenderError } {
     let shape = image_shape(src, renderer.options)?
     render_image_grid(src, renderer.options, shape, renderer.ramp)
 }
 
-priv fn render_image_grid(src: view PixelImage, opts: ImageOptions, shape: ImageShape, ramp: [str]) -> Grid {
+priv fn render_image_grid(src: PixelView, opts: ImageOptions, shape: ImageShape, ramp: [str]) -> Grid {
     if opts.palette is .Plain | .Rgb | .Greyscale { return image_grid(src, opts, opts.palette, shape, ramp) }
     let base = opts.clone()
     base.palette = if opts.palette is .Fixed(_) { .Plain } else { .Greyscale }
     image_grid(src, base, opts.palette, shape, ramp)
 }
 
-priv fn image_grid(src: view PixelImage, opts: ImageOptions, palette: ImagePalette, shape: ImageShape,
+priv fn image_grid(src: PixelView, opts: ImageOptions, palette: ImagePalette, shape: ImageShape,
                    ramp: [str]) -> Grid {
     let grid = Grid { columns: shape.columns, lines: shape.rows }
     let sampling = shape

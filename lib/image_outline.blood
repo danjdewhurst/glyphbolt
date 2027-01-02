@@ -87,7 +87,7 @@ priv fn link_edges(mut mask: Vec<u8>, w: u64, h: u64) {
     }
 }
 
-priv fn outline_mask(src: view PixelImage, opts: ImageOptions, mut plan: ImageSampler, tones: [u8]) -> Vec<u8> {
+priv fn outline_mask(src: PixelView, opts: ImageOptions, mut plan: ImageSampler, tones: [u8]) -> Vec<u8> {
     let (low, high) = match opts.outline {
         .None => return [],
         .Sobel(t) => (t, t),

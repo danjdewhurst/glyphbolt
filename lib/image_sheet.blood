@@ -97,7 +97,7 @@ pub fn ImageSheet.add(mut sheet: ImageSheet, src: view PixelImage, label: str = 
     if sheet.tiles.len() >= sheet.count || label.len() > MAX_IMAGE_PATH || link_path.len() > MAX_IMAGE_PATH {
         fail .Limit
     }
-    let shape = image_shape(src, sheet.renderer.options)?
+    let shape = image_shape(src.pixels(), sheet.renderer.options)?
     let pixels = src.width * src.height
     if pixels > sheet.pixels { fail .Limit }
     let border = if sheet.layout.frame { 2u64 } else { 0u64 }
@@ -106,7 +106,7 @@ pub fn ImageSheet.add(mut sheet: ImageSheet, src: view PixelImage, label: str = 
     let row = std.num.max(sheet.heights[index], shape.rows + border)
     let height = sheet.height + row - sheet.heights[index]
     check_sheet_size(sheet.columns, sheet.layout.margin_x, width, height)?
-    let grid = render_image_grid(src, sheet.renderer.options, shape, sheet.renderer.ramp.view_of())
+    let grid = render_image_grid(src.pixels(), sheet.renderer.options, shape, sheet.renderer.ramp.view_of())
     if sheet.layout.frame {
         grid = grid.filtered([.Border(sheet.layout.ascii)]) ?? fail .Limit
     }

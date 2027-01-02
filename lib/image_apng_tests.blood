@@ -70,16 +70,16 @@ test "APNG animation composites straight alpha, restores previous, replaces and 
     assert info.frame_count == 4 && info.loop_count == .Some(3) && info.plays() == 3
     let .Some(first) = reader.next()? else { assert false; return }
     assert first.delay_ns == 16_666_667 && first.delay_ms == 17
-    assert first.pixels.rgba.view_of().eq(decode_image(data)?.rgba.view_of())
+    assert first.pixels.rgba.eq(decode_image(data)?.rgba.view_of())
     let .Some(second) = reader.next()? else { assert false; return }
     assert second.delay_ms == 30
-    assert second.pixels.rgba.view_of().eq(b"\x7f\x00\x80\xff\x00\xaa\x55\xc0\x00\xff\x00\xff")
+    assert second.pixels.rgba.eq(b"\x7f\x00\x80\xff\x00\xaa\x55\xc0\x00\xff\x00\xff")
     let .Some(third) = reader.next()? else { assert false; return }
     assert third.delay_ms == 1
-    assert third.pixels.rgba.view_of().eq(b"\xff\x00\x00\xff\x0a\x0b\x0c\x00\x00\xff\x00\xff")
+    assert third.pixels.rgba.eq(b"\xff\x00\x00\xff\x0a\x0b\x0c\x00\x00\xff\x00\xff")
     let .Some(last) = reader.next()? else { assert false; return }
     assert last.delay_ns == 0
-    assert last.pixels.rgba.view_of().eq(b"\xff\x00\x00\xff\x00\x00\x00\x00\x00\xff\x00\xff")
+    assert last.pixels.rgba.eq(b"\xff\x00\x00\xff\x00\x00\x00\x00\x00\xff\x00\xff")
     assert reader.next()? is .None
     assert reader.select(1)? is .Some(blended) && blended.pixels.rgba[7] == 192
     assert reader.select(3)? is .Some(cleared) && cleared.pixels.rgba[4] == 0
@@ -100,9 +100,9 @@ test "APNG animation excludes the default poster, shares palette and starts tran
     assert reader.info().frame_count == 2 && reader.info().plays() == 0
     for _ in 0..2 {
         let .Some(first) = reader.next()? else { assert false; return }
-        assert first.pixels.rgba.view_of().eq(b"\x00\x00\x00\x00\xff\x00\x00\x80")
+        assert first.pixels.rgba.eq(b"\x00\x00\x00\x00\xff\x00\x00\x80")
         let .Some(last) = reader.next()? else { assert false; return }
-        assert last.pixels.rgba.view_of().eq(b"\xff\xff\x00\xff\x00\x00\x00\x00")
+        assert last.pixels.rgba.eq(b"\xff\xff\x00\xff\x00\x00\x00\x00")
         reader.rewind()?
     }
 }
