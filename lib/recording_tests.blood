@@ -41,6 +41,24 @@ test "recording captures the requested palette and painted spaces without retain
     }
 }
 
+test "recording preserves the separator between regional indicators within and across runs" {
+    let movie = layout("🇦\n🇧", width: 4)?.animate(frames: 2)?
+    movie.track(1, .{ path: [.{ frame: 1, to: .{ x: 2, y: 0 } }] })?
+    let drawn = Canvas.new()
+    drawn.write(.{ x: 0, y: 0 }, .E, "🇺", .{ fg: .Indexed(1) })?
+    let next = drawn.bounds().width
+    drawn.write(.{ x: next.to_i64(), y: 0 }, .E, "🇸", .{ fg: .Indexed(2) })?
+    for grid in [movie.frame(1)?.grid, drawn.grid(false)?] {
+        assert grid.to_text(.Plain).contains("\u{200b}")
+        let rec = Recorder.new()
+        rec.add(grid, 1000)?
+        let clip = Recording.open(rec.finish()?)?
+        let replay = clip.frame(0)?
+        assert replay.grid.to_text(.Truecolour) == grid.to_text(.Truecolour)
+        assert replay.grid.to_text(.Plain) == grid.to_text(.Plain)
+    }
+}
+
 // Construct a file without using the encoder, including explicit offsets,
 // a palette index and a white RGB background.
 priv fn sample_recording(text: [u8]) -> std.bytes.Bytes {
@@ -70,7 +88,8 @@ test "recording parses independent GBR1 data and rejects every truncated prefix 
 
 test "recording rejects unsafe content, bad counts, coordinates, colours, clocks and budgets" {
     for text in ["", "ABC", "界x", "\t", "\n", "\r", "\0", "\x1b", "\x7f", "\u{9b}",
-                 "\u{2028}", "\u{202e}", "\u{2066}", "\u{301}", "\u{200d}", "x\u{9d}"] {
+                 "\u{2028}", "\u{202e}", "\u{2066}", "\u{301}", "\u{200d}", "x\u{9d}",
+                 "\u{200b}", "\u{200b}A", "A\u{200b}\u{200b}", "A\u{200b}\u{301}"] {
         assert (try Recording.open(sample_recording(text))) is .Err(.Invalid)
     }
     assert (try Recording.open(sample_recording(b"\xc0\x9b"))) is .Err(.Invalid)

@@ -41,7 +41,14 @@ priv fn run_width(text: str) -> u64 fails { RecordingError } {
         let end = std.text.next_grapheme(text, at)
         if end - at > MAX_MARK_BYTES { fail .Limit }
         let cells = std.text.grapheme_width(text[at..end])
-        if cells == 0 || cells > 2 { fail .Invalid }
+        // Adjacent glyphs can merge into one grapheme. The renderer
+        // appends a separator to the first glyph, even across styles.
+        if cells == 0 {
+            if at == 0 || text[at..end] != "\u{200b}" || text[..at].ends_with("\u{200b}") { fail .Invalid }
+            at = end
+            continue
+        }
+        if cells > 2 { fail .Invalid }
         while at < end {
             if skip_control(text, at, false, mut unused) != at { fail .Invalid }
             at += std.text.decode_char(text, at).len
@@ -180,7 +187,7 @@ priv fn read_recorded_frame(data: [u8], mut at: u64, width: u64, height: u64, de
             let bg = recorded_colour(std.bytes.load_u32_le(data, at + 4))?
             let n = std.bytes.load_u32_le(data, at + 8).to_u64()
             at += 12
-            if n > data.len() - at || n > width * MAX_MARK_BYTES { fail .Invalid }
+            if n > data.len() - at || n > width * (MAX_MARK_BYTES + 3) { fail .Invalid }
             let text = std.text.from_utf8_slice(data[at..at + n]) ?? fail .Invalid
             at += n
             if decode { row.runs.push(Run { text: move text, style: Style { fg, bg } }) }

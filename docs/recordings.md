@@ -115,6 +115,9 @@ after the last frame.
 Colour words are `0xffffffff` for the terminal default, `0x01000000` through
 `0x010000ff` for palette indices 0–255 or `0x00RRGGBB` for RGB. Text contains
 whole graphemes of one or two display columns and at most 256 bytes each.
+A visible grapheme may be followed by one zero-width space (U+200B) in the
+same run. This keeps adjacent glyphs such as regional indicators separate,
+including when their colours differ. The separator occupies no columns.
 The reader rejects malformed UTF-8, C0 and C1 controls, DEL, bidi controls
 and Unicode line and paragraph separators. Only the renderer generates
 terminal control sequences. No commands, hyperlinks or file references

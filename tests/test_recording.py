@@ -93,6 +93,15 @@ class RecordingTests(unittest.TestCase):
             self.assertEqual(self.ok("replay", self.path, "--frames", "3", "--fps", "1", "--no-newline",
                                      name=name), b"\n".join(plain.split(b"\n")[:18]))
 
+    def test_separate_regional_indicators_keep_their_cell_boundaries(self):
+        for text in ("🇺\u200b🇸", "\x1b[31m🇺\u200b\x1b[32m🇸"):
+            args = ("animate", text, "--preserve-colour", "--frames", "2", "--colour", "rgb")
+            live = self.ok(*args)
+            self.assertIn("\u200b".encode(), live)
+            self.assertEqual(self.ok(*args, "--record", self.path, "--overwrite"), b"")
+            self.assertEqual(self.ok("replay", self.path, "--colour", "rgb"), live)
+            self.assertEqual(self.ok("replay", self.path, "--snapshot", "1"), "🇺\u200b🇸\n".encode())
+
     def test_record_timed_drawing_and_seeded_simulations(self):
         script = self.folder / "art.draw"
         script.write_text("text 0 0 e A\nrefresh 33\ntext 1 0 e B\nrefresh 47\n")
@@ -256,8 +265,10 @@ class RecordingTests(unittest.TestCase):
         self.path.write_bytes(recording(b"y"))
         self.error("recording_limit", *args)
         self.path.unlink()
-        for i in range(193):
+        for i in range(192):
             (self.folder / str(i)).touch()
+        self.assertEqual(self.ok(*args), b"x\n")
+        (self.folder / "extra").touch()
         self.error("recording_limit", *args)
 
     def test_invalid_modes_fail_before_reading_stdin_or_opening_outputs(self):
