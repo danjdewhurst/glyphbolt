@@ -85,3 +85,13 @@ test "built-in settings shift the expansion centre and change the size of reveal
     let together = line.animate_configured(batch, 0, 1, frames: 21)?
     assert together.frame(1)?.grid.to_text(.Plain) == "ABCDEF\n"
 }
+
+test "a wide highlight keeps the lettering under its halo" {
+    let grid = layout("Glyphbolt", width: 9)?
+    let .Some(wide) = TextEffect.Highlight.configure(.{ name: "width", value: "30" }) else { assert false; return }
+    let movie = grid.animate_configured(wide, 0, 1, frames: 31)?
+    let normal = grid.animate_effect(.Highlight, 0, frames: 31)?
+    assert movie.frame(15)?.grid.to_text(.Plain) == "Glyp*bolt\n"
+    assert movie.frame(29)?.grid.to_text(.Plain) == "Glyphbolt\n"
+    assert movie.frame(15)?.grid.to_text(.Truecolour) != normal.frame(15)?.grid.to_text(.Truecolour)
+}

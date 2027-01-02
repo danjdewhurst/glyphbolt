@@ -90,12 +90,15 @@ priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, mov
             // A narrow gold glint has a softer, wider halo on both sides.
             let span = field.span + 2 * field.rise
             let at = light_distance(across + 2 * y, span)
-            let d = (at.to_i64() + 200 - (t * 14 / 10).to_i64()).unsigned_abs() * 6 / field.setting
+            let distance = (at.to_i64() + 200 - (t * 14 / 10).to_i64()).unsigned_abs()
+            let d = distance * 6 / field.setting
             let dim = blend_rgb(opts.background, original, 3, 5)
             ink.style.fg = if d < 60 { blend_rgb(0xffffec, 0xffbd41, d.to_i64(), 60) }
                            else if d < 180 { blend_rgb(0xffbd41, animation_rgb(dim, 0), d.to_i64() - 60, 120) }
                            else { dim }
-            if d < std.num.clamp(500 / std.num.max(span, 1), 20, 75) { ink.accent = '*' }
+            // Widen the light without replacing a whole word with stars.
+            let glint = std.num.clamp(500 / std.num.max(span, 1), 20, 75)
+            if distance < glint && d < glint { ink.accent = '*' }
         },
         .Sweep => {
             // A cyan pass lays down the outline. A second pass burns the

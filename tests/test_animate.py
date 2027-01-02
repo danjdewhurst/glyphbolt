@@ -171,6 +171,16 @@ class AnimationTests(unittest.TestCase):
                        "--record", path, "--overwrite", "X")
             self.assertEqual(path.read_bytes(), old)
 
+    def test_configured_light_changes_the_exported_movie(self):
+        args = ("Glyphbolt", "--effect", "highlight", "--width", "9", "--height", "3",
+                "--frames", "11", "--seed", "7", "--format")
+        for fmt, header in (("gif", b"GIF89a"), ("webp", b"RIFF")):
+            default = self.both(*args, fmt)
+            self.assertEqual(self.both(*args, fmt, "--fx-width", "6"), default)
+            wide = self.both(*args, fmt, "--fx-width", "30")
+            self.assertTrue(wide.startswith(header))
+            self.assertNotEqual(wide, default)
+
     def test_effects_replay_unicode_gradient_frames_without_a_terminal(self):
         text = "A界é!\nB\tC\nGlyphbolt"
         opts = ("--width", "13", "--height", "7", "--text-anchor", "c", "--frames", "31",
