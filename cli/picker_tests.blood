@@ -1,0 +1,75 @@
+namespace cli
+
+priv fn feed_keys(mut keys: PickerKeys, bytes: [u8]) -> Vec<PickerKey> {
+    let events: Vec<PickerKey> = []
+    for b in bytes {
+        if picker_byte(mut keys, b) is .Some(event) { events.push(move event) }
+    }
+    move events
+}
+
+test "picker decodes fragmented keys, UTF-8 and paste without executing embedded commands" {
+    let keys = PickerKeys {}
+    assert feed_keys(mut keys, "\x1b").is_empty()
+    assert feed_keys(mut keys, "[").is_empty()
+    assert feed_keys(mut keys, "D")[0] is .Left
+    assert feed_keys(mut keys, "\x1bOF")[0] is .End
+    assert feed_keys(mut keys, "\x1b]0;q\r\x1b\\").is_empty()
+    assert feed_keys(mut keys, [0xe7u8, 0x95u8]).is_empty()
+    assert feed_keys(mut keys, [0x8cu8])[0] is .Text("界")
+    assert feed_keys(mut keys, "\x1b[200~q\x1b[20").is_empty()
+    assert feed_keys(mut keys, "1~")[0] is .Paste("q")
+    let events = feed_keys(mut keys, "\x1b[200~q\r\x1b[2J\x1b[201~e")
+    assert events.len() == 2 && events[0] is .Invalid && events[1] is .Text("e")
+    let big = std.text.repeat("x", 8192)
+    assert feed_keys(mut keys, "\x1b[200~$big").is_empty()
+    assert keys.bytes.len() <= EDIT_BYTES
+    assert feed_keys(mut keys, "\x1b[201~")[0] is .Invalid
+    assert feed_keys(mut keys, "\x1b[200~unfinished\x03")[0] is .Cancel
+}
+
+test "picker edits and scrolls whole graphemes and rejects control text and excess bytes" {
+    let edit = begin_edit("a界e\u{301}\n")
+    assert edit_text(mut edit, .Backspace) && edit.text == "a界"
+    assert edit_text(mut edit, .Left) && edit.caret == 1
+    assert edit_text(mut edit, .Text("b")) && edit.text == "ab界"
+    assert edit_text(mut edit, .Text("\u{301}"))
+    assert edit_text(mut edit, .Delete) && edit.text == "ab\u{301}"
+    assert edit_text(mut edit, .Backspace) && edit.text == "a"
+    assert edit_text(mut edit, .Paste("👩‍🚀"))
+    assert edit_text(mut edit, .Backspace) && edit.text == "a"
+    assert !edit_text(mut edit, .Text("\u{9b}"))
+    assert !edit_text(mut edit, .Text("\u{202e}"))
+    assert !edit_text(mut edit, .Paste("a\x1b[31m"))
+    assert !edit_text(mut edit, .Paste(std.text.repeat("a", EDIT_BYTES)))
+    assert edit.text == "a" && edit.caret == 1
+    assert begin_edit("a\nb").text.is_empty()
+    assert begin_edit("abc\r\n").text == "abc"
+    assert begin_edit("\x1b]0;unsafe\x07").text.is_empty()
+    let field = begin_edit("界界界")
+    assert edit_field(field, 8, false) == "<界界|"
+    assert edit_text(mut field, .Home)
+    assert edit_field(field, 8, true) == "|??>"
+    assert edit_field(.{ text: "abcdefghij", caret: 5 }, 9, false) == "<bcde|fg>"
+}
+
+test "picker size and frame bounds include both endpoints and all five control rows" {
+    let req = Request { playback: Playback { frames: 1_000_000 } }
+    let opts = glyphbolt.Options { width: 40, height: 4 }
+    let grid = glyphbolt.layout("界", opts)?
+    let movie = grid.animate_effect(.Wipe, 0, animation_options(req.playback))?
+    let size = PickerSize { cols: 40, rows: 9 }
+    assert fits_picker(size, movie)
+    assert !fits_picker(.{ cols: 40, rows: 8 }, movie)
+    assert !fits_picker(.{ cols: 39, rows: 9 }, movie)
+    let p = Picker { text: "界", grid: move grid, movie: move movie, effect: 0, frame: 0 }
+    assert picker_key(mut p, req, opts, size, .Left) == .Continue && p.frame == 0
+    assert picker_key(mut p, req, opts, size, .Up) == .Continue
+    assert p.effect + 1 == glyphbolt.TEXT_EFFECTS.len()
+    assert picker_key(mut p, req, opts, size, .Text(" ")) == .Continue
+    assert !p.playing && !p.notice.is_empty()
+    assert picker_key(mut p, req, opts, size, .End) == .Continue
+    assert picker_key(mut p, req, opts, size, .Right) == .Continue && p.frame == 999_999
+    assert picker_screen(p, opts, size, true)?.contains("界")
+    assert picker_key(mut p, req, opts, size, .Home) == .Continue && p.frame == 0
+}

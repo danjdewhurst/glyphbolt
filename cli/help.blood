@@ -122,6 +122,7 @@ Example: eval \"$$(gbolt completions bash)\"
     }
     if command is .Text | .Banner | .Animate {
         let name = if command is .Text { "text" } else if command is .Animate { "animate" } else { "banner" }
+        let prompts = if command is .Animate { "Only --picker prompts." } else { "No prompts." }
         let details = if command is .Banner {
             "Banners default to five-row ASCII lettering. Missing characters use ?.
 
@@ -139,6 +140,7 @@ collision. The smush mode uses the font's own rules.
                      else { "Save instead of writing to stdout. Default: create only." }
         let examples = if command is .Animate {
             "  glyphbolt animate --list-effects
+  gbolt animate Glyphbolt --picker --effect waves --frames 31 --seed 7
   glyphbolt animate 'Hello!' --effect random --include rain,pour --seed 7
   glyphbolt animate 'Hello!' --effect slide,expand --frames 40 --fps 20 --loops 2
   gbolt animate Glyphbolt --effect highlight --snapshot 15 --colour rgb
@@ -163,7 +165,7 @@ collision. The smush mode uses the font's own rules.
        gbolt $name [OPTIONS] [--] [TEXT]
 
 Supply one UTF-8 argument, a file or a pipe. Limit: 1 MiB before and after
-decoding. Use -- before literal text starting with -. No prompts.
+decoding. Use -- before literal text starting with -. $prompts
 $details
   --input FILE       Read a regular file instead of stdin.
   --encoding MODE    File or pipe input: utf8 (default), latin1 or cp437.
@@ -210,7 +212,7 @@ $examples
     "Usage: glyphbolt [--json-errors] COMMAND [OPTIONS]
        gbolt     [--json-errors] COMMAND [OPTIONS]
 
-  animate [TEXT]       Play a text effect. Use animate --list-effects for names.
+  animate [TEXT]       Play a text effect. Try --picker or --list-effects.
   banner [TEXT]        Render a built-in or external font.
   diagram [SOURCE]     Render a Mermaid flowchart, sequence or ER diagram.
   draw [SCRIPT]        Draw on a canvas, play timed steps or use --repl.
@@ -238,7 +240,7 @@ Exit codes: 0 success or closed pipe, 1 I/O error, 2 usage, input or layout erro
 priv fn completions(shell: str) -> str fails { Usage } {
     let flags = "--format --raster-font --raster-bg --input --encoding --control --paragraphs --blank-lines --filter --output --overwrite --width --height --wrap --tab-width --text-anchor --canvas-anchor --viewport --ignore-terminal --ascii --colour --no-colour --preserve-colour --fg --bg --json-errors --help"
     let effects = effect_names(" ")
-    let animation = "--plays $flags --list-effects --effect --include --exclude --frames --loops --fps --seed --snapshot --continuous --alternate-screen --hold-ms --no-newline --fade-background --gradient --gradient-steps --gradient-direction"
+    let animation = "--plays $flags --list-effects --picker --effect --include --exclude --frames --loops --fps --seed --snapshot --continuous --alternate-screen --hold-ms --no-newline --fade-background --gradient --gradient-steps --gradient-direction"
     let banner = "$flags --font --font-entry --direction --horizontal --vertical --show-hardblank"
     let actions = "list inspect preview validate install"
     let diagrams = "--format --raster-font --raster-bg --direction --spacing-x --spacing-y --padding --coordinates --width --ignore-terminal --ascii --colour --no-colour --input --output --overwrite --json-errors --help"

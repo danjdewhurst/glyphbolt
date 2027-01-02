@@ -64,11 +64,15 @@ class AnimationTests(unittest.TestCase):
         listing = self.both("--list-effects", data=None, preexec_fn=lambda: os.close(0))
         self.assertEqual(listing, "".join(f"{e}\n" for e in EFFECTS).encode())
         self.assertIn(b"--list-effects", help_text)
+        self.assertIn(b"--picker", help_text)
+        self.assertIn(b"Left/Right", help_text)
         for name in EFFECTS:
             self.assertIn(name.encode(), help_text)
         self.assertIn(b"--snapshot", help_text)
         self.assertNotIn(b"\x1b", help_text)
-        self.assertIn(b"animate", subprocess.check_output(["./gbolt", "--help"], timeout=3))
+        root = subprocess.check_output(["./gbolt", "--help"], timeout=3)
+        self.assertIn(b"animate", root)
+        self.assertIn(b"--picker", root)
         for shell in ("bash", "zsh"):
             script = subprocess.check_output(["./gbolt", "completions", shell], timeout=3)
             self.assertLessEqual(set(re.findall(rb"--[a-z-]+", help_text)),
@@ -94,10 +98,12 @@ class AnimationTests(unittest.TestCase):
                 b'_glyphbolt; printf "%s\\n" "${COMPREPLY[@]}"\n'
         bash += b'COMP_WORDS=(gbolt animate --effect fireworks,th); COMP_CWORD=3\n' \
                 b'_glyphbolt; printf "%s\\n" "${COMPREPLY[@]}"\n'
+        bash += b'COMP_WORDS=(glyphbolt animate --pic); COMP_CWORD=2\n' \
+                b'_glyphbolt; printf "%s\\n" "${COMPREPLY[@]}"\n'
         self.assertEqual(subprocess.check_output(["bash"], input=bash, timeout=3),
                          b"slide\nscattered\nsweep\nspotlights\nsynthgrid\nswarm\nslice\nspray\nsmoke\nrain,pour\npour,rain\n"
                          b"pour,randomsequence\nmatrix,decrypt\nmatrix,vhstape\nmatrix,bouncyballs\n"
-                         b"rings,orbittingvolley\nspray,overflow\nfireworks,thunderstorm\n")
+                         b"rings,orbittingvolley\nspray,overflow\nfireworks,thunderstorm\n--picker\n")
 
     def test_effects_replay_unicode_gradient_frames_without_a_terminal(self):
         text = "A界é!\nB\tC\nGlyphbolt"

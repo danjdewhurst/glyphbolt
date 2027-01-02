@@ -9,6 +9,8 @@
 
 Use one text argument, a pipe or `--input FILE`. Pass `--` before a literal starting with a dash. The [text options](cli.md) control wrapping, tabs, anchors, filters, input colours and ASCII output. A wide glyph moves as a unit and disappears if it crosses an edge.
 
+To browse previews, try the [interactive picker](#interactive-picker) with `./gbolt animate --picker`.
+
 ## Choosing an effect
 
 Run `./gbolt animate --list-effects` on its own for one name per line on stdout. It never reads stdin. Pass a name or an ordered list to `--effect`. Every effect starts blank and finishes on the original layout. With `--frames 1` you get the finished text immediately.
@@ -212,6 +214,59 @@ This plays 124 frames on one canvas. Add `--snapshot 108` to select frame
 15 of the second pour. Every effect uses 31 frames. The second pass begins
 at frame 62. A hold or a suppressed newline applies only at the end.
 
+## Interactive picker
+
+Run the first command in a POSIX terminal that supports ANSI controls.
+The second command prints the same starting frame without a terminal.
+
+```sh
+./gbolt animate --picker --input benchmarks/banner.txt --effect thunderstorm \
+    --width 40 --height 9 --text-anchor s --frames 31 --seed 7 --colour rgb
+./glyphbolt animate --input benchmarks/banner.txt --effect thunderstorm \
+    --width 40 --height 9 --text-anchor s --frames 31 --seed 7 --colour rgb --snapshot 15
+```
+
+Only `--picker` reads keys. It requires a terminal on **both** stdin and
+stdout. Use a literal argument or `--input FILE` for the artwork. With
+neither, the sample is `Glyphbolt`. Start with one named effect (default
+`wipe`). The picker opens on the middle frame, counting from zero.
+For an even frame count it chooses the later of the two middle frames.
+
+| Key | Action |
+| --- | --- |
+| Up / Down | Browse effects in catalogue order. The ends wrap around. |
+| Left / Right | Pause and step one frame. Stop at either end. |
+| Home / End | Jump to the first or last frame. |
+| Space | Play to the end at `--fps` or pause. From the last frame, replay from the start. |
+| E | Edit a single line. Enter applies it. Esc discards the edit. |
+| Enter | Leave the alternate screen and print the selected frame on stdout. |
+| Q / Esc | Quit without printing a frame. Ctrl+C also cancels during an edit. |
+
+The editor accepts up to 1024 bytes of plain UTF-8. Use Left, Right,
+Home and End to move, Backspace or Delete to remove a whole grapheme
+and Ctrl+U to clear the line. A bracketed paste must also fit on one line.
+For longer, multiline or ANSI input, E opens an empty replacement line.
+The original stays visible until you apply a valid edit. The file is never
+changed. Input encoding and control tables apply only when loading text.
+
+Allow at least 40 columns and 8 rows, including five rows for controls.
+The example needs 14 rows. With automatic width and the default anchors,
+the picker trims unused columns on the right. Give explicit dimensions,
+colour mode and seed for repeatable snapshots. Resizing preserves the
+canvas and pauses playback. If it no longer fits, enlarge the window or
+quit. You can step through a large run even when its [playback limits](#limits)
+prevent playing it all at once.
+
+The picker uses raw keyboard input. If output is blocked, Ctrl+C interrupts
+the process with SIGINT to restore keyboard input before the screen.
+Ctrl+Z has no binding in this mode.
+A suspend signal (`SIGTSTP`) restores the terminal. On `SIGCONT`, the
+picker redraws the paused preview and any unfinished edit.
+
+For a sequence, random choice, `--loops`, `--continuous`, `--alternate-screen`,
+`--hold-ms`, `--snapshot` or a file export, omit `--picker`. Scripts can
+choose the text, effect, dimensions and frame directly as shown above.
+
 ## Snapshots and streams
 
 To [save the whole animation](animation-encoding.md), run `./gbolt animate Bolt --width 8 --frames 12 --format gif --output bolt.gif`. Use `--format webp` for lossless colour and partial transparency. Add `--plays 0` for a file that loops forever.
@@ -235,7 +290,7 @@ Redirected output and `TERM=dumb` get all requested frames without pacing or cur
 
 On an ANSI terminal, frames replace each other inline. Use `--alternate-screen` to return to the previous screen on exit. Use `--hold-ms 500` to keep the final frame for an extra half second. The maximum hold is 60,000 ms. Use `--continuous` to repeat the list until interrupted, with 30 frames per effect. Omit `--frames`, `--loops` and `--hold-ms` with `--continuous`. These playback controls require a terminal on stdout and cannot be combined with a snapshot.
 
-The player uses a monotonic clock and never reads keys or changes input mode. Ctrl+C interrupts playback. In a shell with job control, Ctrl+Z pauses playback. Use `fg` to resume below the shell prompt.
+Without `--picker`, the player uses a monotonic clock and never reads keys or changes input mode. Ctrl+C interrupts playback. In a shell with job control, Ctrl+Z pauses playback. Use `fg` to resume below the shell prompt.
 
 The player allows up to 60 seconds to write each frame. After a long stall it resumes at the selected rate. If you paused output with Ctrl+S, press Ctrl+Q before interrupting. Glyphbolt restores the cursor, colours and screen on exit while the terminal accepts output. A disconnected terminal, a write timeout or an interruption while output is blocked can prevent restoration.
 

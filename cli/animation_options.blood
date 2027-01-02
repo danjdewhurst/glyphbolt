@@ -4,6 +4,7 @@ priv struct Playback {
     effects: Vec<glyphbolt.TextEffect> = []
     loops: u64 = 0
     list_effects: bool = false
+    picker: bool = false
     random: bool = false
     include: Vec<glyphbolt.TextEffect> = []
     exclude: Vec<glyphbolt.TextEffect> = []
@@ -117,6 +118,16 @@ priv fn check_animation_options(mut req: Request, seen: Set<str>) fails { Usage 
     if play.list_effects && (seen.len() != 1 || req.operand.is_some()) {
         fail Usage { message: "Use animate --list-effects without text or render options." }
     }
+    if play.picker {
+        if play.random || play.effects.len() > 1 || play.loops > 0 || play.continuous ||
+           play.alternate || play.hold_ms.is_some() {
+            fail Usage { message: "Use --picker with one named effect. Omit --loops, --continuous, --alternate-screen and --hold-ms." }
+        }
+        if play.snapshot.is_some() || !req.output.is_empty() || req.format.is_some() || req.animation_format.is_some() {
+            fail Usage { message: "Omit --picker to use --snapshot, --output or --format." }
+        }
+        if req.operand.is_none() && req.input.is_empty() { req.operand = .Some("Glyphbolt") }
+    }
     check_playback_options(req, seen)?
     if !seen.contains("--gradient") && (seen.contains("--gradient-steps") || seen.contains("--gradient-direction")) {
         fail Usage { message: "Use --gradient to set gradient steps or direction." }
@@ -151,6 +162,14 @@ of equal height without delays or cursor controls. Frame 0 starts blank.
 One frame shows the finished text. Use --output with --snapshot or --format gif or webp.
 
   --list-effects     Print one name per line and exit. Use on its own.
+  --picker           Browse effects on an ANSI terminal (stdin and stdout,
+                     40x8 or larger). Start with TEXT, --input FILE or
+                     Glyphbolt, one named effect and the middle frame.
+                     Up/Down change effect. Left/Right step. Home/End jump.
+                     Space plays or pauses. E edits one line (1024 bytes).
+                     Enter prints the frame. Q or Esc cancels.
+                     Omit --loops, --snapshot, --format, --output and the
+                     terminal playback options below.
   --effect LIST      One or more names in order (default wipe). Use random
                      on its own to pick once. Choose from these names.
     $effects

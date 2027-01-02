@@ -7,9 +7,12 @@ priv const MAX_PLAYBACK_WORK: u64 = 128 * glyphbolt.MAX_CELLS
 // runtime still checks for signals while a terminal is flow-controlled.
 priv const FRAME_WRITE_MS: u64 = 60_000
 
-priv fn playback_terminal(play: Playback, tty: bool) -> bool needs { std.sys.Env } fails { Usage } {
+priv fn playback_terminal(play: Playback, tty: bool) -> bool needs { std.sys.Stdio, std.sys.Env } fails { Usage } {
     if play.snapshot.is_some() { return false }
     let terminal = tty && std.sys.Env.var("TERM") != .Some("dumb")
+    if play.picker && (!terminal || !std.sys.Stdio.is_tty(0) || (std.sys.Env.var("TERM") ?? "").is_empty()) {
+        fail Usage { message: "Use --picker with ANSI terminal stdin and stdout. For scripts use --effect and --snapshot." }
+    }
     if !terminal && (play.continuous || play.alternate || play.hold_ms.is_some()) {
         fail Usage { message: "Use --continuous, --alternate-screen and --hold-ms only on an ANSI terminal." }
     }

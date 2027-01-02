@@ -1,0 +1,200 @@
+namespace cli
+
+priv const EDIT_BYTES: u64 = 1024
+
+priv enum PickerKey {
+    Up, Down, Left, Right, Home, End, Backspace, Delete, Clear, Enter, Escape, Cancel,
+    Text(str), Paste(str), Invalid,
+}
+
+// A read can split a UTF-8 scalar, a cursor key or a bracketed paste anywhere.
+// Keep control strings opaque. In particular a pasted Enter must never accept
+// a frame, and a pasted Q must never close the picker.
+@derive(Copy, Eq)
+priv enum KeyMode { Normal, Escape, Sequence, String, StringEscape, Utf8, Paste }
+
+priv struct PickerKeys {
+    mode: KeyMode = .Normal
+    bytes: Vec<u8> = []
+    remaining: u64 = 0
+    matched: u64 = 0
+    rejected: bool = false
+}
+
+priv fn pasted_byte(mut keys: PickerKeys, b: u8) -> Option<PickerKey> {
+    let marker = "\x1b[201~"
+    if b == marker.byte(keys.matched) {
+        keys.matched += 1
+        if keys.matched < marker.len() { return .None }
+        keys.matched = 0
+        keys.mode = .Normal
+        if keys.rejected { return .Some(.Invalid) }
+        let text = std.text.from_utf8(keys.bytes) ?? return .Some(.Invalid)
+        return .Some(.Paste(move text))
+    }
+    if keys.matched > 0 || b < 32 || b == 127 || keys.bytes.len() >= EDIT_BYTES {
+        keys.rejected = true
+        keys.matched = if b == 27 { 1 } else { 0 }
+    } else {
+        keys.bytes.push(b)
+    }
+    .None
+}
+
+priv fn picker_byte(mut keys: PickerKeys, b: u8) -> Option<PickerKey> {
+    // Ctrl-C can also escape a truncated paste or unterminated control string.
+    if b == 3 { return .Some(.Cancel) }
+    if keys.mode is .Paste { return pasted_byte(mut keys, b) }
+    if b == 4 { return .Some(.Cancel) }
+    if keys.mode is .String | .StringEscape {
+        if b == 7 || (keys.mode is .StringEscape && b == '\\') { keys.mode = .Normal }
+        else { keys.mode = if b == 27 { .StringEscape } else { .String } }
+        return .None
+    }
+    if b == 27 { keys.mode = .Escape; return .None }
+    if keys.mode is .Escape {
+        keys.mode = match b {
+            '[' | 'O' => .Sequence,
+            ']' | 'P' | 'X' | '^' | '_' => .String,
+            _ => .Normal,
+        }
+        keys.bytes.clear()
+        return .None
+    }
+    if keys.mode is .Sequence {
+        // Eight bytes suffice for every supported sequence. Consume any
+        // longer sequence through its final byte without growing the buffer.
+        if keys.bytes.len() < 8 { keys.bytes.push(b) }
+        if b >= 32 && b < 64 { return .None }
+        keys.mode = .Normal
+        let key = std.text.from_utf8(keys.bytes) ?? return .None
+        return match key {
+            "A" => .Some(.Up), "B" => .Some(.Down),
+            "C" => .Some(.Right), "D" => .Some(.Left),
+            "H" | "1~" | "7~" => .Some(.Home),
+            "F" | "4~" | "8~" => .Some(.End),
+            "3~" => .Some(.Delete),
+            "200~" => {
+                keys.mode = .Paste
+                keys.rejected = false
+                keys.bytes.clear()
+                .None
+            },
+            _ => .None,
+        }
+    }
+    if keys.mode is .Utf8 && b >= 128 && b < 192 {
+        keys.bytes.push(b)
+        keys.remaining -= 1
+        if keys.remaining > 0 { return .None }
+        keys.mode = .Normal
+        let text = std.text.from_utf8(keys.bytes) ?? return .Some(.Invalid)
+        return .Some(.Text(move text))
+    }
+    keys.mode = .Normal
+    if b >= 194 && b <= 244 {
+        keys.mode = .Utf8
+        keys.remaining = if b < 224 { 1 } else if b < 240 { 2 } else { 3 }
+        keys.bytes.clear()
+        keys.bytes.push(b)
+        return .None
+    }
+    match b {
+        8 | 127 => .Some(.Backspace), 10 | 13 => .Some(.Enter), 21 => .Some(.Clear),
+        _ if b >= 128 => .Some(.Invalid),
+        _ if b < 32 => .None,
+        _ => .Some(.Text(std.text.from_utf8_slice([b]) ?? "")),
+    }
+}
+
+priv struct PickerEdit {
+    text: str = ""
+    caret: u64 = 0
+}
+
+// Compare against the plain renderer, with sentinels to preserve spaces and
+// combining marks. Reject controls, line breaks and invisible style changes.
+priv fn editable(text: str) -> bool {
+    if text.len() == 1 && text.byte(0) >= 32 && text.byte(0) < 127 { return true }
+    if text.len() > EDIT_BYTES || text.contains("\n") { return false }
+    let marked = "x${text}x"
+    (glyphbolt.render(marked, width: glyphbolt.MAX_WIDTH) ?? "") == "$marked\n"
+}
+
+priv fn begin_edit(input: str) -> PickerEdit {
+    let end = if input.ends_with("\r\n") { input.len() - 2 }
+              else if input.ends_with("\n") { input.len() - 1 } else { input.len() }
+    if !editable(input[..end]) { return PickerEdit {} }
+    PickerEdit { text: input[..end].clone(), caret: end }
+}
+
+priv fn edit_text(mut edit: PickerEdit, key: PickerKey) -> bool {
+    let at = edit.caret
+    let before = if at == 0 { 0 } else { std.text.prev_grapheme(edit.text, at) }
+    let after = if at == edit.text.len() { at } else { std.text.next_grapheme(edit.text, at) }
+    let left = at
+    let right = at
+    let insert = ""
+    match key {
+        .Left => { edit.caret = before; return true },
+        .Right => { edit.caret = after; return true },
+        .Home => { edit.caret = 0; return true },
+        .End => { edit.caret = edit.text.len(); return true },
+        .Clear => { edit = PickerEdit {}; return true },
+        .Backspace => { left = before },
+        .Delete => { right = after },
+        .Text(text) | .Paste(text) => {
+            if text.len() + edit.text.len() > EDIT_BYTES || !editable(text) { return false }
+            insert = text.clone()
+        },
+        .Invalid => return false,
+        _ => return true,
+    }
+    let next = edit.text[..left].clone()
+    next.push(insert)
+    let target = next.len()
+    next.push(edit.text[right..])
+    // An insertion or deletion can join both sides into one new cluster.
+    let cursor = 0u64
+    while cursor < target { cursor = std.text.next_grapheme(next, cursor) }
+    edit.text = move next
+    edit.caret = cursor
+    true
+}
+
+// Scroll the field in whole display cells. Keep the caret and a continuation
+// mark on either side visible, even when a two-column character straddles it.
+priv fn edit_field(edit: PickerEdit, width: u64, ascii: bool) -> str {
+    let left = edit.caret
+    let right = edit.caret
+    let space = width - 3
+    // Reserve some context after the caret when editing inside a long line.
+    let reserve = 0u64
+    let at = right
+    while at < edit.text.len() && reserve < space / 3 {
+        let end = std.text.next_grapheme(edit.text, at)
+        reserve += std.text.grapheme_width(edit.text[at..end])
+        at = end
+    }
+    while left > 0 {
+        let start = std.text.prev_grapheme(edit.text, left)
+        let n = std.text.grapheme_width(edit.text[start..left])
+        if n + reserve > space { break }
+        space -= n
+        left = start
+    }
+    while right < edit.text.len() {
+        let end = std.text.next_grapheme(edit.text, right)
+        let n = std.text.grapheme_width(edit.text[right..end])
+        if n > space { break }
+        space -= n
+        right = end
+    }
+    let out = if left == 0 { "" } else { "<" }
+    out.push(edit.text[left..edit.caret])
+    out.push("|")
+    out.push(edit.text[edit.caret..right])
+    if right < edit.text.len() { out.push(">") }
+    let safe = glyphbolt.render(out, width: glyphbolt.MAX_WIDTH, ascii: ascii) ?? "|\n"
+    safe[..safe.len() - 1].clone()
+}

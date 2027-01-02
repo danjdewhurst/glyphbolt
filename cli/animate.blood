@@ -23,6 +23,12 @@ priv fn play_text(mut movie: glyphbolt.TextSequence, mode: glyphbolt.ColourMode,
     end_playback(writer, .Done, json)
 }
 
+priv fn animation_options(play: Playback) -> glyphbolt.AnimationOptions {
+    let opts = glyphbolt.AnimationOptions { frames: play.frames, fps: play.fps, background: play.background }
+    if !play.gradient.stops.is_empty() { opts.gradient = .Some(play.gradient.clone()) }
+    move opts
+}
+
 priv fn animate_command(req: Request, grid: glyphbolt.Grid, mode: glyphbolt.ColourMode,
                         input_bytes: u64, terminal: bool, raster: Option<glyphbolt.RasterFont>, json: bool)
     -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup } {
@@ -31,9 +37,7 @@ priv fn animate_command(req: Request, grid: glyphbolt.Grid, mode: glyphbolt.Colo
         report(json, "animation_error", "Supply visible text to animate.")
         return 2
     }
-    let opts = glyphbolt.AnimationOptions { frames: play.frames, fps: play.fps, background: play.background }
-    if !play.gradient.stops.is_empty() { opts.gradient = .Some(play.gradient.clone()) }
-    let movie = grid.animate_sequence(play.effects, req.seed, play.loops, opts) catch { e => {
+    let movie = grid.animate_sequence(play.effects, req.seed, play.loops, animation_options(play)) catch { e => {
         report(json, "animation_error", e.message())
         return 2
     } }
