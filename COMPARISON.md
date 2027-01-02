@@ -440,7 +440,7 @@ The check covers local graph rendering. Syntax and layout can differ from the [r
 
 | Feature | Glyphbolt | Mermaid |
 | --- | :---: | :---: |
-| Render Mermaid sequence diagrams | ◐ | ✓ |
+| Render Mermaid sequence diagrams | ✓ | ✓ |
 | Declare actors and participant aliases | ✓ | ✓ |
 | Group participants in labelled boxes | ✓ | ✓ |
 | Create and destroy participants during a sequence | ✓ | ✓ |
@@ -455,9 +455,9 @@ The check covers local graph rendering. Syntax and layout can differ from the [r
 
 The [local sequence renderer](docs/diagrams.md#sequence-diagrams) handled 94 of the 96 pinned [Unicode](https://github.com/AlexanderGrooff/mermaid-ascii/tree/17ba896e3b5b646680fce752a0adebde4d4fe3e6/cmd/testdata/sequence) and [ASCII](https://github.com/AlexanderGrooff/mermaid-ascii/tree/17ba896e3b5b646680fce752a0adebde4d4fe3e6/cmd/testdata/sequence-ascii) fixtures. Both remaining files contain the same literal control byte. Glyphbolt rejects it. The 59 distinct safe inputs also rendered identically with semicolons or an escaped `\n` after the header and between statements.
 
-Creation and destruction bind to the next message across notes, declarations and fragments. Late declarations keep the original lane order. A late box cannot skip a lane. Only notes interpret `wrap:` and `nowrap:`. A fragment widens to contain its labels, notes, self-messages and nested frames.
+Creation and destruction bind to the next message across notes, declarations and fragments. Late declarations keep the original lane order. A late box repeats its frame around each run of adjacent members, leaving skipped lanes outside. Only notes interpret `wrap:` and `nowrap:`. A fragment widens to contain its labels, notes, self-messages and nested frames.
 
-The check covers local syntax and rendering. Layout differs from the [reference renderer](https://github.com/AlexanderGrooff/mermaid-ascii/blob/17ba896e3b5b646680fce752a0adebde4d4fe3e6/pkg/sequence/renderer.go). Glyphbolt draws actors, repeats surviving names in a footer, keeps explicit label breaks and substitutes non-ASCII glyphs in strict ASCII mode. Like the pinned renderer, Glyphbolt uses one heavy line for nested activations. Frame borders ignore alpha and HSL fills. Glyphbolt does not decode entity codes. Quote the entire label to keep a semicolon.
+The check covers local syntax and rendering. Layout differs from the [reference renderer](https://github.com/AlexanderGrooff/mermaid-ascii/blob/17ba896e3b5b646680fce752a0adebde4d4fe3e6/pkg/sequence/renderer.go). Glyphbolt draws actors, repeats surviving names in a footer, keeps explicit label breaks and substitutes non-ASCII glyphs in strict ASCII mode. Like the pinned renderer, Glyphbolt uses one heavy line for nested activations. Frame borders ignore alpha and HSL fills. Sequence labels decode decimal codes, HTML 4 names and `#apos;`. Use `#59;` for a literal semicolon. IDs stay literal.
 
 ### Entity relationship diagrams
 

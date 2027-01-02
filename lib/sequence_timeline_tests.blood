@@ -54,6 +54,38 @@ test "late sequence declarations keep original lanes and drop empty boxes" {
     assert reversed.boxes[0].first == 0 && reversed.boxes[0].last == 1
 }
 
+test "late boxes repeat their frame around disjoint runs without changing lane order" {
+    let first = "sequenceDiagram; A->>B: call; B->>C: ok; C->>D: done"
+    let chart = parse_sequence("$first; box #abc Side; participant D; actor A; participant C; end; box Middle; actor B; end")?
+    assert chart.boxes.len() == 3
+    assert chart.boxes[0].first == 0 && chart.boxes[0].last == 0
+    assert chart.boxes[1].first == 2 && chart.boxes[1].last == 3
+    assert chart.boxes[2].first == 1 && chart.boxes[2].last == 1
+    assert chart.boxes[0].colour == (Colour.Rgb { r: 170, g: 187, b: 204 })
+    assert chart.boxes[1].colour == chart.boxes[0].colour
+    let text = chart.render(.{})?.grid.to_text(.Plain)
+    assert text.split("Side").len() == 3 && text.contains("Middle")
+    let all = "sequenceDiagram"
+    for i in 1..MAX_SEQUENCE_PARTICIPANTS { all.push("; L0->>L$i: hi") }
+    let edges = parse_sequence("$all; box Ends; actor L63; participant L0; end")?
+    assert edges.boxes.len() == 2 && edges.boxes[1].first == 63 && edges.boxes[1].last == 63
+}
+
+test "sequence labels decode decimal and named entities once after statement boundaries" {
+    let a = "sequenceDiagram; box #123; actor A as A#35;1; end; participant B as #Alpha;#apos;s"
+    let b = "opt #9829; #infin;; A->B: #60;br#62;#92;n#59;#37;#37;; Note over B: #128640; #amp; #34;; end"
+    let chart = parse_sequence("$a; $b")?
+    assert chart.boxes[0].colour == (Colour.Rgb { r: 17, g: 34, b: 51 })
+    assert chart.people[0].name.lines[0] == "A#1" && chart.people[1].name.lines[0] == "Α's"
+    assert chart.events[0].text.lines[0] == "opt ♥ ∞"
+    assert chart.events[1].text.lines.len() == 1 && chart.events[1].text.lines[0] == "<br>\\n;%%"
+    assert chart.events[2].text.lines[0] == "🚀 & \""
+    let quote = parse_sequence("sequenceDiagram; A->B: \"#35;7\" changed; B->A: OK")?
+    assert quote.events.len() == 2 && quote.events[0].text.lines[0] == "\"#7\" changed"
+    let data = parse_sequence("sequenceDiagram; A->B: \"#unknown; ## #35;59;\"; B->A: #123;")?
+    assert data.events[0].text.lines[0] == "#unknown; ## #59;" && data.events[1].text.lines[0] == "{"
+}
+
 test "sequence colour prefixes leave complete quoted captions and plain titles" {
     for name in ["aQuA", "RGB (0, 255, 255)", "rGbA(0,255,255,0.4)", "#0ff6", "#00FFFF80"] {
         let chart = parse_sequence("sequenceDiagram; box $name \"A; %% B\"; actor D; end; rect $name Run; D->>D: OK; end")?
@@ -214,7 +246,10 @@ test "sequence failures identify the responsible directive or physical input lin
         ("create actor A\nNote over B: wait", 2, .Lifetime),
         ("create actor A\ncreate actor B\nX->>A: wrong", 3, .Lifetime),
         ("A->>B: hi\ndestroy B\ndestroy A\nA->>B: wrong", 4, .Lifetime),
-        ("A->B: call\nB->C: ok\nbox Team\nparticipant C\nparticipant A\nend", 7, .ParticipantBox),
+        ("A->B: call\nbox Team\nA->B: wrong\nend", 4, .ParticipantBox),
+        ("A->B: first\nB->C: text#27;[2J", 3, .Control),
+        ("A->B: #0;", 2, .Control), ("participant A as #rlm;X", 2, .Control),
+        ("A->B: #55296;", 2, .Label), ("A->B: #1114112;", 2, .Label),
         ("box X\nbox Y\nend\nend", 3, .ParticipantBox),
         ("A->>B: hi\nbox X\nactor B\nend\nparticipant B", 6, .Participant),
         ("Note over A,,B: wrong", 2, .Note), ("Note left of A,B: wrong", 2, .Note),

@@ -189,7 +189,21 @@ Start with `sequenceDiagram`. Separate statements with physical lines or semicol
 
 Keywords ignore case. Names are case-sensitive. Declare participants in display order with `participant A as Client` or `actor U as User`. Undeclared names appear in first-use order. A later declaration can give an implicit participant an alias or add it to a box without moving its lane.
 
-Group consecutive lanes between `box #529fea Services` and `end`. The tint and title are optional. A box only accepts participant and actor declarations. Empty boxes disappear. Nested boxes, duplicate declarations and a group that skips an intervening lane fail.
+Group lanes between `box #529fea Services` and `end`. The tint and title are optional. A box only accepts participant and actor declarations. Empty boxes disappear. Nested boxes and duplicate declarations fail.
+
+A group that skips a lane gets a separate frame around each run of adjacent members. Each frame repeats the title and colour. In this example, Client and Notify have blue frames. Queue stays between them, outside both frames.
+
+```sh
+./gbolt diagram 'sequenceDiagram
+A->>B: queue
+B->>C: notify
+box #87BBEF Edge
+participant C as Notify
+participant A as Client
+end
+participant B as Queue
+C-->>A: ready' --width 60 --padding 0 --colour rgb
+```
 
 | Syntax | Result |
 | --- | --- |
@@ -203,7 +217,11 @@ Group consecutive lanes between `box #529fea Services` and `end`. The tint and t
 | `Note left of A: First`, `Note right of B: Last` | A note beside one lifeline |
 | `Note over A: Check`, `Note over A,B: Shared` | A note spanning the outermost lanes in a comma-separated list |
 
-Enclose the entire message, note, alias or fragment heading in double quotes to keep a semicolon or a `%%` in its text. A quote inside a word or after a number stays visible. Use `<br/>` for a line break and `\\` for a literal backslash. With a physical line or semicolon after the header, `\n` also breaks a label. Enter Unicode characters directly. Mermaid entity codes such as `#9829;` are not decoded.
+Enclose the entire message, note, alias or fragment heading in double quotes to keep a semicolon or a `%%` in its text. A quote inside a word or after a number stays visible. Use `<br/>` for a line break and `\\` for a literal backslash. With a physical line or semicolon after the header, `\n` also breaks a label. Enter Unicode characters directly or use [Mermaid entity codes](https://mermaid.js.org/syntax/sequenceDiagram.html#entity-codes-to-escape-characters) in aliases, messages, notes and frame titles.
+
+- Use `#59;` for a semicolon, `#35;` for a hash or `#9829;` for a heart. Use up to eight decimal digits. [HTML 4 character names](https://www.w3.org/TR/html4/sgml/entities.html) such as `#infin;` and `#amp;` also work, as does `#apos;`. Names are case-sensitive. Controls and invalid Unicode scalars fail.
+- A recognised code includes its semicolon. Use another semicolon or a newline to end the statement. For example, `A->B: Send#59; wait#33;; B->A: Done` draws two messages. Write `Issue #35;42; B->A: Done` to end the first message with a literal issue number. Decoding happens once, even in quotes. A decoded quote, `<br>` or `%%` stays visible.
+- IDs stay literal. An initial hex colour on `box` or `rect` takes precedence. Quote the whole title to start with a code that looks like a colour. Unknown names remain literal inside quotes. Elsewhere their semicolon still separates statements.
 
 Quote an ID that starts with a fragment keyword or contains an operator, a comma or a colon, as in `"Input->Output" ->> "Build: CI": Start`. An ID can contain `-x`, as in `client-x->>worker-x: Run`. Put spaces around a cross arrow (`client-x -x worker-x: Stop`) to disambiguate names. The parser also uses known participant names to distinguish possible splits. An unresolved tie reports a message error.
 
