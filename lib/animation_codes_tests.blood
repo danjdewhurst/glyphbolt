@@ -48,6 +48,12 @@ test "animation matrix streams letters through headroom and leaves them on the b
     assert movie.frame(28)?.grid.to_text(.Plain) == "\n\n\n\nABCDEF\n"
     let _ = movie.add(.{ at: .{ x: 0, y: 1 }, text: "!" })?
     assert movie.frame(3)?.grid.to_text(.Plain) == "B\n!\n7\n\n\n"
+    // Erasing the second column of a wide sprite uncovers the digit
+    // underneath its first column.
+    let _ = movie.add(.{ at: .{ x: 0, y: 0 }, text: "界" })?
+    assert movie.frame(3)?.grid.to_text(.Plain) == "界\n!\n7\n\n\n"
+    let _ = movie.add(.{ at: .{ x: 1, y: 0 }, text: "*" })?
+    assert movie.frame(3)?.grid.to_text(.Plain) == "B*\n!\n7\n\n\n"
 }
 
 test "animation digit trails occupy the sampled gaps after overlaps" {
