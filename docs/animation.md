@@ -45,6 +45,13 @@ Run `./gbolt animate --list-effects` on its own for one name per line on stdout.
 | `orbittingvolley` | Fire letters in groups of up to four from launchers that circle the text. | Starting angle and direction |
 | `rings` | Arrange letters on up to three rings. Spin adjacent rings in opposite directions and release the inner letters first. | Starting angles and directions |
 | `swarm` | Follow groups of blinking fireflies around a figure eight. Let them peel off one by one to form the text. | Paths and flashes |
+| `overflow` | Feed rows in from the bottom and scroll them past the top until the text stops in place. | Number of passes |
+| `slice` | Cut the text diagonally. Bring the halves together from opposite edges along a bright seam. | Slope and which side moves first |
+| `spray` | Spray droplets from a single nozzle. They fan out along curves and turn into letters. | Nozzle, paths, colours and launch times |
+| `burn` | Send tongues of gold and orange flame up the text. Reveal the letters as the embers cool. | Ignition times and direction on a single line |
+| `fireworks` | Launch groups of up to twelve letters. Burst into coloured stars and fall into place. | Timing, positions, colours and angles |
+| `smoke` | Lift the letters into curling grey wisps and let them settle again. | Wind, lift and timing |
+| `thunderstorm` | Drive rain across the canvas. Flash forked lightning over the emerging text. | Wind, rain, strikes and reveal order |
 
 Give falling characters room to move with `--height` and `--text-anchor s`.
 In `rain`, columns joined by a wide character fall together. A coloured space
@@ -135,6 +142,41 @@ use ASCII marks on single-column letters.
 This captures the rings at frame 15. Use `--snapshot 15` for the volley
 or `--snapshot 77` for the swarm. Omit `--snapshot` to play all three.
 
+Use several rows to see `overflow` roll the text upwards. On a single
+row the letters wrap from left to right as the line scrolls left. A wide
+glyph that straddles an edge disappears until both columns fit. In
+`slice`, a single column enters from the top and bottom. In `spray`,
+letters can briefly cover one another near the nozzle.
+
+```sh
+printf 'Glyph\nbolt' | ./gbolt animate --width 9 --height 5 --text-anchor s \
+    --effect overflow --frames 45 --seed 7 --no-colour
+./gbolt animate --input benchmarks/banner.txt --width 40 --height 9 --text-anchor c \
+    --effect slice,spray --frames 31 --seed 7 --snapshot 46 --colour rgb
+```
+
+The second command captures frame 15 of `spray`. Use `--snapshot 15`
+to see the two halves of `slice` before they meet.
+
+Give `fireworks`, `smoke` and `thunderstorm` room above the text.
+On a single row, rockets and smoke move sideways and lightning appears
+as a plus sign. The storm draws rain through gaps near the letters.
+Rain can cross an unrevealed column without exposing its text or background.
+A lightning flash can light the text ahead of its reveal. There are three
+brief flashes. The rain thins over very large areas.
+`burn` colours and marks the letters themselves. On one line it burns
+like a fuse.
+
+```sh
+./gbolt animate --input benchmarks/banner.txt --effect burn,fireworks,smoke \
+    --width 40 --height 9 --text-anchor s --seed 7 --frames 45 --colour rgb
+./gbolt animate 'Storm front' --effect thunderstorm --width 24 --height 8 \
+    --text-anchor s --seed 7 --frames 31 --snapshot 15 --no-colour
+```
+
+The second command shows a single lightning strike. Omit `--snapshot 15`
+to play the whole storm.
+
 This loop previews the middle frame of each effect on the same banner.
 
 ```sh
@@ -213,20 +255,22 @@ The [grid limits](cli.md) apply. Supply visible text. An animation holds at most
 
 Use `grid.animate_effect(.Slide, 7, frames: 36, fps: 24)?` for the same seeded effect without terminal I/O. Iterate `glyphbolt.TEXT_EFFECTS` and call `effect.name()` for the CLI names. `glyphbolt.TextEffect.random(7, [.Rain, .Pour], [.Pour])` returns `.Some(.Rain)`. The two lists are optional. An empty inclusion list permits all names. An empty result returns `.None`. Pass the selected effect and the same seed to `animate_effect` to match the CLI.
 
-The effects from `.ColorShift` through `.Swarm` sample the requested
+The effects from `.ColorShift` through `.Thunderstorm` sample the requested
 frame directly. They create no scene keys or motion callbacks. For the
 moving effects, `movie.position(id, frame)?` includes the movement even
 when another glyph covers the sprite. Calling `movie.track` replaces
 the effect on that sprite. Adding a sprite leaves the original groups
 and their timing intact.
 
-When upgrading from 16 effects, add `.BinaryPath`, `.Decrypt`, `.ErrorCorrect`,
-`.Matrix`, `.Print`, `.Unstable` and `.VhsTape` to exhaustive matches on
-`TextEffect` as well as the seven cases below.
+Update exhaustive matches on `TextEffect` for each new group. The
+`TEXT_EFFECTS` array now has 37 entries. Use an explicit inclusion list
+to keep the same seeded choices.
 
-When upgrading from 23 effects, add `.BlackHole`, `.BouncyBalls`, `.Bubbles`,
-`.Crumble`, `.OrbittingVolley`, `.Rings` and `.Swarm`. The `TEXT_EFFECTS` array
-now has 30 entries. Use an explicit inclusion list to keep the same seeded choices.
+| Catalogue length | Cases added |
+| --- | --- |
+| 23 | `.BinaryPath`, `.Decrypt`, `.ErrorCorrect`, `.Matrix`, `.Print`, `.Unstable`, `.VhsTape` |
+| 30 | `.BlackHole`, `.BouncyBalls`, `.Bubbles`, `.Crumble`, `.OrbittingVolley`, `.Rings`, `.Swarm` |
+| 37 | `.Overflow`, `.Slice`, `.Spray`, `.Burn`, `.Fireworks`, `.Smoke`, `.Thunderstorm` |
 
 To reuse one canvas, call `grid.animate_sequence([.Rain, .Pour], 7, 2, frames: 31, fps: 16)?`. The second argument is the seed and the third is the total number of passes. The result is a `TextSequence` with `frame_count()`, `sprite_count()` and `extent()`. Use `sequence.frame(108)?` to seek directly. This replaces motion tracks as needed. The result owns its grid and uses the clock of the full sequence.
 

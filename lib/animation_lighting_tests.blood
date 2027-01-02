@@ -41,14 +41,18 @@ test "animation waves rise from the bottom and ripple across a single line" {
 test "animation lights preserve wide glyphs and painted spaces through every accent" {
     let src = layout("A \u{a0}\u{2007}\u{3000}界é", width: 9, style: .{ bg: .Indexed(4) })?
     for effect in [TextEffect.ColorShift, .Highlight, .Sweep, .Waves, .Beams, .LaserEtch, .Spotlights, .SynthGrid,
-                   .BinaryPath, .Decrypt, .ErrorCorrect, .Matrix] {
+                   .BinaryPath, .Decrypt, .ErrorCorrect, .Matrix, .Burn, .Thunderstorm] {
         let movie = src.animate_effect(effect, std.u64.MAX, frames: 61)?
         for i in 1u64..61 {
             let grid = movie.frame(i)?.grid
             for x in 1u64..8 {
                 let .Some(cell) = grid.cell(x, 0) else { assert false; return }
                 if cell.style.bg is .Default {
-                    assert cell.text == " "
+                    // Only uncovered rain can cross these unrevealed columns.
+                    if effect is .Thunderstorm && cell.text != " " {
+                        assert cell.width == 1
+                        assert cell.text == "." || cell.text == "/" || cell.text == "\\" || cell.text == ","
+                    } else { assert cell.text == " " }
                     continue
                 }
                 let .Some(before) = src.cell(x, 0) else { assert false; return }

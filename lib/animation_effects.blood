@@ -6,14 +6,16 @@ pub enum TextEffect {
     ColorShift, Highlight, Sweep, Waves, Beams, LaserEtch, Spotlights, SynthGrid,
     BinaryPath, Decrypt, ErrorCorrect, Matrix, Print, Unstable, VhsTape,
     BlackHole, BouncyBalls, Bubbles, Crumble, OrbittingVolley, Rings, Swarm,
+    Overflow, Slice, Spray, Burn, Fireworks, Smoke, Thunderstorm,
 }
 
 /// Catalogue order also fixes the order of candidates for seeded selection.
-pub const TEXT_EFFECTS: [TextEffect; 30] = [
+pub const TEXT_EFFECTS: [TextEffect; 37] = [
     .Wipe, .Slide, .Expand, .MiddleOut, .Scattered, .Rain, .Pour, .RandomSequence,
     .ColorShift, .Highlight, .Sweep, .Waves, .Beams, .LaserEtch, .Spotlights, .SynthGrid,
     .BinaryPath, .Decrypt, .ErrorCorrect, .Matrix, .Print, .Unstable, .VhsTape,
     .BlackHole, .BouncyBalls, .Bubbles, .Crumble, .OrbittingVolley, .Rings, .Swarm,
+    .Overflow, .Slice, .Spray, .Burn, .Fireworks, .Smoke, .Thunderstorm,
 ]
 
 pub fn TextEffect.name(effect: TextEffect) -> str {
@@ -26,6 +28,8 @@ pub fn TextEffect.name(effect: TextEffect) -> str {
         .Print => "print", .Unstable => "unstable", .VhsTape => "vhstape",
         .BlackHole => "blackhole", .BouncyBalls => "bouncyballs", .Bubbles => "bubbles", .Crumble => "crumble",
         .OrbittingVolley => "orbittingvolley", .Rings => "rings", .Swarm => "swarm",
+        .Overflow => "overflow", .Slice => "slice", .Spray => "spray",
+        .Burn => "burn", .Fireworks => "fireworks", .Smoke => "smoke", .Thunderstorm => "thunderstorm",
     }
 }
 
@@ -289,5 +293,12 @@ priv fn set_text_effect(mut movie: Animation, effect: TextEffect, seed: u64) fai
         .OrbittingVolley => fly_text(mut movie, .OrbittingVolley, seed)?,
         .Rings => fly_text(mut movie, .Rings, seed)?,
         .Swarm => fly_text(mut movie, .Swarm, seed)?,
+        .Overflow => fly_text(mut movie, .Overflow, seed)?,
+        .Slice => fly_text(mut movie, .Slice, seed)?,
+        .Spray => fly_text(mut movie, .Spray, seed)?,
+        .Burn => light_text(mut movie, .Burn, seed)?,
+        .Fireworks => fly_text(mut movie, .Fireworks, seed)?,
+        .Smoke => fly_text(mut movie, .Smoke, seed)?,
+        .Thunderstorm => light_text(mut movie, .Thunderstorm, seed)?,
     }
 }

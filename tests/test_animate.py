@@ -23,7 +23,9 @@ CODES = ("binarypath", "decrypt", "errorcorrect", "matrix")
 SIGNAL = ("print", "unstable", "vhstape")
 GRAVITY = ("blackhole", "bouncyballs", "bubbles", "crumble")
 FORMATIONS = ("orbittingvolley", "rings", "swarm")
-SAMPLED = LIGHTS + CODES + SIGNAL + GRAVITY + FORMATIONS
+ARRIVALS = ("overflow", "slice", "spray")
+ATMOSPHERE = ("burn", "fireworks", "smoke", "thunderstorm")
+SAMPLED = LIGHTS + CODES + SIGNAL + GRAVITY + FORMATIONS + ARRIVALS + ATMOSPHERE
 EFFECTS = ORIGINAL + SAMPLED
 HIDE = b"\x1b[?25l"
 RESTORE = b"\x1b[0m\x1b[?25h"
@@ -88,9 +90,14 @@ class AnimationTests(unittest.TestCase):
                 b'_glyphbolt; printf "%s\\n" "${COMPREPLY[@]}"\n'
         bash += b'COMP_WORDS=(gbolt animate --effect rings,or); COMP_CWORD=3\n' \
                 b'_glyphbolt; printf "%s\\n" "${COMPREPLY[@]}"\n'
+        bash += b'COMP_WORDS=(gbolt animate --effect random --exclude spray,ov); COMP_CWORD=5\n' \
+                b'_glyphbolt; printf "%s\\n" "${COMPREPLY[@]}"\n'
+        bash += b'COMP_WORDS=(gbolt animate --effect fireworks,th); COMP_CWORD=3\n' \
+                b'_glyphbolt; printf "%s\\n" "${COMPREPLY[@]}"\n'
         self.assertEqual(subprocess.check_output(["bash"], input=bash, timeout=3),
-                         b"slide\nscattered\nsweep\nspotlights\nsynthgrid\nswarm\nrain,pour\npour,rain\n"
-                         b"pour,randomsequence\nmatrix,decrypt\nmatrix,vhstape\nmatrix,bouncyballs\nrings,orbittingvolley\n")
+                         b"slide\nscattered\nsweep\nspotlights\nsynthgrid\nswarm\nslice\nspray\nsmoke\nrain,pour\npour,rain\n"
+                         b"pour,randomsequence\nmatrix,decrypt\nmatrix,vhstape\nmatrix,bouncyballs\n"
+                         b"rings,orbittingvolley\nspray,overflow\nfireworks,thunderstorm\n")
 
     def test_effects_replay_unicode_gradient_frames_without_a_terminal(self):
         text = "A界é!\nB\tC\nGlyphbolt"
@@ -163,15 +170,42 @@ class AnimationTests(unittest.TestCase):
         self.assertEqual(self.both(*cmd, "--snapshot", "18").strip(), b"@")
         self.assertEqual(self.both(*cmd, "--frames", "31", "--snapshot", "19").strip(), b"@")
 
-    def test_flights_reject_blank_input_and_move_a_painted_two_column_space_intact(self):
+    def test_rain_does_not_reveal_wide_text_before_the_first_flash(self):
+        flags = ("--effect", "thunderstorm", "--width", "2", "--frames", "31", "--snapshot", "1",
+                 "--seed", "1", "--preserve-colour", "--colour", "rgb")
+        drop = self.both(*flags, "AA")
+        self.assertIn(b".", drop)
+        for text in ("界", "👩‍💻", "\x1b[45m\u3000\x1b[0m", "\x1b[45mAA\x1b[0m"):
+            with self.subTest(text=text):
+                self.assertEqual(self.both(*flags, text), drop)
+
+    def test_sampled_effects_reject_blank_input_and_keep_a_painted_two_column_space_intact(self):
         painted = "\x1b[45m\u3000\x1b[0m"
-        for effect in GRAVITY + FORMATIONS:
+        for effect in GRAVITY + FORMATIONS + ARRIVALS + ATMOSPHERE:
             with self.subTest(effect=effect):
                 flags = ("--effect", effect, "--frames", "9", "--seed", "7", "--width", "5", "--height", "3")
                 self.error("animation_error", *flags, data=b"   \n")
                 rgb = self.both(*flags, "--preserve-colour", "--colour", "rgb", painted)
-                self.assertEqual(rgb.count("45m\u3000\x1b[0m".encode()), 8)
+                visible = rgb.count("45m\u3000\x1b[0m".encode())
+                if effect in ("slice", "burn", "thunderstorm"):
+                    self.assertTrue(1 < visible < 8)
+                else:
+                    self.assertEqual(visible, 8)
                 self.assertTrue(rgb.endswith(painted.encode() + b"\n\n\n"))
+
+    def test_effects_clip_a_mixed_line_only_between_graphemes(self):
+        glyphs = ("界", "👩‍💻", "é")
+        text = "".join(glyphs)
+        for name in ARRIVALS + ATMOSPHERE:
+            with self.subTest(effect=name):
+                stream = self.both("--effect", name, "--width", "5", "--height", "1", "--frames", "41",
+                                   "--seed", "7", "--no-colour", text)
+                lines = stream.decode().splitlines()
+                self.assertEqual((len(lines), lines[0], lines[-1]), (41, "", text))
+                for row in lines:
+                    for glyph in glyphs:
+                        row = row.replace(glyph, "")
+                    self.assertLessEqual(set(row), set(" \\/^*.+:~,|"))
 
     def test_rain_preserves_coloured_spaces_in_flight(self):
         text = "A\x1b[41m   \x1b[0mB"
@@ -202,15 +236,21 @@ class AnimationTests(unittest.TestCase):
             ("0", ("--include", ",".join(ORIGINAL + LIGHTS + CODES)), "binarypath"),
             ("18446744073709551615", ("--include", ",".join(ORIGINAL + LIGHTS + CODES)), "synthgrid"),
             ("0", ("--include", ",".join(ORIGINAL + LIGHTS + CODES + SIGNAL)), "expand"),
-            ("18446744073709551615", ("--exclude", ",".join(GRAVITY + FORMATIONS)), "binarypath"),
-            ("18446744073709551615", ("--exclude", ",".join(FORMATIONS)), "randomsequence"),
-            ("0", (), "crumble"),
-            ("18446744073709551615", (), "bubbles"),
+            ("18446744073709551615", ("--exclude", ",".join(GRAVITY + FORMATIONS + ARRIVALS + ATMOSPHERE)), "binarypath"),
+            ("18446744073709551615", ("--exclude", ",".join(FORMATIONS + ARRIVALS + ATMOSPHERE)), "randomsequence"),
+            ("0", ("--exclude", ",".join(ARRIVALS + ATMOSPHERE)), "crumble"),
+            ("18446744073709551615", ("--exclude", ",".join(ARRIVALS + ATMOSPHERE)), "bubbles"),
+            ("0", ("--exclude", ",".join(ATMOSPHERE)), "blackhole"),
+            ("18446744073709551615", ("--exclude", ",".join(ATMOSPHERE)), "slide"),
+            ("0", (), "spotlights"),
+            ("18446744073709551615", (), "burn"),
             ("7", ("--include", "sweep,highlight", "--exclude", "sweep"), "highlight"),
             ("7", ("--include", "decrypt,matrix", "--exclude", "matrix"), "decrypt"),
             ("7", ("--include", "unstable,print,vhstape", "--exclude", "vhstape,print"), "unstable"),
             ("7", ("--include", "bubbles,crumble", "--exclude", "crumble"), "bubbles"),
             ("7", ("--include", "rings,swarm,orbittingvolley", "--exclude", "rings,swarm"), "orbittingvolley"),
+            ("7", ("--include", "overflow,slice,spray", "--exclude", "spray,slice"), "overflow"),
+            ("7", ("--include", "fireworks,smoke,burn,thunderstorm", "--exclude", "smoke,burn,thunderstorm"), "fireworks"),
         ):
             with self.subTest(seed=seed, flags=flags):
                 args = (*opts, *flags, "--effect", "random", "--seed", seed)
@@ -347,7 +387,9 @@ class AnimationTests(unittest.TestCase):
                    "decrypt": b"@#$%&*?=:+<>/[]0123456789ABCDEF", "errorcorrect": b"!?+",
                    "matrix": b"0123456789ABCDEF", "print": b"_", "unstable": b"*", "vhstape": b".-=~",
                    "blackhole": b"@*+", "bouncyballs": b"O_o", "bubbles": b"o.+", "crumble": b"#:.,",
-                   "orbittingvolley": b"<^>v*", "rings": b"O", "swarm": b"*+."}
+                   "orbittingvolley": b"<^>v*", "rings": b"O", "swarm": b"*+.",
+                   "overflow": b"^", "slice": b"\\/", "spray": b"*.", "burn": b"^*+:",
+                   "fireworks": b".^*+", "smoke": b"~:.", "thunderstorm": b"\\/.,*+|"}
         for effect in EFFECTS:
             args = ("--effect", effect, "--frames", "7", "--width", "3", "--preserve-colour")
             plain = self.both(*args, data=text)

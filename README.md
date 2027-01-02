@@ -21,7 +21,7 @@ The sunset above fits in 80 columns and 20 rows. Glyphbolt uses the foreground a
 - **Banners.** Turn a line of text into a heading with the built-in ASCII font or load a FIGlet or TOIlet font.
 - **Still images.** Pick ASCII for a plain text file, Braille for fine detail or colour blocks for a landscape.
 - **Image animation.** Play a GIF, APNG or animated WebP. Select any frame or run a slideshow of local files.
-- **Text animation.** Choose from [thirty effects](docs/animation.md#choosing-an-effect) or let a seed pick one. Play a sequence on one canvas or capture one frame.
+- **Text animation.** Choose from [thirty-seven effects](docs/animation.md#choosing-an-effect) or let a seed pick one. Play a sequence on one canvas or capture one frame.
 - **Simulations.** Watch sparks drift above a fire or a pulsing BLOOD banner drip into a rising pool.
 - **Scripted drawings.** Draw shapes, fill regions and place text on a grid. Try commands interactively or [play a script](docs/drawing.md#timed-drawing) in timed steps.
 - **Mermaid diagrams.** Render flowcharts, sequences and entity relationships from a file, a pipe or a short snippet.

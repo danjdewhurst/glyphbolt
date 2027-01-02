@@ -1,0 +1,88 @@
+namespace glyphbolt
+
+@derive(Copy)
+priv struct Storm {
+    seed: u64
+    tick: u64
+    spacing: u64
+    flash: bool
+    origin: u64
+    right: bool
+}
+
+priv fn storm_cloud(mut sample: LightFrame, field: Lighting, movie: Animation) {
+    // Keep the rain near the ink, including the second column of a wide
+    // glyph at the right edge. Thin the showers on very large canvases.
+    sample.left = field.left - std.num.min(field.left, 4)
+    sample.top = field.top - std.num.min(field.top, 8)
+    sample.right = std.num.min(field.left + field.span + 6, movie.columns)
+    sample.bottom = std.num.min(field.top + field.rise + 3, movie.rows)
+    let width = sample.right - sample.left
+    let area = width * (sample.bottom - sample.top)
+    let margin = std.num.min(4, (width - 1) / 3)
+    let t = sample.progress / 1000
+    let key = std.rand.splitmix_word(field.seed, t / 260)
+    let flash = t % 260 >= 175 && t % 260 < 250
+    sample.projection = .Storm(Storm {
+        seed: field.seed, tick: sample.progress / 32_000, spacing: std.num.max(14, area / 8192),
+        flash, origin: margin + key % (width - 2 * margin), right: (key >> 32) & 1 == 0,
+    })
+}
+
+priv fn bolt_x(storm: Storm, row: u64, fork: u64, edge: u64) -> i64 {
+    // A tight zigzag above the fork opens into two longer arms below.
+    let period = if row < fork { 4u64 } else { 8u64 }
+    let z = (row.to_i64() - fork.to_i64()).unsigned_abs() % period
+    let offset = std.num.min(z, period - z).to_i64()
+    bounce_cell(storm.origin.to_i64() + if storm.right { offset } else { -offset }, edge)
+}
+
+priv fn storm_stroke(sample: LightFrame, storm: Storm, col: u64, line: u64) -> Option<LightStroke> {
+    let x = (col - sample.left).to_i64()
+    let y = line - sample.top
+    let height = sample.bottom - sample.top
+    if storm.flash && (x - storm.origin.to_i64()).unsigned_abs() <= 4 {
+        let edge = sample.right - sample.left - 1
+        let fork = height / 2
+        if x == bolt_x(storm, y, fork, edge) {
+            let symbol = if y == fork { '+' } else if y == 0 { '*' } else if edge == 0 { '|' }
+                         else if bolt_x(storm, y - 1, fork, edge) < x { '\\' } else { '/' }
+            return .Some(.{ symbol, fg: .Rgb { r: 255, g: 250, b: 220 } })
+        }
+        if y > fork && y <= fork + 4 {
+            let arm = (y - fork).to_i64()
+            if x == storm.origin.to_i64() + if storm.right { -arm } else { arm } {
+                let symbol = if storm.right { '/' } else { '\\' }
+                return .Some(.{ symbol, fg: .Rgb { r: 222, g: 204, b: 255 } })
+            }
+        }
+    }
+    // A diagonal shares its phase. Advance one cell per tick and draw
+    // the faint point behind each drop, even in the gaps between words.
+    let left = storm.seed & 1 == 0
+    let lane = if left { col + y } else { col + height - y }
+    let phase = std.rand.splitmix_word(storm.seed, lane) >> 32
+    let tail = (storm.tick + phase + height - y) % storm.spacing
+    if tail == 0 {
+        let symbol = if storm.flash { ',' } else if left { '/' } else { '\\' }
+        return .Some(.{ symbol, fg: .Rgb { r: 87, g: 181, b: 255 }, rain: true })
+    }
+    if tail == 1 && !storm.flash { return .Some(.{ symbol: '.', fg: .Rgb { r: 91, g: 110, b: 194 }, rain: true }) }
+    .None
+}
+
+priv fn storm_ink(mut ink: FrameGlyph, sample: LightFrame, original: u32) -> bool {
+    let .Storm(storm) = sample.projection else { return true }
+    let t = sample.progress / 1000
+    if storm.flash {
+        let distance = (ink.x.to_i64() - (sample.left + storm.origin).to_i64()).unsigned_abs()
+        let radius = std.num.max(5, (sample.right - sample.left) / 3)
+        if distance < radius {
+            ink.style.fg = blend_rgb(0xfffaff, 0x9e8aff, distance.to_i64(), radius.to_i64())
+            return true
+        }
+    }
+    if t < 175 + std.rand.splitmix_word(storm.seed, ink.x) % 520 { return false }
+    ink.style.fg = blend_rgb(0x688ee9, original, t.to_i64() - 175, 725)
+    true
+}

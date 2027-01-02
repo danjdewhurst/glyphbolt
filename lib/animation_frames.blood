@@ -181,10 +181,13 @@ priv fn animation_grid(movie: Animation, frame: u64) -> Grid {
     for y in 0..bottom - top {
         let row = Row {}
         let cursor = RowCursor {}
+        // A displaced or added sprite can extend far beyond the projected rows.
+        let projected = top + y >= lights.top && top + y < lights.bottom
         for x in 0..stride {
             let mark = slots[y * stride + x]
             if mark < 2 { continue }
             if mark == 2 {
+                if !projected { continue }
                 if light_stroke(lights, left + x, top + y) is .Some(stroke) {
                     put_filtered(mut row, mut cursor, left + x, accent_text(stroke.symbol), 1, .{ fg: stroke.fg })
                 }

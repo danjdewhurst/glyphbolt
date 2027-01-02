@@ -5,7 +5,10 @@ namespace glyphbolt
 priv const TURN: u64 = 1_000_000
 
 @derive(Copy)
-priv enum FlightKind { BlackHole, BouncyBalls, Bubbles, Crumble, OrbittingVolley, Rings, Swarm }
+priv enum FlightKind {
+    BlackHole, BouncyBalls, Bubbles, Crumble, OrbittingVolley, Rings, Swarm,
+    Overflow, Slice, Spray, Fireworks, Smoke,
+}
 
 @derive(Copy)
 priv struct GlyphPose {
@@ -45,6 +48,11 @@ priv fn sampled_pose(movie: Animation, id: u64, sample: LightFrame) -> GlyphPose
             .OrbittingVolley => orbitting_volley(f, field),
             .Rings => rings(f, field),
             .Swarm => swarm(f, field),
+            .Overflow => overflow(f, field, movie.columns),
+            .Slice => slice_text(f, field, movie.columns),
+            .Spray => spray(f, field),
+            .Fireworks => fireworks(f, field),
+            .Smoke => smoke(f, field),
         }
     }
     .{ at: signal_position(movie, id, sample) }

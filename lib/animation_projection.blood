@@ -11,6 +11,7 @@ priv enum Projection {
     Bits { seed: u64 },
     Matrix { seed: u64 },
     Tape { noise: u64 },
+    Storm(Storm),
 }
 
 priv struct LightFrame {
@@ -97,13 +98,14 @@ priv fn sample_lights(movie: Animation, frame: u64) -> LightFrame {
         },
         .Unstable if t >= 65 && t < 880 => shake_text(mut sample, field),
         .VhsTape if t < 900 => tape_band(mut sample, field),
+        .Thunderstorm if t < 900 => storm_cloud(mut sample, field, movie),
         _ => {},
     }
     move sample
 }
 
 @derive(Copy)
-priv struct LightStroke { symbol: u8, fg: Colour }
+priv struct LightStroke { symbol: u8, fg: Colour, rain: bool = false }
 
 priv fn light_stroke(sample: LightFrame, col: u64, line: u64) -> Option<LightStroke> {
     if col < sample.left || col >= sample.right || line < sample.top || line >= sample.bottom { return .None }
@@ -114,6 +116,7 @@ priv fn light_stroke(sample: LightFrame, col: u64, line: u64) -> Option<LightStr
             return .None
         },
         .Tape(noise) => return tape_noise(sample, noise, col, line),
+        .Storm(storm) => return storm_stroke(sample, storm, col, line),
         .Laser { origin, x, y, .. } => {
             if line >= y || col != (origin * (y - line) + x * line + y / 2) / y { return .None }
             let symbol = if line == 0 { '+' } else if x == origin { '|' } else if x < origin { '/' } else { '\\' }

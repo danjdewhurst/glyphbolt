@@ -331,7 +331,9 @@ reuses one centred 80×24 canvas with seed 7. The 60-frame case reuses a prepare
 each frame in RGB. The sparse case encodes 64 plain slide frames with
 two letters at opposite corners of a 4,096×256 canvas. The sparse matrix
 case uses the same layout and encodes frame 32 in RGB, including the
-falling trails in otherwise empty columns. Run both with
+falling trails in otherwise empty columns. The sparse storm case adds a sprite in the
+opposite corner from a small storm. It encodes one plain frame at
+index 500,000. Run all three with
 `blood bench -k bench_animation_sparse --samples 31`. All cases exclude
 terminal I/O and real-time pacing.
 
@@ -420,6 +422,31 @@ text at the bottom of the canvas. The library benchmark uses a centred
 ./gbolt animate Glyphbolt --width 9 --height 5 --text-anchor s --frames 7 \
     --seed 7 --no-colour --effect orbittingvolley,rings,swarm | cmp - benchmarks/formations.txt
 blood bench -k bench_animation_formations --samples 31
+```
+
+## Text arrivals v1
+
+Scroll, slice and spray two lines of text on a 5×4 canvas. The CLI checks
+[all 21 plain frames](arrivals.txt). The library prepares a centred 80×24
+banner and encodes 30 RGB frames per effect.
+
+```sh
+printf 'Glyph\nbolt' | ./gbolt animate --width 5 --height 4 --text-anchor s --frames 7 \
+    --seed 7 --no-colour --effect overflow,slice,spray | cmp - benchmarks/arrivals.txt
+blood bench -k bench_animation_arrivals --samples 31
+```
+
+## Fire, smoke and weather v1
+
+Use the same 5×4 canvas to check [28 plain frames](atmosphere.txt).
+This covers flame fronts, radial bursts, curling letters and a storm
+that draws into the gaps. The library encodes 30 RGB frames per effect
+on a centred 80×24 banner.
+
+```sh
+printf 'Glyph\nbolt' | ./gbolt animate --width 5 --height 4 --text-anchor s --frames 7 \
+    --seed 7 --no-colour --effect burn,fireworks,smoke,thunderstorm | cmp - benchmarks/atmosphere.txt
+blood bench -k bench_animation_atmosphere --samples 31
 ```
 
 ## Simulations v1
