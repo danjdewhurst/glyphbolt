@@ -199,7 +199,7 @@ test "animation sequences keep colour and absolute deadlines across passes and r
     let gradient = Gradient { stops: [0xff0000, 0x00ff00] }
     let opts = AnimationOptions { frames: 7, fps: 29, gradient: .Some(gradient) }
     let seq = src.animate_sequence(TEXT_EFFECTS, 31, 2, opts)?
-    assert seq.frame_count() == 112 && seq.sprite_count() == 4
+    assert seq.frame_count() == 14 * TEXT_EFFECTS.len() && seq.sprite_count() == 4
     let (cols, rows) = seq.extent()
     assert cols == 11 && rows == 5
     let due = 0u64
@@ -208,14 +208,14 @@ test "animation sequences keep colour and absolute deadlines across passes and r
         assert frame.index == i && frame.time_us == due
         due += frame.duration_us
         assert due == (i + 1) * 1_000_000 / 29
-        let single = src.animate_effect(TEXT_EFFECTS[i / 7 % 8], 31, opts)?
+        let single = src.animate_effect(TEXT_EFFECTS[i / 7 % TEXT_EFFECTS.len()], 31, opts)?
         assert frame.grid.to_text(.Truecolour) == single.frame(i % 7)?.grid.to_text(.Truecolour)
     }
-    for i in [98u64, 6, 111, 76, 18, 83, 29, 0] {
-        let single = src.animate_effect(TEXT_EFFECTS[i / 7 % 8], 31, opts)?
+    for i in [seq.frame_count() - 4, 6, 111, 76, 18, 83, 29, 0] {
+        let single = src.animate_effect(TEXT_EFFECTS[i / 7 % TEXT_EFFECTS.len()], 31, opts)?
         assert seq.frame(i)?.grid.to_text(.Truecolour) == single.frame(i % 7)?.grid.to_text(.Truecolour)
     }
-    assert (try seq.frame(112)) is .Err(.InvalidFrame)
+    assert (try seq.frame(seq.frame_count())) is .Err(.InvalidFrame)
 }
 
 test "animation short sequences share the endpoints of each effect" {

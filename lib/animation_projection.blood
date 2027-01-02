@@ -1,0 +1,116 @@
+namespace glyphbolt
+
+// Lines can cross unpainted parts of the canvas. Describe the strokes
+// once per frame and sample them while writing the existing overlap map.
+@derive(Copy)
+priv enum Projection {
+    None,
+    Beams { column: Option<u64>, row: Option<u64> },
+    Laser { id: u64, origin: u64, x: u64, y: u64 },
+    Grid { x: u64, y: u64, width: u64, height: u64, dx: u64, dy: u64 },
+}
+
+priv struct LightFrame {
+    // Millionths for single-cell scans. Colour transitions use thousandths.
+    progress: u64 = 0
+    left: u64
+    top: u64
+    right: u64 = 0
+    bottom: u64 = 0
+    projection: Projection = .None
+}
+
+priv fn grid_pitch(field: Lighting) -> (u64, u64) {
+    let width = field.span + 2
+    let divisions = std.num.clamp((width + 5) / 6, 3, 6)
+    (std.num.max(3, (width + divisions / 2) / divisions), std.num.max(3, (field.rise + 4) / 3))
+}
+
+priv fn sample_lights(movie: Animation, frame: u64) -> LightFrame {
+    let sample = LightFrame { left: movie.columns, top: movie.rows }
+    let .Some(field) = movie.lighting else { return move sample }
+    let last = movie.frame_count() - 1
+    if frame == 0 || frame == last { return move sample }
+    sample.progress = frame * 1_000_000 / last
+    let t = sample.progress / 1000
+    let right = field.left + field.span
+    let bottom = field.top + field.rise
+    match field.pattern {
+        .Beams if t < 800 => {
+            let x = (field.span * frame * 5 + 2 * last) / (4 * last)
+            let y = (field.rise * frame * 5 + 2 * last) / (4 * last)
+            let column: Option<u64> = if field.span == 0 && field.rise > 0 { .None }
+                                      else { .Some(if field.seed & 1 == 0 { field.left + x } else { right - x }) }
+            let row: Option<u64> = if field.rise == 0 { .None }
+                                   else { .Some(if field.seed & 2 == 0 { field.top + y } else { bottom - y }) }
+            sample.projection = .Beams { column, row }
+            sample.left = field.left
+            sample.top = 0
+            sample.right = right + 1
+            sample.bottom = bottom + 1
+        },
+        .LaserEtch(count) if t < 900 => {
+            // Aim at the next glyph in reading order. Use the full frame
+            // fraction so even a dense million-frame run visits every glyph.
+            let id = frame * count * 10 / (last * 9)
+            let point = movie.actors[id].sprite.at
+            let x = point.x.to_u64()
+            let y = point.y.to_u64()
+            let origin = if field.seed & 1 == 0 { std.num.min(x + y, right) }
+                         else { x - std.num.min(x - field.left, y) }
+            sample.projection = .Laser { id, origin, x, y }
+            sample.left = std.num.min(origin, x)
+            sample.top = 0
+            sample.right = std.num.max(origin, x) + 1
+            sample.bottom = y + 1
+        },
+        .SynthGrid if t < 900 => {
+            let (dx, dy) = grid_pitch(field)
+            sample.projection = .Grid { x: field.left, y: field.top, width: field.span + 2,
+                                        height: field.rise + 2, dx, dy }
+            // Clip the one-cell border to the canvas, including after a crop.
+            sample.left = field.left - std.num.min(field.left, 1)
+            sample.top = field.top - std.num.min(field.top, 1)
+            sample.right = std.num.min(right + 2, movie.columns)
+            sample.bottom = std.num.min(bottom + 2, movie.rows)
+        },
+        _ => {},
+    }
+    move sample
+}
+
+@derive(Copy)
+priv struct LightStroke { symbol: u8, fg: Colour }
+
+priv fn light_stroke(sample: LightFrame, col: u64, line: u64) -> Option<LightStroke> {
+    if col < sample.left || col >= sample.right || line < sample.top || line >= sample.bottom { return .None }
+    let (vertical, horizontal) = match sample.projection {
+        .None => return .None,
+        .Laser { origin, x, y, .. } => {
+            if line >= y || col != (origin * (y - line) + x * line + y / 2) / y { return .None }
+            let symbol = if line == 0 { '+' } else if x == origin { '|' } else if x < origin { '/' } else { '\\' }
+            return .Some(.{ symbol, fg: .Rgb { r: 255, g: 64, b: 98 } })
+        },
+        .Beams { column, row } => (column == .Some(col), row == .Some(line)),
+        .Grid { x, y, width, height, dx, dy } => {
+            let u = col + 1 - x
+            let v = line + 1 - y
+            let t = sample.progress / 1000
+            let travel = (u + 2 * v) * 220 / (width + 2 * height)
+            if t < travel || t >= travel + 680 { return .None }
+            // Leave space between grid lines. On a single row or column
+            // trace the axis first, then open the gaps for the letters.
+            let trace = t < travel + 165
+            let vertical = u == width || (u % dx == 0 && u + 2 <= width) || (width == 2 && trace)
+            let horizontal = v == height || (v % dy == 0 && v + 2 <= height) || (height == 2 && trace)
+            (vertical, horizontal)
+        },
+    }
+    if vertical && horizontal { return .Some(.{ symbol: '+', fg: .Rgb { r: 245, g: 245, b: 255 } }) }
+    if horizontal && sample.projection is .Beams { .. } {
+        return .Some(.{ symbol: '-', fg: .Rgb { r: 255, g: 202, b: 82 } })
+    }
+    if vertical { return .Some(.{ symbol: '|', fg: .Rgb { r: 58, g: 234, b: 255 } }) }
+    if horizontal { return .Some(.{ symbol: '-', fg: .Rgb { r: 255, g: 78, b: 183 } }) }
+    .None
+}

@@ -72,8 +72,9 @@ priv fn next_scene(keys: [Scene], frame: u64) -> u64 {
     keys.partition_point { key => key.frame <= frame }
 }
 
-priv fn actor_text(actor: Actor, next: u64) -> view str from { actor } {
-    if next > 0 && !actor.track.scenes[next - 1].text.is_empty() { return actor.track.scenes[next - 1].text }
+// Source zero selects the sprite. Other values are scene indices plus one.
+priv fn actor_text(actor: Actor, source: u64) -> view str from { actor } {
+    if source > 0 { return actor.track.scenes[source - 1].text }
     actor.sprite.text
 }
 

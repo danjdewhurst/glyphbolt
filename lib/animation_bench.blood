@@ -13,20 +13,31 @@ pub fn bench_animation_first(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
-// Keep this batch fixed as the catalogue grows. Include track setup and
-// plain encoding, using the same grid and frame count for each effect.
-pub fn bench_animation_effects(mut b: std.perf.Bencher) -> u64 {
+// Include setup and encoding, using the same grid and frame count for
+// each effect. Keep these batches fixed as the catalogue grows.
+priv fn bench_effect_sequence(mut b: std.perf.Bencher, effects: [TextEffect], mode: ColourMode) -> u64 {
     let grid = layout("Glyphbolt", font: .Banner, width: 80, height: 24, text_anchor: .Centre) ?? return 0
     let total = 0u64
     while b.step() {
-        let effects = [TextEffect.Expand, .MiddleOut, .Scattered, .Rain, .Pour, .RandomSequence]
         let seq = grid.animate_sequence(effects, 7, 1, frames: 30) ?? return 0
         for i in 0..seq.frame_count() {
             let frame = seq.frame(i) ?? return 0
-            total += frame.grid.to_text(.Plain).len().black_box()
+            total += frame.grid.to_text(mode).len().black_box()
         }
     }
     total
+}
+
+pub fn bench_animation_effects(mut b: std.perf.Bencher) -> u64 {
+    bench_effect_sequence(mut b, [.Expand, .MiddleOut, .Scattered, .Rain, .Pour, .RandomSequence], .Plain)
+}
+
+pub fn bench_animation_lighting(mut b: std.perf.Bencher) -> u64 {
+    bench_effect_sequence(mut b, [.ColorShift, .Highlight, .Sweep, .Waves], .Truecolour)
+}
+
+pub fn bench_animation_projections(mut b: std.perf.Bencher) -> u64 {
+    bench_effect_sequence(mut b, [.Beams, .LaserEtch, .Spotlights, .SynthGrid], .Truecolour)
 }
 
 // One measured iteration is a full second at 60 fps. Reuse the same

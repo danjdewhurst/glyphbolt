@@ -17,7 +17,9 @@ import unittest
 
 
 NAMES = ("./glyphbolt", "./gbolt")
-EFFECTS = ("wipe", "slide", "expand", "middleout", "scattered", "rain", "pour", "randomsequence")
+ORIGINAL = ("wipe", "slide", "expand", "middleout", "scattered", "rain", "pour", "randomsequence")
+LIGHTS = ("colorshift", "highlight", "sweep", "waves", "beams", "laseretch", "spotlights", "synthgrid")
+EFFECTS = ORIGINAL + LIGHTS
 HIDE = b"\x1b[?25l"
 RESTORE = b"\x1b[0m\x1b[?25h"
 ENTER = b"\x1b[?1049h"
@@ -74,7 +76,7 @@ class AnimationTests(unittest.TestCase):
         bash += b'COMP_WORDS=(gbolt animate --effect pour,ra); COMP_CWORD=3\n' \
                 b'_glyphbolt; printf "%s\\n" "${COMPREPLY[@]}"\n'
         self.assertEqual(subprocess.check_output(["bash"], input=bash, timeout=3),
-                         b"slide\nscattered\nrain,pour\npour,rain\npour,randomsequence\n")
+                         b"slide\nscattered\nsweep\nspotlights\nsynthgrid\nrain,pour\npour,rain\npour,randomsequence\n")
 
     def test_effects_replay_unicode_gradient_frames_without_a_terminal(self):
         text = "A界é!\nB\tC\nGlyphbolt"
@@ -95,6 +97,35 @@ class AnimationTests(unittest.TestCase):
                     frame = self.both(*args, "--snapshot", str(i), text)
                     self.assertEqual(frame, b"".join(lines[7 * i:7 * (i + 1)]))
         self.assertEqual(len(streams), len(EFFECTS))
+
+    def test_lights_have_distinct_plain_streams_and_seek_into_mixed_sequences(self):
+        flags = ("--width", "12", "--height", "4", "--text-anchor", "c", "--frames", "17",
+                 "--seed", "7", "--ascii", "--no-colour", "Hello\nA界é!\nWorld")
+        streams = {name: self.both(*flags, "--effect", name) for name in EFFECTS}
+        self.assertEqual(len(set(streams.values())), len(EFFECTS))
+        for name in LIGHTS:
+            self.assertNotRegex(streams[name], rb"[^\x20-\x7e\n]| \n")
+        order = ("rain", *LIGHTS, "slide", "highlight", "pour")
+        expected = b"".join(streams[name] for name in order) * 2
+        seq = (*flags, "--effect", ",".join(order), "--loops", "2")
+        self.assertEqual(self.both(*seq), expected)
+        i = (len(order) + 2) * 17 + 8
+        self.assertEqual(self.both(*seq, "--snapshot", str(i)),
+                         b"".join(expected.splitlines(keepends=True)[4*i:4*(i+1)]))
+
+    def test_lights_seek_to_the_same_phase_on_a_cropped_million_frame_timeline(self):
+        text = "   A界é!\n   B\x1b[45m  \x1b[0mZ"
+        opts = ("--width", "80", "--height", "6", "--filter", "crop", "--colour", "rgb",
+                "--preserve-colour", "--seed", "18446744073709551615", text)
+        final = self.both(*opts, "--frames", "1")
+        for effect in LIGHTS:
+            with self.subTest(effect=effect):
+                flags = (*opts, "--effect", effect)
+                self.assertEqual(self.both(*flags, "--frames", "1"), final)
+                self.assertEqual(self.both(*flags, "--frames", "1000000", "--snapshot", "999999"), final)
+                for short, long in (("10", "333333"), ("20", "666666")):
+                    self.assertEqual(self.both(*flags, "--frames", "31", "--snapshot", short),
+                                     self.both(*flags, "--frames", "1000000", "--snapshot", long))
 
     def test_rain_preserves_coloured_spaces_in_flight(self):
         text = "A\x1b[41m   \x1b[0mB"
@@ -119,8 +150,11 @@ class AnimationTests(unittest.TestCase):
             ("0", ("--include", "rain,pour"), "rain"),
             ("1", ("--include", "pour,rain,pour"), "pour"),
             ("7", ("--include", "rain,slide,scattered", "--exclude", "slide,scattered"), "rain"),
-            ("42", ("--exclude", "slide,randomsequence"), "expand"),
-            ("18446744073709551615", (), "randomsequence"),
+            ("42", ("--exclude", ",".join(("slide", "randomsequence", *LIGHTS))), "expand"),
+            ("18446744073709551615", ("--include", ",".join(ORIGINAL)), "randomsequence"),
+            ("0", (), "wipe"),
+            ("18446744073709551615", (), "synthgrid"),
+            ("7", ("--include", "sweep,highlight", "--exclude", "sweep"), "highlight"),
         ):
             with self.subTest(seed=seed, flags=flags):
                 args = (*opts, *flags, "--effect", "random", "--seed", seed)
@@ -240,10 +274,12 @@ class AnimationTests(unittest.TestCase):
 
     def test_input_safety_and_colour_restoration(self):
         text = b"\x1b[2J\x1b[31mA\x1b]52;c;hidden\x07B\x1b[0m\x08C\r\n"
+        accents = {"rain": b"|", "highlight": b"*", "sweep": b"\\/+*", "waves": b"~",
+                   "beams": b"-|+", "laseretch": b"\\/+|*", "synthgrid": b"-|+"}
         for effect in EFFECTS:
             args = ("--effect", effect, "--frames", "7", "--width", "3", "--preserve-colour")
             plain = self.both(*args, data=text)
-            self.assertNotRegex(plain, rb"[^ABC |\n]" if effect == "rain" else rb"[^ABC \n]")
+            self.assertLessEqual(set(plain), set(b"ABC \n" + accents.get(effect, b"")))
             self.assertNotIn(b" \n", plain)
             self.assertTrue(plain.endswith(b"ABC\n"))
             colour = self.both(*args, "--colour", "256", data=text)
@@ -449,6 +485,21 @@ class PlaybackTerminal:
 
 
 class TerminalAnimationTests(PlaybackTerminal, unittest.TestCase):
+    def test_lighting_replays_rgb_rows_on_an_exact_fit_terminal(self):
+        args = ("Glyphbolt", "--width", "9", "--height", "3", "--text-anchor", "s",
+                "--effect", ",".join(LIGHTS), "--frames", "7", "--fps", "500",
+                "--seed", "7", "--colour", "rgb")
+        pipe = invoke("./glyphbolt", *args)
+        self.assertEqual((pipe.returncode, pipe.stderr), (0, b""))
+        rows = pipe.stdout.splitlines()
+        self.assertEqual(len(rows), 3 * 7 * len(LIGHTS))
+        frames = [b"\r\n\r".join(CLEAR + row for row in rows[i:i+3])
+                  for i in range(0, len(rows), 3)]
+        status, out, err = self.terminal("./gbolt", *args, "--alternate-screen")
+        self.assertEqual((status, err), (0, b""))
+        self.assertEqual(out, ENTER + b"\x1b[H" + HIDE + b"\r" +
+                         b"\r\x1b[2A".join(frames) + RESTORE + LEAVE)
+
     def test_one_screen_and_one_cursor_for_the_entire_sequence(self):
         status, out, err = self.terminal("./gbolt", "--effect", "slide,pour", "--height", "3", "--frames", "3",
                                          "--loops", "2", "--fps", "250", "--alternate-screen", data=b"AB")

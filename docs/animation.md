@@ -23,10 +23,41 @@ Run `./gbolt animate --list-effects` on its own for one name per line on stdout.
 | `rain` | Drop vertical strokes down each column. Turn them into letters as they land. | Column timing |
 | `pour` | Send characters along arcs from one point above the text. Fill rows from the bottom up, reversing direction at each turn. | Starting point and direction |
 | `randomsequence` | Reveal characters in place in shuffled order. | Reveal order |
+| `colorshift` | Open diagonal bands of letters and cycle their colours through a rainbow. | Starting hue |
+| `highlight` | Pass a narrow gold glint over dimmed lettering. | Direction |
+| `sweep` | Trace the text with a blue band of plus signs. Follow it with a warm band that reveals the letters. | Direction |
+| `waves` | Raise a blue waterline with moving turquoise crests. | Direction of travel |
+| `beams` | Cross the text with cyan and amber beams. Leave glowing letters behind them. | Starting edges |
+| `laseretch` | Trace letters in reading order with a red laser and a bright tip. | Angle of the beam above the text |
+| `spotlights` | Move two pools of light across the text and widen them until they meet. | Which side the warm light starts on |
+| `synthgrid` | Draw a neon grid, light up tiles and retract the grid. | Tile colours and timing |
 
 Give falling characters room to move with `--height` and `--text-anchor s`.
 In `rain`, columns joined by a wide character fall together. A coloured space
 keeps its background and stays blank as it falls.
+
+Use `--colour rgb` for a colour preview in a pipe. In plain text, `colorshift`
+shows the opening bands and holds the text while the colours change.
+The other lighting effects use moving edges, patches of letters or ASCII
+marks. These marks never replace painted spaces or two-column glyphs.
+Lighting changes foregrounds temporarily and keeps painted backgrounds.
+
+`beams`, `laseretch` and `synthgrid` can draw in the gaps between letters.
+The canvas clips the grid border. On a single row, only the vertical beam
+crosses the text. Give the laser room above the letters with `--height` and
+`--text-anchor s`. With no room above, the bright tip still moves.
+
+```sh
+./gbolt animate Glyphbolt --width 9 --effect highlight --frames 31 --snapshot 15 --colour rgb
+./gbolt animate --input benchmarks/banner.txt --width 40 --effect colorshift,sweep,waves \
+    --frames 45 --fps 24 --seed 7 --colour rgb
+./gbolt animate --input benchmarks/banner.txt --width 40 --height 9 --text-anchor s \
+    --effect beams,laseretch,spotlights,synthgrid --frames 45 --snapshot 67 --seed 7 --colour rgb
+```
+
+The last command captures frame 22 of `laseretch`. Omit `--snapshot 67` to
+play all four effects. To [save the full sequence](animation-encoding.md),
+replace `--snapshot 67` with `--format webp --output lights.webp`.
 
 This loop previews the middle frame of each effect on the same banner.
 
@@ -44,7 +75,7 @@ Use `--effect random` to choose one effect for the entire run. The seed controls
 ./gbolt animate Glyphbolt --width 24 --height 6 --text-anchor s --effect random --include rain,pour --seed 7 --frames 31 --snapshot 15 --no-colour
 ```
 
-This selects `rain`. Use the explicit name to reproduce a choice even if the catalogue grows. `randomsequence` is a named effect. `random` is a selector and cannot appear in either list.
+This selects `rain`. A fixed inclusion list keeps the same candidates when the catalogue grows. A seed alone or an exclusion list alone can then select a different effect. Use the explicit name to reproduce a choice. `randomsequence` is a named effect. `random` is a selector and cannot appear in either list.
 
 ## Sequences and loops
 
@@ -106,7 +137,16 @@ The [grid limits](cli.md) apply. Supply visible text. An animation holds at most
 
 Use `grid.animate_effect(.Slide, 7, frames: 36, fps: 24)?` for the same seeded effect without terminal I/O. Iterate `glyphbolt.TEXT_EFFECTS` and call `effect.name()` for the CLI names. `glyphbolt.TextEffect.random(7, [.Rain, .Pour], [.Pour])` returns `.Some(.Rain)`. The two lists are optional. An empty inclusion list permits all names. An empty result returns `.None`. Pass the selected effect and the same seed to `animate_effect` to match the CLI.
 
-To reuse one canvas, call `grid.animate_sequence([.Rain, .Pour], 7, 2, frames: 31, fps: 16)?`. The second argument is the seed and the third is the total number of passes. The result is a `TextSequence` with `frame_count()`, `sprite_count()` and `extent()`. Use `sequence.frame(108)?` to seek directly. This replaces motion tracks as needed. The result owns its grid and uses the clock of the full sequence. Include the new `TextEffect` variants in exhaustive matches when upgrading.
+The lighting effects `.ColorShift`, `.Highlight`, `.Sweep`, `.Waves`, `.Beams`,
+`.LaserEtch`, `.Spotlights` and `.SynthGrid` sample the requested frame
+directly. They create no scene keys or motion callbacks. Calling
+`movie.track` replaces the lighting on that sprite.
+
+When upgrading from eight effects, add these eight variants to exhaustive
+matches on `TextEffect`. The `TEXT_EFFECTS` array now has 16 entries.
+Use an explicit inclusion list to keep the same seeded choices.
+
+To reuse one canvas, call `grid.animate_sequence([.Rain, .Pour], 7, 2, frames: 31, fps: 16)?`. The second argument is the seed and the third is the total number of passes. The result is a `TextSequence` with `frame_count()`, `sprite_count()` and `extent()`. Use `sequence.frame(108)?` to seek directly. This replaces motion tracks as needed. The result owns its grid and uses the clock of the full sequence.
 
 Call `grid.animate(frames: 36)?` to start from the original glyphs in reading order. You can also build a scene from scratch.
 

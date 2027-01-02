@@ -320,7 +320,7 @@ Glyphbolt supports layout and input colours for static text, banners and [text a
 | Export animated WebP | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Animate arbitrary input text | ✓ | ✓ | ✗ | ✗ | ✗ |
 
-Glyphbolt plays [eight text effects](docs/animation.md#choosing-an-effect) inline or on the alternate screen. Use `animate --list-effects` to list them. Use `--effect random` with optional `--include` and `--exclude` lists to select one by seed. Use `--effect slide,rain --loops 2` for two complete passes on one canvas. Continuous playback and timed holds require an ANSI terminal. Redirected frames are finite and unpaced. The [Blood API](docs/animation.md#blood-library) exposes custom motion, scene keys and callbacks.
+Glyphbolt plays [sixteen text effects](docs/animation.md#choosing-an-effect) inline or on the alternate screen. Use `animate --list-effects` to list them. Use `--effect random` with optional `--include` and `--exclude` lists to select one by seed. Use `--effect slide,rain --loops 2` for two complete passes on one canvas. Continuous playback and timed holds require an ANSI terminal. Redirected frames are finite and unpaced. The [Blood API](docs/animation.md#blood-library) exposes custom motion, scene keys and callbacks.
 
 Glyphbolt [exports finite playback](docs/animation-encoding.md) as GIF or lossless WebP. Each file can contain up to 2,046 frames. GIF stores delays in 10 ms ticks and WebP in 1 ms ticks. The encoder rounds cumulative frame times.
 
@@ -348,20 +348,20 @@ Glyphbolt [simulates fire and a dripping BLOOD banner](docs/simulations.md) from
 
 | Feature | Glyphbolt | TTE | Mermaid | Drip | bloodflame |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| beams | ✗ | ✓ | ✗ | ✗ | ✗ |
+| beams | ✓ | ✓ | ✗ | ✗ | ✗ |
 | binarypath | ✗ | ✓ | ✗ | ✗ | ✗ |
 | blackhole | ✗ | ✓ | ✗ | ✗ | ✗ |
 | bouncyballs | ✗ | ✓ | ✗ | ✗ | ✗ |
 | bubbles | ✗ | ✓ | ✗ | ✗ | ✗ |
 | burn | ✗ | ✓ | ✗ | ✗ | ✗ |
-| colorshift | ✗ | ✓ | ✗ | ✗ | ✗ |
+| colorshift | ✓ | ✓ | ✗ | ✗ | ✗ |
 | crumble | ✗ | ✓ | ✗ | ✗ | ✗ |
 | decrypt | ✗ | ✓ | ✗ | ✗ | ✗ |
 | errorcorrect | ✗ | ✓ | ✗ | ✗ | ✗ |
 | expand | ✓ | ✓ | ✗ | ✗ | ✗ |
 | fireworks | ✗ | ✓ | ✗ | ✗ | ✗ |
-| highlight | ✗ | ✓ | ✗ | ✗ | ✗ |
-| laseretch | ✗ | ✓ | ✗ | ✗ | ✗ |
+| highlight | ✓ | ✓ | ✗ | ✗ | ✗ |
+| laseretch | ✓ | ✓ | ✗ | ✗ | ✗ |
 | matrix | ✗ | ✓ | ✗ | ✗ | ✗ |
 | middleout | ✓ | ✓ | ✗ | ✗ | ✗ |
 | orbittingvolley | ✗ | ✓ | ✗ | ✗ | ✗ |
@@ -375,15 +375,15 @@ Glyphbolt [simulates fire and a dripping BLOOD banner](docs/simulations.md) from
 | slice | ✗ | ✓ | ✗ | ✗ | ✗ |
 | slide | ✓ | ✓ | ✗ | ✗ | ✗ |
 | smoke | ✗ | ✓ | ✗ | ✗ | ✗ |
-| spotlights | ✗ | ✓ | ✗ | ✗ | ✗ |
+| spotlights | ✓ | ✓ | ✗ | ✗ | ✗ |
 | spray | ✗ | ✓ | ✗ | ✗ | ✗ |
 | swarm | ✗ | ✓ | ✗ | ✗ | ✗ |
-| sweep | ✗ | ✓ | ✗ | ✗ | ✗ |
-| synthgrid | ✗ | ✓ | ✗ | ✗ | ✗ |
+| sweep | ✓ | ✓ | ✗ | ✗ | ✗ |
+| synthgrid | ✓ | ✓ | ✗ | ✗ | ✗ |
 | thunderstorm | ✗ | ✓ | ✗ | ✗ | ✗ |
 | unstable | ✗ | ✓ | ✗ | ✗ | ✗ |
 | vhstape | ✗ | ✓ | ✗ | ✗ | ✗ |
-| waves | ✗ | ✓ | ✗ | ✗ | ✗ |
+| waves | ✓ | ✓ | ✗ | ✗ | ✗ |
 | wipe | ✓ | ✓ | ✗ | ✗ | ✗ |
 
 </details>

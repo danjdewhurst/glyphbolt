@@ -1,0 +1,84 @@
+
+
+
+      |
+      |
+      |lt
+     |
+     |
+     |olt
+   |
+   |
+   |hbolt
+ |
+ |
+ |yphbolt
+
+
+Glyphbolt
+
+
+Glyphbolt
+
+
+
++
+ \
+G*
+ +
+  \
+Gly*
+   +
+    \
+Glyph*
+    +
+     \
+Glyphb*
+      +
+       \
+Glyphbol*
+
+
+Glyphbolt
+
+
+
+
+
+Gl    olt
+
+
+Gl    ol
+
+
+ ly  bo
+
+
+Glyphbol
+
+
+Glyphbolt
+
+
+Glyphbolt
+
+
+
+
+--+--+---
+--+--+--
+
+--+--+---
+  |  |  -
+
+--+--+---
+  |ph|  t
+
+--+--+---
+  |ph|olt
+
+
+Glyphbolt
+
+
+Glyphbolt

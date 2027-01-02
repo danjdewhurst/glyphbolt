@@ -60,7 +60,11 @@ pub struct Track {
 priv struct Actor {
     sprite: Sprite
     track: Track = .{}
-    scene_bytes: u64 = 0
+    // Keep the measured width and lighting flag in the same word as the
+    // scene byte count, which is bounded by MAX_ANIMATION_BYTES.
+    scene_bytes: u32 = 0
+    width: u8
+    lit: bool = false
 }
 
 /// A finite, seekable frame iterator. Iteration retains no previous grids.
@@ -72,6 +76,7 @@ pub struct Animation {
     priv left: u64 = 0
     priv options: AnimationOptions
     priv actors: Vec<Actor> = []
+    priv lighting: Option<Lighting> = .None
     priv keys: u64 = 0
     priv bytes: u64 = 0
     priv cursor: u64 = 0
@@ -112,7 +117,7 @@ priv fn animation_point(p: Point) fails { AnimationError } {
        p.y < -MAX_ANIMATION_COORD || p.y > MAX_ANIMATION_COORD { fail .InvalidPoint }
 }
 
-priv fn animation_glyph(text: str) fails { AnimationError } {
+priv fn animation_glyph_width(text: str) -> u8 fails { AnimationError } {
     if text.is_empty() || text.len() > MAX_MARK_BYTES || std.text.next_grapheme(text, 0) != text.len() {
         fail .InvalidGlyph
     }
@@ -120,9 +125,11 @@ priv fn animation_glyph(text: str) fails { AnimationError } {
     if width == 0 || width > 2 || text == "\n" || text == "\t" { fail .InvalidGlyph }
     let changes: Vec<StyleChange> = []
     if clean_text(text, false, .{}, mut changes) != text { fail .InvalidGlyph }
+    width.to_u8()
 }
 
-priv fn add_actor(mut movie: Animation, at: Point, move text: str, style: Style) -> u64 fails { AnimationError } {
+priv fn add_actor(mut movie: Animation, at: Point, move text: str, width: u8, style: Style)
+    -> u64 fails { AnimationError } {
     let id = movie.len()
     if id == MAX_SPRITES { fail .SpriteLimit }
     if text.len() > MAX_ANIMATION_BYTES - movie.bytes { fail .TextLimit }
@@ -131,15 +138,15 @@ priv fn add_actor(mut movie: Animation, at: Point, move text: str, style: Style)
         colour.fg = gradient_at(g, at, movie.columns, movie.rows)
     }
     movie.bytes += text.len()
-    movie.actors.push(Actor { sprite: Sprite { at, text: move text, style: colour } })
+    movie.actors.push(Actor { sprite: Sprite { at, text: move text, style: colour }, width })
     id
 }
 
 /// Append one sprite and return its stable zero-based ID.
 pub fn Animation.add(mut movie: Animation, sprite: Sprite) -> u64 fails { AnimationError } {
     animation_point(sprite.at)?
-    animation_glyph(sprite.text)?
-    add_actor(mut movie, sprite.at, sprite.text.clone(), sprite.style)?
+    let width = animation_glyph_width(sprite.text)?
+    add_actor(mut movie, sprite.at, sprite.text.clone(), width, sprite.style)?
 }
 
 /// Turn nonblank and styled cells into sprites in reading order.
@@ -153,7 +160,7 @@ pub fn Grid.animate(grid: Grid, opts: AnimationOptions) -> Animation fails { Ani
         if problem.is_some() { return }
         if text.len() > MAX_MARK_BYTES || width > 2 { problem = .Some(.InvalidGlyph); return }
         let at = Point { x: x.to_i64(), y: y.to_i64() }
-        if (try add_actor(mut movie, at, text.to_owned(), style)) is .Err(e) { problem = .Some(e) }
+        if (try add_actor(mut movie, at, text.to_owned(), width.to_u8(), style)) is .Err(e) { problem = .Some(e) }
     }
     if problem is .Some(e) { fail e }
     move movie
@@ -167,7 +174,7 @@ pub fn Animation.track(mut movie: Animation, id: u64, track: Track) fails { Anim
     let keys = movie.keys - old.track.path.len() - old.track.scenes.len()
     if track.path.len() > MAX_ANIMATION_KEYS - keys ||
        track.scenes.len() > MAX_ANIMATION_KEYS - keys - track.path.len() { fail .KeyLimit }
-    let retained = movie.bytes - old.scene_bytes
+    let retained = movie.bytes - old.scene_bytes.to_u64()
     if track.start is .Some(p) { animation_point(p)? }
     if track.delay > 0 && track.path.is_empty() { fail .InvalidPath }
     let previous = track.delay
@@ -187,12 +194,13 @@ pub fn Animation.track(mut movie: Animation, id: u64, track: Track) fails { Anim
         if key.frame >= movie.options.frames || (i > 0 && key.frame <= track.scenes[i - 1].frame) {
             fail .InvalidScene
         }
-        if !key.text.is_empty() { animation_glyph(key.text)? }
+        if !key.text.is_empty() { let _ = animation_glyph_width(key.text)? }
         bytes += key.text.len()
         if bytes > MAX_ANIMATION_BYTES - retained { fail .TextLimit }
     }
     movie.actors[id].track = track.clone()
-    movie.actors[id].scene_bytes = bytes
+    movie.actors[id].lit = false
+    movie.actors[id].scene_bytes = bytes.to_u32()
     movie.keys = keys + track.path.len() + track.scenes.len()
     movie.bytes = retained + bytes
 }
