@@ -170,6 +170,15 @@ class AnimationTests(unittest.TestCase):
         self.assertEqual(self.both(*cmd, "--snapshot", "18").strip(), b"@")
         self.assertEqual(self.both(*cmd, "--frames", "31", "--snapshot", "19").strip(), b"@")
 
+    def test_rain_does_not_reveal_wide_text_before_the_first_flash(self):
+        flags = ("--effect", "thunderstorm", "--width", "2", "--frames", "31", "--snapshot", "1",
+                 "--seed", "1", "--preserve-colour", "--colour", "rgb")
+        drop = self.both(*flags, "AA")
+        self.assertIn(b".", drop)
+        for text in ("界", "👩‍💻", "\x1b[45m\u3000\x1b[0m"):
+            with self.subTest(text=text):
+                self.assertEqual(self.both(*flags, text), drop)
+
     def test_sampled_effects_reject_blank_input_and_keep_a_painted_two_column_space_intact(self):
         painted = "\x1b[45m\u3000\x1b[0m"
         for effect in GRAVITY + FORMATIONS + ARRIVALS + ATMOSPHERE:

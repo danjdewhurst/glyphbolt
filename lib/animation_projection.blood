@@ -105,7 +105,7 @@ priv fn sample_lights(movie: Animation, frame: u64) -> LightFrame {
 }
 
 @derive(Copy)
-priv struct LightStroke { symbol: u8, fg: Colour }
+priv struct LightStroke { symbol: u8, fg: Colour, rain: bool = false }
 
 priv fn light_stroke(sample: LightFrame, col: u64, line: u64) -> Option<LightStroke> {
     if col < sample.left || col >= sample.right || line < sample.top || line >= sample.bottom { return .None }

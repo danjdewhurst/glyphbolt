@@ -65,9 +65,9 @@ priv fn storm_stroke(sample: LightFrame, storm: Storm, col: u64, line: u64) -> O
     let tail = (storm.tick + phase + height - y) % storm.spacing
     if tail == 0 {
         let symbol = if storm.flash { ',' } else if left { '/' } else { '\\' }
-        return .Some(.{ symbol, fg: .Rgb { r: 87, g: 181, b: 255 } })
+        return .Some(.{ symbol, fg: .Rgb { r: 87, g: 181, b: 255 }, rain: true })
     }
-    if tail == 1 && !storm.flash { return .Some(.{ symbol: '.', fg: .Rgb { r: 91, g: 110, b: 194 } }) }
+    if tail == 1 && !storm.flash { return .Some(.{ symbol: '.', fg: .Rgb { r: 91, g: 110, b: 194 }, rain: true }) }
     .None
 }
 

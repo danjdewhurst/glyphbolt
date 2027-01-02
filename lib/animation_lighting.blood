@@ -54,11 +54,18 @@ priv fn illuminate(mut ink: FrameGlyph, field: Lighting, sample: LightFrame, mov
     // laser passes behind already etched letters and stops at the tip.
     if sample.projection is .Beams { .. } | .Grid { .. } | .Storm(_) {
         let hit = light_stroke(sample, ink.x, ink.y)
-        if hit.is_none() && ink.width == 2 { hit = light_stroke(sample, ink.x + 1, ink.y) }
+        if ink.width == 2 && (hit.is_none() || (hit is .Some(first) && first.rain)) {
+            // Lightning on the second column takes precedence over rain.
+            if light_stroke(sample, ink.x + 1, ink.y) is .Some(next) { hit = .Some(next) }
+        }
         if hit is .Some(stroke) {
-            ink.style.fg = stroke.fg
-            ink.accent = stroke.symbol
-            return true
+            // Rain can replace a letter with a drop. A wide glyph or a
+            // painted space keeps its own shape and follows storm_ink.
+            if !stroke.rain || (ink.width == 1 && !animation_space(movie.actors[ink.actor.to_u64()].sprite.text)) {
+                ink.style.fg = stroke.fg
+                ink.accent = stroke.symbol
+                return true
+            }
         }
     }
     let t = sample.progress / 1000
